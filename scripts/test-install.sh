@@ -38,7 +38,9 @@ inner() {
   rm -rf "$home" "$bad"
 }
 
-(cd "$DIR" && shasum -a 256 --check --strict --quiet sha256.sum) && echo "ok     sha256.sum"
+# dist ends the file with an empty line, which shasum calls a bad one.
+(cd "$DIR" && grep . sha256.sum | shasum -a 256 --check --strict --quiet -) || { echo "FAILED sha256.sum"; exit 1; }
+echo "ok     sha256.sum"
 if [ "$WHERE" = docker ]; then
   # The tools a small image lacks; the program itself needs none.
   for image in "alpine:3|apk add -q curl" "debian:stable-slim|apt-get update -qq && apt-get install -qqy curl >/dev/null 2>&1"; do

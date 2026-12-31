@@ -1,15 +1,23 @@
 #!/usr/bin/env bash
-# Write .github/workflows/release.yml: dist generates it, and one step
-# changes. Use this, never `dist generate` alone.
+# Write .github/workflows/release.yml: dist generates it, and two steps
+# change. Use this, never `dist generate` alone.
 #
 #   scripts/dist-generate.sh           write it
 #   scripts/dist-generate.sh --check   fail when it is not what this writes
 #
-# The changed step: dist installs cargo-auditable with `curl … | sh` from
+# The first step: dist installs cargo-auditable with `curl … | sh` from
 # that project's latest release, in jobs that sign our provenance. Whoever
 # can publish a release there could change every gic binary. Our step takes
 # one version, and install-action (the commit that ci.yml pins) checks its
-# sha-256. dist refuses a changed release.yml, so dist-workspace.toml has
+# sha-256.
+#
+# The second step: `gh release create --target <commit>`. GitHub answers 403
+# to GITHUB_TOKEN when that commit and the default branch have different
+# workflow files. So a workflow change on main during a build, or a rehearsal
+# that turns attestations off, would stop the release after every build. The
+# tag names the commit already: `--verify-tag` makes no release without it.
+#
+# dist refuses a changed release.yml, so dist-workspace.toml has
 # `allow-dirty = ["ci"]`, and this script does dist's check.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -52,7 +60,11 @@ new = f"""      # Not dist's step: see scripts/dist-generate.sh.
 """
 if text.count(old) != 1 or text.count("install_cargo_auditable") != 1:
     sys.exit("dist-generate: dist's cargo-auditable step changed: read release.yml")
-open(path, "w").write(text.replace(old, new))
+text = text.replace(old, new)
+target = '--target "$RELEASE_COMMIT"'
+if text.count(target) != 1 or text.count("gh release create") != 1:
+    sys.exit("dist-generate: dist's release step changed: read release.yml")
+open(path, "w").write(text.replace(target, "--verify-tag"))
 PY
 if [ "${1:-}" = --check ]; then
   diff -u "$saved/release" "$release" >&2 || die "$release differs: run scripts/dist-generate.sh"

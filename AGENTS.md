@@ -450,7 +450,7 @@ outside author references the GitHub issue, such as `(#775)`.
 - Every action in `.github/workflows` is pinned by commit SHA. `release.yml`
   is generated: edit `dist-workspace.toml`, then run
   `scripts/dist-generate.sh`, never `dist generate` alone: the script
-  changes one step (its header says why).
+  changes two steps (its header says why).
   Dependabot bumps the SHAs in `release.yml` itself: put the same SHAs in
   `[dist.github-action-commits]` on its PR, then run
   `scripts/dist-generate.sh --check`.
