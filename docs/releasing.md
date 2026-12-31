@@ -22,18 +22,19 @@ the build provenance and publishes the archives, the installers and the notes.
 6. When the workflow is green, download the files of the release and run
    `scripts/test-install.sh <folder> <version>`, then again with `docker`: the
    shell installer must check its checksum and refuse a changed archive.
-   Then install from each channel on a machine that is
-   not yours, and run `gic --version` and `gic demo`:
-   the shell installer, Homebrew, PowerShell. Then check one archive:
-   the `gh attestation verify` command of the README, with the tag. It names
-   the workflow and the tag: with `--repo` alone, each workflow of the
-   repository passes. Use gh 2.102.0 or later: older versions compare both
-   values too loosely. Then one installer:
-   `gh release verify-asset <tag> <file> --repo <owner>/<repo>`.
+   Then run `gh workflow run "Release test" -f tag=v0.2.0` and read it. It
+   installs the release with the shell installer, Homebrew and PowerShell on
+   machines that are not yours (macOS, Linux and Windows, ARM and Intel),
+   reads one pull request with each, and checks each archive and installer
+   as the README tells users to. Start `gic demo` once yourself.
+   To check an archive by hand, use gh 2.102.0 or later: older versions
+   compare the workflow and the tag too loosely. With `--repo` alone, each
+   workflow of the repository passes.
 
 A tag with a suffix, such as `v0.2.0-rc.1`, makes a pre-release: it does not go
-to Homebrew, and Git Console does not announce it. Use one to test the pipeline
-before the first release, and after a change to `dist-workspace.toml`.
+to Homebrew, and Git Console does not announce it; the release test installs its
+formula from a tap of its own. Use one to test the pipeline before the first
+release, and after a change to `dist-workspace.toml`.
 
 GitHub retires its runners. `[dist.github-custom-runners]` names ours: one
 target without a runner stops the whole release.

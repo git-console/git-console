@@ -1,0 +1,127 @@
+name: Release test
+
+# Install a published release as the README says, on machines that are not
+# ours (docs/releasing.md). By hand, after the release workflow:
+#   gh workflow run "Release test" -f tag=v0.2.0
+# A pre-release does not go to the Homebrew tap, so this installs its
+# formula from a tap on the runner: the next release's `brew install` is
+# then known to work.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag of the release, such as v0.2.0-rc.1
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag }}
+  FILES: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ inputs.tag }}
+
+jobs:
+  unix:
+    name: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The shell installer
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -LsSf "$FILES/git-console-installer.sh" | sh
+          for name in gic git-console; do
+            "$HOME/.cargo/bin/$name" --version | tee version.txt
+            grep -qF "${TAG#v}" version.txt
+          done
+      - name: A read from GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: '"$HOME/.cargo/bin/gic" pr show cli/cli#1 --sync --json | jq -e .items[0].author'
+      - name: Homebrew
+        if: ${{ !cancelled() }}
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          set -euo pipefail
+          # Linux runners have brew, but not on the PATH.
+          PATH="$PATH:/home/linuxbrew/.linuxbrew/bin"
+          mkdir artifacts
+          curl -LsSf "$FILES/git-console.rb" -o artifacts/git-console.rb
+          # The formula as the publish job writes it: its own awk command.
+          { echo formula=artifacts/git-console.rb
+            sed -n "/^ *awk '\$/,/> formula.rb\$/p" .github/workflows/publish-homebrew.yml; } > edit.sh
+          bash -e edit.sh
+          grep -q generate_completions_from_executable formula.rb
+          test "$(grep -c '^ *sha256 "' formula.rb)" = 4
+          brew tap-new --no-git git-console/tap
+          cp formula.rb "$(brew --repo git-console/tap)/Formula/git-console.rb"
+          brew install git-console/tap/git-console
+          prefix=$(brew --prefix)
+          for name in gic git-console; do
+            "$prefix/bin/$name" --version | tee version.txt
+            grep -qF "${TAG#v}" version.txt
+          done
+          test -s "$prefix/share/zsh/site-functions/_gic"
+          test -s "$prefix/etc/bash_completion.d/gic"
+          test -s "$prefix/share/fish/vendor_completions.d/gic.fish"
+          brew uninstall git-console
+
+  windows:
+    name: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      # The README's line, in the PowerShell that every Windows has (5.1).
+      - name: The PowerShell installer
+        shell: powershell
+        run: |
+          powershell -ExecutionPolicy Bypass -c "irm $env:FILES/git-console-installer.ps1 | iex"
+          if ($LASTEXITCODE) { exit 1 }
+          foreach ($name in "gic", "git-console") {
+            $said = & "$HOME\.cargo\bin\$name.exe" --version | Out-String
+            $said
+            if (-not $said.Contains($env:TAG.Substring(1))) { exit 1 }
+          }
+          # Its entry comes first: the runner has the folder on the path too.
+          if (-not [Environment]::GetEnvironmentVariable("Path", "User").StartsWith("$HOME\.cargo\bin")) { exit 1 }
+      - name: A read from GitHub
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          & "$HOME\.cargo\bin\gic.exe" pr show cli/cli#1 --sync --json | Out-Null
+          exit $LASTEXITCODE
+
+  # What the README says under "Check a download".
+  provenance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      attestations: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify each archive and the installers
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --dir files
+          for file in files/git-console-*.tar.gz files/git-console-*.zip; do
+            gh attestation verify "$file" --repo "$GH_REPO" \
+              --signer-workflow "$GH_REPO/.github/workflows/release.yml" --source-ref "refs/tags/$TAG"
+          done
+          for file in files/git-console-installer.*; do gh release verify-asset "$TAG" "$file"; done

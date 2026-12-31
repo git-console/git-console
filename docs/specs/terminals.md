@@ -275,7 +275,14 @@ does not ask for the mouse on Windows; not checked there.
 | Terminal.app | | No | | No |
 | VS Code terminal | | Yes | Off by default on WSL (dead keys). The slowest renderer (brief) | No |
 | zellij | Asks the app with DECRQM | Partial | Turn the protocol off if keys misbehave | No |
-| Windows Terminal (ConPTY) | | Not used: pushing the flags fails (crossterm #1022) | ConPTY merges cell-diff writes wrongly; Claude Code repaints fully there. Check before any Windows release | No |
+| Windows Terminal (ConPTY) | | Not used: pushing the flags fails (crossterm #1022) | Claude Code repaints fully there: ConPTY merged its cell-diff writes wrongly. Git Console does not need it, see below | ConPTY only (Server 2022 and 2025): start, 23 steps, quit |
+
+**ConPTY.** Checked on 2026-12-31 with the release build on GitHub's
+Windows Server 2022 and 2025: `gic demo` at 120x35, with keys through the
+queue, a pull request, its diff, landed, the CI board, activity, help, a
+filter and the palette, and a resize to 90x28 and back. After each step the
+text of the screen was the same as on macOS and Linux. Colours, the window
+of Windows Terminal itself and a real keyboard were not checked.
 
 **tmux and the mouse wheel.** With `mouse on` (the default from 3.8), tmux
 passes the wheel to an app in the alternate screen only when the app asked

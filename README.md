@@ -90,7 +90,9 @@ gh attestation verify <archive> --repo git-console/git-console \
 ```
 
 `gh release verify-asset <tag> <file> --repo git-console/git-console`
-checks any file of a release, the installers too.
+checks any file of a release, the installers too. The shell installer and
+Homebrew check the archive's checksum themselves; the PowerShell installer
+does not, and relies on HTTPS.
 
 **Shell completion.** Homebrew installs it. Else `gic completions zsh`
 (or bash, fish, powershell, elvish) prints the script, and
@@ -230,7 +232,7 @@ what happens to every change you follow, for 8 hours at most. See
   and `claude mcp remove gic` if you added the MCP server. Remove the
   binary as you installed it (`cargo uninstall git-console`; an installer puts
   `gic` and `git-console` in `~/.cargo/bin`), then delete the three folders above and
-  the installer's receipt in `~/.config/git-console` (Windows: `%APPDATA%\gic`
+  the installer's receipt in `~/.config/git-console` (Windows: `%APPDATA%\gic`,
   `%LOCALAPPDATA%\gic` and `%LOCALAPPDATA%\git-console`). Details:
   [docs/specs/cli.md](docs/specs/cli.md#uninstall).
 - **Problems.** `gic doctor` checks the setup and says what is wrong;
