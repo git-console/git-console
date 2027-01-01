@@ -20328,6 +20328,8 @@ mod landed_view {
             pr: Box::new(queue()[0].clone()),
         });
         assert_eq!(h.app.depth(), depth + 1, "on top of :landed");
+        // It is open: the words that said it opens are gone.
+        assert!(!h.screen(200, 50).contains("opening #14437"));
         assert!(
             commands_of(&mut h)
                 .iter()
@@ -33081,7 +33083,7 @@ mod status_row {
             ),
         ]);
         for (name, h, wide, narrow) in &mut views {
-            // The top line names the account of several (NEX-462).
+            // The top line names the account of several.
             h.app.update(&Update::AccountsOnHost(2));
             let h = &*h;
             let head = header(h, 200);

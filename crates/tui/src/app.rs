@@ -3794,7 +3794,7 @@ impl App {
     }
 
     /// Whether the account's name tells accounts apart. The only one on
-    /// github.com needs none beside the places (NEX-462). Another host
+    /// github.com needs none beside the places. Another host
     /// always says so: `accounts` counts one host.
     fn names_account(&self) -> bool {
         let other_host = |account: &str| !account.ends_with("@github.com");
@@ -5221,7 +5221,9 @@ impl App {
                     }
                 } else if let Some((_, goal)) = self.finding.take_if(|(t, _)| t == target) {
                     // A view asked (Enter or `d` in `:landed`): open it
-                    // on top, so Esc goes back there.
+                    // on top, so Esc goes back there. "opening #n" is no
+                    // longer true then.
+                    self.message.take_if(|(m, _, _)| m.tone == Tone::Info);
                     self.open_late(goal.open(pr.clone()));
                 }
             }
