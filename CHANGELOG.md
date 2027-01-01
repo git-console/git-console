@@ -6,6 +6,10 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Changed
+- New data for a full CI board takes about half as long to draw (3 ms, not 6,
+  on Apple silicon): the old board is freed on its own thread.
+
 ## 0.1.0 - 2027-01-01
 
 The first public release. Git Console follows every change on GitHub, from
