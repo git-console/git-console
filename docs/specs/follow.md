@@ -262,8 +262,14 @@ Rules
   draft, the queue entry, the merge, a release's publish time. Off: since
   when the off fact holds, where a stored fact says so: the queue removal
   (`left_queue`), the end of the first failing check of the head
-  (`checks_fail`), the landing (`main_red_since`), the landing of the
-  commit that reverts it (`reverted`); else none. A view
+  (`checks_fail`), the landing (`main_red_since`), the end of the first
+  Actions run of its commit that failed (`main_failing`: only
+  when each run ended at its first attempt and no check outside Actions
+  failed too, as that one can be the first), the landing of the
+  commit that reverts it (`reverted`), the oldest change request that
+  stands (`changes_requested`: the queue's own rule, so both say
+  the same; reviewers asked again do not count, and a detail older than
+  the PR's last update gives none); else none. A view
   never shows the stage's start after the off words.
 - An unknown track keeps the stage that its known facts give, and that
   stage is no answer of its own: `unreleased` with `why:
@@ -777,8 +783,8 @@ MOVE (`next::off_track`, the one rule; the TUI and `gic next`). Also a PR
 of another author that I chose. A PR that has a row keeps one row, with
 one reason more. WHY is the standing's long words. WAIT counts from when
 it left its path: the landing (`main_red_since`), the removal from the
-queue, the revert's landing; `?` where no time is stored, and for
-`main_failing`. A reverted change leaves YOUR MOVE 7 days after its
+queue, the revert's landing, the end of the first failing run
+(`main_failing`); `?` where no time is stored. A reverted change leaves YOUR MOVE 7 days after its
 revert, as nothing is left to resolve (`next::REVERTED_MS`; founder,
 2026-12-11). Following keeps it; one whose revert has no known time stays. Old facts say their age in WAIT. The other off reasons of an open
 PR (checks, changes requested, a conflict) have their own reasons there,
@@ -958,8 +964,12 @@ not known, open and waits on you, open with the wait not known, open,
 closed without a merge, and opened with no outcome read (a search that
 did not read every row). The groups add up to the rows. Each row: PR,
 title (of the PR Git Console holds; `title not read` else: the census reads no
-titles), the path cells and words of section 4, and the age of its
-outcome (merge, close, else open). Opening the tab sends the stored
+titles), the path cells and words of section 4, and SINCE: since when the
+change is where its words say, by the rule of Following, so one change
+has one time on both tabs. A released one counts from its
+release. `?` where no time is stored. The newest of a group is first;
+rows with the same time, or with none, go by their merge, close, else
+open. Opening the tab sends the stored
 census at once; the session reads it from GitHub when none of that
 window is stored, on `r`, and on `:shipped --since`. A failed read keeps
 what is stored and says why. Not yet: a page at a time, the read of

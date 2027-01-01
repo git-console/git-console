@@ -9,6 +9,13 @@ tool copies the matching section into the GitHub release notes.
 ### Changed
 - New data for a full CI board takes about half as long to draw (3 ms, not 6,
   on Apple silicon): the old board is freed on its own thread.
+- `Shipped` shows SINCE, the time that Following shows: a released change counts
+  from its release. Before, its AGE was the time of the merge or of the opening.
+- A change whose CI fails on main says since when: the end of the first GitHub
+  Actions run that failed. It stays `?` after a re-run.
+
+### Fixed
+- Following says since when changes are requested, as the queue does.
 
 ## 0.1.0 - 2027-01-01
 

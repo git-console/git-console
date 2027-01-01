@@ -629,6 +629,7 @@ mod tests {
                     took_ms: Some(H),
                     queued_ms: None,
                     ended_at_ms: Some(ended),
+                    failed_at_ms: None,
                     actions: crate::landed::Actions::Green,
                 },
                 failed_checks: Vec::new(),
