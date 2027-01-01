@@ -41,7 +41,7 @@ fn newer_than_any_step() -> i64 {
     i64::try_from(schema::STEPS.len()).unwrap() + 1
 }
 
-/// Undoes steps 111 (#1017), 110 (#1016), 109 (#879), 108 (#931), 107 (#900), 106 (#928), 105 (#908), 104
+/// Undoes steps 114, 111 (#1017), 110 (#1016), 109 (#879), 108 (#931), 107 (#900), 106 (#928), 105 (#908), 104
 /// (#905), 103 (#904: its column; step 103 makes `change_events` again
 /// from its rows, so the table may stay) and 102 (#891): no whole flag of
 /// labels or read time of Viewed marks, no claim of a followed issue's
@@ -59,7 +59,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -81,7 +81,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -106,7 +106,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -133,7 +133,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -162,7 +162,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -192,7 +192,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -223,7 +223,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -256,7 +256,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -290,7 +290,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -326,7 +326,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -363,7 +363,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -404,7 +404,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -446,7 +446,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -493,7 +493,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -537,7 +537,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -583,7 +583,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -631,7 +631,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -680,7 +680,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -729,7 +729,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -780,7 +780,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -832,7 +832,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -888,7 +888,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -972,7 +972,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -1063,7 +1063,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -1342,6 +1342,7 @@ fn pr(repo: u64, number: u64, title: &str, updated: i64) -> PrRecord {
         labels_known: true,
         author_login: Some("octocat".into()),
         author_kind: gic_proto::AuthorKind::User,
+        author_association: None,
         state: PrState::Open,
         is_draft: false,
         labels: vec![Label {
@@ -3984,6 +3985,7 @@ fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecor
         reviews: vec![ReviewRecord {
             author_login: Some("reviewer".into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: "CHANGES_REQUESTED".into(),
             submitted_at_ms: Some(30),
             body: None,
@@ -5904,6 +5906,7 @@ async fn opinionated_reviews_round_trip_with_their_text() {
     let review = |who: &str, body: &str| ReviewRecord {
         author_login: Some(who.into()),
         author_kind: gic_proto::AuthorKind::User,
+        author_association: None,
         state: "APPROVED".into(),
         submitted_at_ms: Some(40),
         body: Some(body.into()),
@@ -5918,6 +5921,101 @@ async fn opinionated_reviews_round_trip_with_their_text() {
     });
     cache.record_pr_detail(200, d.clone()).await.unwrap();
     assert_eq!(stored(&cache).await.opinions, d.opinions);
+}
+
+/// The tie of a PR's author to the repo is the one of the newest
+/// read of that PR. A read that did not say makes it not known: an old
+/// "member" never stays. A row from before step 114 is not known.
+#[tokio::test]
+async fn the_author_s_tie_is_what_the_newest_read_said() {
+    let dir = Dir::new("author-tie");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let read = async |at: i64, tie: Option<&str>| {
+        let mut p = pr(1, 1, "a", 10);
+        p.author_association = tie.map(str::to_owned);
+        cache
+            .record_section_fetch(fetch("s", at, true, vec![p]))
+            .await
+            .unwrap();
+        let view = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+        view.summary.author_association
+    };
+    assert_eq!(read(100, Some("MEMBER")).await.as_deref(), Some("MEMBER"));
+    // Nothing else changed: the tie alone is a change.
+    assert_eq!(read(200, Some("NONE")).await.as_deref(), Some("NONE"));
+    assert_eq!(read(150, Some("OWNER")).await.as_deref(), Some("NONE"));
+    assert_eq!(read(300, None).await, None);
+    assert_eq!(read(400, Some("OWNER")).await.as_deref(), Some("OWNER"));
+
+    let path = cache.path().to_owned();
+    drop(cache);
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    assert!(
+        conn.execute("UPDATE pull_requests SET author_association = ''", [])
+            .is_err(),
+        "an empty word is refused"
+    );
+    conn.execute_batch(
+        "ALTER TABLE pull_requests DROP COLUMN author_association;
+         ALTER TABLE landed_commits DROP COLUMN pr_author_association;
+         PRAGMA user_version = 113;",
+    )
+    .unwrap();
+    drop(conn);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let view = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+    assert_eq!(view.summary.title, "a");
+    assert_eq!(view.summary.author_association, None);
+}
+
+/// A comment and a review keep their author's tie, as GitHub said
+/// it for each; one with none stays not known.
+#[tokio::test]
+async fn a_comment_and_a_review_keep_their_author_s_tie() {
+    let dir = Dir::new("said-tie");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let ties = [Some("MEMBER"), Some("NONE"), None];
+    let mut d = detail(vec![], vec![]);
+    d.reviews = ties
+        .iter()
+        .zip(["a", "b", "c"])
+        .map(|(tie, who)| ReviewRecord {
+            author_login: Some(who.into()),
+            author_kind: gic_proto::AuthorKind::User,
+            author_association: tie.map(str::to_owned),
+            state: "APPROVED".into(),
+            submitted_at_ms: Some(40),
+            body: Some("Good.".into()),
+            commit: None,
+        })
+        .collect();
+    d.opinions = Some(Opinionated {
+        reviews: d.reviews.clone(),
+        total: 3,
+    });
+    d.conversation = Some(Conversation {
+        comments: ties
+            .iter()
+            .zip(1..)
+            .map(|(tie, db_id)| ConversationComment {
+                db_id,
+                author_login: Some("a".into()),
+                author_kind: gic_proto::AuthorKind::User,
+                author_association: tie.map(str::to_owned),
+                body: "Hello".into(),
+                created_at_ms: 5,
+                minimized: false,
+                minimized_reason: None,
+            })
+            .collect(),
+        total: 3,
+        reviews: None,
+    });
+    cache.record_pr_detail(200, d.clone()).await.unwrap();
+    let got = stored(&cache).await;
+    assert_eq!(got.opinions, d.opinions);
+    assert_eq!(got.conversation, d.conversation);
 }
 
 /// #987: a refresh of a PR whose checks did not change writes none of
@@ -7184,6 +7282,8 @@ async fn releases_from_before_the_reach_lose_the_place_they_never_had() {
          INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms, prerelease, moving, base_seq)
            VALUES (7, 'v1', '{a}', {old}, 0, 0, 0), (7, 'v2', '{a}', {old}, 0, 0, 5),
                   (7, 'v3', '{a}', {new}, 0, 0, 0);
+         ALTER TABLE pull_requests DROP COLUMN author_association;
+         ALTER TABLE landed_commits DROP COLUMN pr_author_association;
          PRAGMA user_version = 112;",
         a = "a".repeat(40),
         read = 100 * day,
@@ -8000,6 +8100,7 @@ async fn step_45_keeps_who_wrote_each_row() {
         d.reviews.push(ReviewRecord {
             author_login: Some("copilot-pull-request-reviewer".into()),
             author_kind: Bot,
+            author_association: None,
             state: "APPROVED".into(),
             submitted_at_ms: Some(40),
             body: Some(String::new()),
@@ -8013,6 +8114,7 @@ async fn step_45_keeps_who_wrote_each_row() {
             db_id: if login.is_some() { 9 } else { 10 },
             author_login: login.map(str::to_owned),
             author_kind: kind,
+            author_association: None,
             body: "x".into(),
             created_at_ms: 5,
             minimized: false,
@@ -10605,6 +10707,7 @@ async fn the_life_line_facts_round_trip() {
     let review = ReviewRecord {
         author_login: Some("lena-s".into()),
         author_kind: gic_proto::AuthorKind::Bot,
+        author_association: None,
         state: "APPROVED".into(),
         submitted_at_ms: Some(40),
         body: None,
@@ -15334,6 +15437,7 @@ mod next {
             db_id: id,
             author_login: Some(who.into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             body: body.into(),
             created_at_ms: at,
             minimized: false,
@@ -15718,6 +15822,7 @@ mod next {
         let approval = |who: &str, kind, commit: &str| ReviewRecord {
             author_login: Some(who.into()),
             author_kind: kind,
+            author_association: None,
             state: "APPROVED".into(),
             submitted_at_ms: Some(5),
             body: None,
@@ -16575,6 +16680,7 @@ mod next {
         let said = |login: &str, kind, state: &str, at| ReviewRecord {
             author_login: Some(login.into()),
             author_kind: kind,
+            author_association: None,
             state: state.into(),
             submitted_at_ms: Some(at),
             body: None,
@@ -18909,6 +19015,7 @@ mod flow_rows {
                 title: t.into(),
                 author_login: Some("sam".into()),
                 author_kind: gic_proto::AuthorKind::User,
+                author_association: None,
                 person_reviewed: None,
             }),
             reverts: crate::landed::RevertRead::None,
@@ -19444,6 +19551,68 @@ mod flow_rows {
         let stepped = whole(1, 'a', "success", "now");
         assert!(cache.record_landed(stepped, now, now).await.unwrap() > 0);
         assert_eq!(landed_sync(&cache), (ahead, Some(now), None));
+    }
+
+    /// A landing's tie comes from the row that gives its title:
+    /// its own read, or else the stored PR. Never the other one's, also
+    /// when its own read did not say.
+    #[tokio::test]
+    async fn a_landing_s_tie_comes_with_its_title() {
+        use crate::landed::Filter;
+        let events = ('a'..='c')
+            .zip(1..)
+            .map(|(c, id)| ev(id, "pr_merge", "refs/heads/main", c))
+            .collect();
+        let (_dir, cache) = setup("landed-tie", events).await;
+        let mut stored = pr(1, 43, "Stored title", 20);
+        stored.author_association = Some("MEMBER".into());
+        cache
+            .record_section_fetch(fetch("s", T, false, vec![stored]))
+            .await
+            .unwrap();
+        let mut own = commit(1, 'a', 0, PrLink::Pr(43), Some("Own title"));
+        own.pr_facts.as_mut().unwrap().author_association = Some("NONE".into());
+        let not_said = commit(2, 'b', 0, PrLink::Pr(43), Some("Not said"));
+        let no_facts = commit(3, 'c', 0, PrLink::Pr(43), None);
+        cache
+            .record_landed(
+                landed(vec![own, not_said, no_facts], &[1, 2, 3], vec![]),
+                T,
+                T,
+            )
+            .await
+            .unwrap();
+        let feed = cache
+            .landed_feed(Filter::default(), T - 86_400_000, T, vec![1], true)
+            .await
+            .unwrap();
+        let ties: Vec<_> = (feed.rows.iter())
+            .map(|r| {
+                let f = r.pr_facts.as_ref().unwrap();
+                (f.title.as_str(), f.author_association.as_deref())
+            })
+            .collect();
+        assert_eq!(
+            ties,
+            [
+                ("Own title", Some("NONE")),
+                ("Not said", None),
+                ("Stored title", Some("MEMBER")),
+            ]
+        );
+        let found = cache.search("merge".into(), 10).await.unwrap();
+        let mut ties: Vec<_> = (found.commits.iter())
+            .map(|c| (c.oid[..1].to_owned(), c.pr_author_association.as_deref()))
+            .collect();
+        ties.sort_unstable();
+        assert_eq!(
+            ties,
+            [
+                ("a".into(), Some("NONE")),
+                ("b".into(), None),
+                ("c".into(), None)
+            ]
+        );
     }
 
     #[tokio::test]
@@ -28645,6 +28814,7 @@ mod flow_rows {
                             title: "T".into(),
                             author_login: pick(id / 11).map(Into::into),
                             author_kind: KINDS[(id / 2 % 3) as usize],
+                            author_association: None,
                             person_reviewed: None,
                         }),
                     ),
@@ -28779,6 +28949,7 @@ mod flow_rows {
                 title: "T".into(),
                 author_login: login.map(Into::into),
                 author_kind: kind,
+                author_association: None,
                 person_reviewed: None,
             })
         };
@@ -31826,6 +31997,7 @@ mod flow_rows {
                 title: "Fix the race".into(),
                 author_login: Some("sam".into()),
                 author_kind: gic_proto::AuthorKind::User,
+                author_association: None,
                 person_reviewed: None,
             })
         );
@@ -32023,13 +32195,36 @@ mod flow_rows {
             PrSize {
                 number: 42,
                 size: Some(read),
+                author_association: None,
             },
             PrSize {
                 number: 43,
                 size: Some(read),
+                author_association: None,
             },
         ];
         cache.record_landed(sized, T, T).await.unwrap();
+        // #42 has a title and a size, but not its author's tie to the repo:
+        // stored before step 114. It is asked for once more; #43 has no
+        // title to trust.
+        assert_eq!(no_size().await, [42]);
+        let mut tied = landed(vec![], &[], vec![]);
+        tied.sizes = vec![PrSize {
+            number: 42,
+            size: Some(read),
+            author_association: Some("MEMBER".into()),
+        }];
+        cache.record_landed(tied, T, T).await.unwrap();
+        let feed = cache
+            .landed_feed(Default::default(), T - 86_400_000, T, vec![1], true)
+            .await
+            .unwrap();
+        let ties: Vec<_> = (feed.rows.iter())
+            .filter_map(|r| r.pr_facts.as_ref())
+            .filter(|f| f.title == "Fix the race")
+            .map(|f| f.author_association.as_deref())
+            .collect();
+        assert_eq!(ties, [Some("MEMBER"); 2]);
         let sizes = || async {
             let filter = crate::landed::Filter {
                 limit: crate::landed::FEED_LIMIT,
@@ -32057,6 +32252,11 @@ mod flow_rows {
 
         let mut moved = commits();
         moved[0].pr = PrLink::Pr(44);
+        for c in &mut moved {
+            if let Some(f) = &mut c.pr_facts {
+                f.author_association = Some("MEMBER".into());
+            }
+        }
         cache
             .record_landed(landed(moved, &[], vec![]), T, T)
             .await
@@ -32070,6 +32270,7 @@ mod flow_rows {
         none.sizes = vec![PrSize {
             number: 44,
             size: None,
+            author_association: None,
         }];
         cache.record_landed(none, T, T).await.unwrap();
         assert_eq!(sizes().await[2], ('d', None));
@@ -32080,6 +32281,7 @@ mod flow_rows {
         late.sizes = vec![PrSize {
             number: 42,
             size: None,
+            author_association: None,
         }];
         cache.record_landed(late, T, T).await.unwrap();
         assert_eq!(sizes().await[..2], [('8', Some(read)), ('b', Some(read))]);
@@ -32595,6 +32797,7 @@ mod flow_rows {
         sized.sizes = vec![PrSize {
             number: 42,
             size: Some(size(120)),
+            author_association: None,
         }];
         cache.record_landed(sized, T, T).await.unwrap();
         cache
@@ -43313,7 +43516,7 @@ fn step_103_keeps_the_change_log_and_its_sequence() {
          ALTER TABLE pull_requests DROP COLUMN auto_merge;
          ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
          ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-         ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+         ALTER TABLE pull_requests DROP COLUMN author_association; ALTER TABLE landed_commits DROP COLUMN pr_author_association; ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
          ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
          ALTER TABLE landed_sync DROP COLUMN bare_tag;
          ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;

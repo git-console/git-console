@@ -37,6 +37,7 @@ pub fn pr(i: u64) -> PrSummary {
         } else {
             gic_proto::AuthorKind::User
         },
+        author_association: None,
         state: PrState::Open,
         is_draft: i.is_multiple_of(11),
         labels: vec![],
@@ -242,6 +243,7 @@ pub fn every_review_view() -> gic_core::cache::PrView {
     let review = |i: u64, state: &str, body: Option<String>| ReviewRecord {
         author_login: Some(format!("reviewer-{i}")),
         author_kind: gic_proto::AuthorKind::User,
+        author_association: None,
         state: state.into(),
         submitted_at_ms: Some(NOW - i as i64 * 60_000),
         body,
@@ -269,6 +271,7 @@ pub fn every_review_view() -> gic_core::cache::PrView {
                 db_id: 2_000 + c,
                 author_login: Some(format!("user{c}")),
                 author_kind: gic_proto::AuthorKind::User,
+                author_association: None,
                 body: format!(
                     "Comment {c}:\n```\nrun\u{E0041}\n```\n{}",
                     "More\u{a0}words here. ".repeat(200)

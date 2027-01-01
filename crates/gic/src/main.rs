@@ -265,8 +265,8 @@ fn run(
             loaded.issue_tabs.clone(),
             loaded.config.issues.triage.clone(),
         );
-        let allow_writes = mcp.allow_writes;
-        tracing::info!(read_only, allow_writes, "MCP server started");
+        let (allow_writes, trusted_only) = (mcp.allow_writes, mcp.trusted_only);
+        tracing::info!(read_only, allow_writes, trusted_only, "MCP server started");
         if allow_writes && read_only {
             tracing::warn!("read-only mode: pr_write_send refuses every call");
         }
@@ -291,7 +291,7 @@ fn run(
                 .await
             }
         };
-        block_on(gic_mcp::serve(run, allow_writes))??;
+        block_on(gic_mcp::serve(run, allow_writes, trusted_only))??;
         return Ok(0);
     }
 

@@ -652,6 +652,7 @@ fn summary(now: Time, p: &Pr) -> PrSummary {
         title: p.title.into(),
         author_login: Some(p.author.into()),
         author_kind: kind(p.author),
+        author_association: None,
         state: p.state,
         is_draft: false,
         labels: vec![],
@@ -829,6 +830,7 @@ fn review(now: Time, who: &str, state: &str, ago: i64) -> ReviewRecord {
     ReviewRecord {
         author_login: Some(who.into()),
         author_kind: kind(who),
+        author_association: None,
         state: state.into(),
         submitted_at_ms: Some(now - ago),
         body: None,
@@ -984,6 +986,7 @@ fn conversation(now: Time, p: &Pr) -> Vec<ConversationComment> {
         db_id: p.number * 100 + n,
         author_login: Some(who.into()),
         author_kind: kind(who),
+        author_association: None,
         body: body.into(),
         created_at_ms: now - ago,
         minimized: false,
@@ -1625,6 +1628,7 @@ fn landed_row(now: Time, landing: usize) -> LandedRow {
             title: p.title.into(),
             author_login: Some(p.author.into()),
             author_kind: kind(p.author),
+            author_association: None,
             person_reviewed: None,
         }),
         size: Some(size_of(p)),
@@ -2155,6 +2159,7 @@ pub fn found(now: Time, scope: &Active) -> crate::search::Found {
         let headline = format!("{} (#{n})", p.title);
         let (before, after) = headline.split_once("lock").unwrap();
         CommitHit {
+            pr_author_association: None,
             repo: full(p.repo),
             oid: landing_oid(n),
             snippet: snip(&[(before, false), ("lock", true), (after, false)], false),

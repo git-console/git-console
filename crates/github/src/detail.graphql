@@ -38,7 +38,9 @@ fragment Detail on PullRequest {
     nodes { author { login __typename } state submittedAt }
   }
   mergedBy { login __typename }
-  author { login __typename }
+  # The author's tie to the repo, also of each comment and
+  # opinion: it costs no point.
+  author { login __typename } authorAssociation
   repository { databaseId id nameWithOwner isPrivate }
   labels(first: 100) { totalCount nodes { name color } }
   # The conversation (NEX-161): its last 50 comments. A minimized comment
@@ -46,7 +48,7 @@ fragment Detail on PullRequest {
   comments(last: 50) {
     totalCount
     nodes {
-      databaseId author { login __typename } body createdAt
+      databaseId author { login __typename } authorAssociation body createdAt
       isMinimized minimizedReason
     }
   }
@@ -103,7 +105,7 @@ fragment Detail on PullRequest {
   # `latestReviews` a later comment replaces an approval.
   latestOpinionatedReviews(first: 100, writersOnly: true) {
     totalCount
-    nodes { author { login __typename } state submittedAt body commit { oid } }
+    nodes { author { login __typename } authorAssociation state submittedAt body commit { oid } }
   }
   reviewRequests(first: 100) {
     totalCount

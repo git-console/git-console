@@ -760,6 +760,7 @@ mod tests {
             title: "Fix token refresh race".into(),
             author_login: Some("mkoenig".into()),
             author_kind: AuthorKind::User,
+            author_association: None,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
@@ -808,6 +809,7 @@ mod tests {
         ReviewRecord {
             author_login: Some(who.into()),
             author_kind: kind,
+            author_association: None,
             state: state.into(),
             submitted_at_ms: Some(5),
             body: None,

@@ -2744,6 +2744,7 @@ mod tests {
             } else {
                 AuthorKind::User
             },
+            author_association: None,
             state: PrState::Open,
             is_draft: false,
             labels: labels
@@ -3793,6 +3794,7 @@ mod tests {
             title: "Fix the race".into(),
             author_login: Some("mkoenig".into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             person_reviewed: None,
         });
         rows[2].kind = "merge_queue_merge".into();
@@ -3974,6 +3976,7 @@ mod tests {
             title: "Fix the race".into(),
             author_login: Some("mkoenig".into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             person_reviewed,
         };
         let mut rows = vec![
@@ -4758,6 +4761,7 @@ mod tests {
             title: "Fix".into(),
             author_login: Some("lena".into()),
             author_kind: kind,
+            author_association: None,
             person_reviewed: None,
         };
         let mut tips = vec![

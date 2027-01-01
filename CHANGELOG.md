@@ -6,6 +6,11 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Added
+- `gic mcp --trusted-only`: the agent gets no titles, descriptions, comments,
+  commit messages or logs by people outside a repo. Each answer says what was
+  left out. Rows also carry GitHub's `author_association`.
+
 ## 0.1.0 - 2027-01-01
 
 The first public release. Git Console follows every change on GitHub, from

@@ -2115,6 +2115,7 @@ mod tests {
             title: "t".into(),
             author_login: None,
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],

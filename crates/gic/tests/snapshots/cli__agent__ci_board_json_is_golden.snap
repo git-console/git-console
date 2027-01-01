@@ -12,6 +12,7 @@ expression: v
   "items": [
     {
       "author": "speed",
+      "author_association": null,
       "author_kind": "user",
       "checks": [
         {
@@ -88,6 +89,7 @@ expression: v
     },
     {
       "author": "speed",
+      "author_association": null,
       "author_kind": "user",
       "checks": "unknown",
       "checks_at_ms": null,
@@ -124,6 +126,8 @@ expression: v
       "newer": 0,
       "passed_on_retry": [],
       "pr": 11,
+      "pr_author": null,
+      "pr_author_association": null,
       "red": [
         {
           "changes": [],
@@ -189,7 +193,8 @@ expression: v
       "name",
       "workflow",
       "url",
-      "description"
+      "description",
+      "pr_author"
     ]
   }
 }

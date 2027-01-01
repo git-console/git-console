@@ -84,6 +84,7 @@ pub mod time;
 pub mod time_left;
 pub mod timing;
 pub mod triage;
+pub mod trusted;
 pub mod update;
 pub mod verify;
 pub mod viewed;

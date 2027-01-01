@@ -63,6 +63,7 @@ fn pr(
         title: title.into(),
         author_login: author.map(str::to_owned),
         author_kind: gic_proto::AuthorKind::User,
+        author_association: None,
         state: PrState::Open,
         is_draft: false,
         labels: vec![],
@@ -1757,6 +1758,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
             reviews: vec![ReviewRecord {
                 author_login: Some("lena-s".into()),
                 author_kind: gic_proto::AuthorKind::User,
+                author_association: None,
                 state: "CHANGES_REQUESTED".into(),
                 submitted_at_ms: Some(NOW - HOUR),
                 body: None,
@@ -1807,6 +1809,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
                     ReviewRecord {
                         author_login: Some("coderabbitai".into()),
                         author_kind: gic_proto::AuthorKind::Bot,
+                        author_association: None,
                         state: "COMMENTED".into(),
                         submitted_at_ms: Some(NOW - 5 * DAY + 9 * HOUR),
                         body: None,
@@ -1815,6 +1818,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
                     ReviewRecord {
                         author_login: Some("lena-s".into()),
                         author_kind: gic_proto::AuthorKind::User,
+                        author_association: None,
                         state: "CHANGES_REQUESTED".into(),
                         submitted_at_ms: Some(NOW - HOUR),
                         body: None,
@@ -2177,6 +2181,7 @@ mod journey_line {
         ReviewRecord {
             author_login: Some(login.into()),
             author_kind: kind,
+            author_association: None,
             state: state.into(),
             submitted_at_ms: Some(at),
             body: None,
@@ -3857,6 +3862,7 @@ fn a_conversation_comments_hidden_code_is_marked() {
             db_id: 40,
             author_login: Some("mkoenig".into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             body: "Try:\n\n```\nrun --fast\u{E0041}\u{E0042}\n```".into(),
             created_at_ms: NOW - HOUR,
             minimized: false,
@@ -3942,6 +3948,7 @@ mod since_you_looked {
             db_id: id,
             author_login: Some(who.into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             body: body.into(),
             created_at_ms: NOW - ago,
             minimized: false,
@@ -3960,6 +3967,7 @@ mod since_you_looked {
         d.reviews.push(ReviewRecord {
             author_login: Some("jdoe".into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: "APPROVED".into(),
             submitted_at_ms: Some(NOW - 20 * MIN),
             body: None,
@@ -18797,6 +18805,7 @@ mod landed_view {
             title: "Fix the lock in refresh".into(),
             author_login: Some("sam-k".into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             person_reviewed: None,
         });
         f.rows[0].size = Some(gic_core::cache::Size {
@@ -18820,6 +18829,7 @@ mod landed_view {
             title: "Bump the TLS crate to 0.24".into(),
             author_login: Some("renovate".into()),
             author_kind: gic_proto::AuthorKind::Bot,
+            author_association: None,
             person_reviewed: None,
         });
         f.rows[0].reverted_by = gic_core::landed::RevertLink::Commit {
@@ -25225,6 +25235,7 @@ mod ci_board {
                 title: title.into(),
                 author_login: Some("sam-k".into()),
                 author_kind: gic_proto::AuthorKind::User,
+                author_association: None,
                 person_reviewed: None,
             }),
             size: None,
@@ -26603,6 +26614,7 @@ mod search_view {
             total: 42,
             commits: vec![
                 CommitHit {
+                    pr_author_association: None,
                     repo: "org/api-gateway".into(),
                     oid: "c0ffee".repeat(7)[..40].to_owned(),
                     headline: "Retry the token refresh once (#4790)".into(),
@@ -26624,6 +26636,7 @@ mod search_view {
                     words: true,
                 },
                 CommitHit {
+                    pr_author_association: None,
                     repo: "org/billing".into(),
                     oid: "beef01".repeat(7)[..40].to_owned(),
                     headline: "Refresh tokens on 401".into(),
@@ -29948,6 +29961,7 @@ mod opinions {
         ReviewRecord {
             author_login: Some(who.into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: state.into(),
             submitted_at_ms: Some(NOW - ago),
             body: body.map(str::to_owned),
@@ -31723,6 +31737,7 @@ mod readable_pr {
             db_id: id,
             author_login: Some(who.into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             body: body.into(),
             created_at_ms: NOW - ago,
             minimized: false,
@@ -32275,6 +32290,7 @@ mod two_columns {
         let review = |who: &str, state: &str| ReviewRecord {
             author_login: Some(who.into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: state.into(),
             submitted_at_ms: Some(NOW - HOUR),
             body: None,
@@ -32299,6 +32315,7 @@ mod two_columns {
             .map(|i| ReviewRecord {
                 author_login: Some(format!("reviewer-{i}")),
                 author_kind: gic_proto::AuthorKind::User,
+                author_association: None,
                 state: "APPROVED".into(),
                 submitted_at_ms: Some(NOW - HOUR),
                 body: None,
@@ -44711,6 +44728,7 @@ mod change_tints {
         d.reviews.push(ReviewRecord {
             author_login: Some("kim-r".into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: "COMMENTED".into(),
             submitted_at_ms: Some(NOW - MIN),
             body: None,
@@ -44991,6 +45009,7 @@ mod change_tints {
                 db_id: 77,
                 author_login: Some("sam-q".into()),
                 author_kind: gic_proto::AuthorKind::User,
+                author_association: None,
                 body: "Looks good now.".into(),
                 created_at_ms: NOW - MIN,
                 minimized: false,
@@ -60304,6 +60323,7 @@ mod checked_block {
         ReviewRecord {
             author_login: Some(who.into()),
             author_kind: kind,
+            author_association: None,
             state: state.into(),
             submitted_at_ms: Some(NOW - HOUR),
             body: None,

@@ -724,6 +724,7 @@ mod board_tests {
             title: format!("PR {number}"),
             author_login: Some("me".into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],

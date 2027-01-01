@@ -824,6 +824,7 @@ mod tests {
             db_id,
             author_login: Some("sam".into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             body: String::new(),
             created_at_ms: at,
             minimized: false,
@@ -835,6 +836,7 @@ mod tests {
         ReviewRecord {
             author_login: Some(who.into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: state.into(),
             submitted_at_ms: Some(at),
             body: None,

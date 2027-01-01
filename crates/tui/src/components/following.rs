@@ -1045,6 +1045,7 @@ mod tests {
             title: title.into(),
             author_login: Some("lena".into()),
             author_kind: AuthorKind::User,
+            author_association: None,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],

@@ -32,6 +32,7 @@ expression: q
       "read_at_ms": "[time]",
       "repo": "astral-sh/uv",
       "reporter": "rakhimovv",
+      "reporter_association": "NONE",
       "reporter_kind": "user",
       "rules": [
         "new"
@@ -80,6 +81,7 @@ expression: q
       "read_at_ms": "[time]",
       "repo": "astral-sh/uv",
       "reporter": "zanieb",
+      "reporter_association": "MEMBER",
       "reporter_kind": "user",
       "rules": [
         "question"

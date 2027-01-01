@@ -29,7 +29,7 @@ macro_rules! pr_fields {
     () => {
         "
         id number title body isDraft state createdAt updatedAt
-        author { login __typename }
+        author { login __typename } authorAssociation
         repository { databaseId id nameWithOwner isPrivate }
         labels(first: 100) { totalCount nodes { name color } }
         comments { totalCount }
@@ -140,6 +140,8 @@ pub struct Node {
     created_at: Option<String>,
     updated_at: Option<String>,
     author: Option<Author>,
+    /// Missing: not asked for.
+    author_association: Option<String>,
     repository: Option<Repository>,
     labels: Option<Labels>,
     comments: Option<Count>,
@@ -456,6 +458,7 @@ pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
         body_known: n.body.is_some(),
         body: n.body.unwrap_or_default(),
         author_kind: author_kind(n.author.as_ref().map(|a| a.typename.as_str())),
+        author_association: n.author_association.filter(|a| !a.is_empty()),
         author_login: n.author.map(|a| a.login),
         state,
         is_draft: n.is_draft.ok_or_else(|| bad("draft flag"))?,

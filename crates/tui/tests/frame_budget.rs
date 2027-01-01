@@ -4655,6 +4655,7 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
         .collect();
     let commits: Vec<CommitHit> = (0..gic_core::search::LIMIT as u64)
         .map(|i| CommitHit {
+            pr_author_association: None,
             repo: format!("example-org/service-{:02}", i % 37),
             oid: format!("{i:040x}"),
             headline: format!("Refresh the session token before it expires ({i})"),
@@ -4822,6 +4823,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
             title: "Rewrite the session cache to keep tokens per account".into(),
             author_login: Some("sam".into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             person_reviewed: None,
         }),
         size: None,
@@ -6132,6 +6134,7 @@ fn a_keystroke_in_a_pr_view_with_a_long_description_repaints_within_budget() {
                 } else {
                     gic_proto::AuthorKind::User
                 },
+                author_association: None,
                 body: format!("Comment {c} on the PR.\nWith a second line."),
                 created_at_ms: queue::NOW - (c as i64) * 60_000,
                 minimized: c % 5 == 0,

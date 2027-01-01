@@ -3059,6 +3059,8 @@ mod tests {
         use gic_proto::{Host, PrId, PrRef};
         let line = |checks_complete| {
             let report = agent::FailuresReport {
+                author_login: None,
+                author_association: None,
                 pr_ref: PrRef {
                     host: Host::github_com(),
                     full_name: "o/r".into(),

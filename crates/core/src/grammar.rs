@@ -135,7 +135,9 @@ To add it to Claude Code, run:
   {}
 `gic skill install` prints this line and the lines for Codex, VS Code and Cursor. {}
 
-With --allow-writes the server adds pr_write_send. It sends the write that a pr_write_plan call planned, once, as you, and only when the plan_id still matches (else plan_stale, and nothing is sent). Writes go to GitHub as you: allow them only in a client that asks you before each call. Read-only mode (GIC_READ_ONLY, [safety] read_only) still wins: pr_write_send then refuses every call.",
+With --allow-writes the server adds pr_write_send. It sends the write that a pr_write_plan call planned, once, as you, and only when the plan_id still matches (else plan_stale, and nothing is sent). Writes go to GitHub as you: allow them only in a client that asks you before each call. Read-only mode (GIC_READ_ONLY, [safety] read_only) still wins: pr_write_send then refuses every call.
+
+With --trusted-only every tool leaves out text by people outside the repo: titles, descriptions, comments, reviews, commit messages, diff lines and CI output, unless GitHub names the author as the repo's owner, a member or a collaborator, or the author is you. An author whose tie to the repo is not known counts as outside. The row stays, `text_left_out` names what is missing, and end.text_left_out counts it. The agent cannot turn this off. Names stay: logins, branches, paths, checks and labels.",
         crate::skill::MCP_SETUP[0].1,
         crate::skill::MCP_SETUP_NOTE
     )
@@ -146,6 +148,9 @@ pub struct McpArgs {
     /// Add the tool pr_write_send, which sends a planned write as you.
     #[arg(long)]
     pub allow_writes: bool,
+    /// Leave out text by people outside the repo, in every tool.
+    #[arg(long)]
+    pub trusted_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
@@ -599,7 +604,7 @@ pub enum CiAction {
 
 const CI_HELP: &str = "A pull request's checks, or the CI board without one; `ci rerun` re-runs their failed jobs.
 
-`gic ci` prints the CI board, as the TUI shows it: my open PRs whose CI fails, runs or waits for approval, each with the checks that need a look as its last detail read them; the default branches of my world that are red now, or that passed only on a re-run; and my PRs in a merge queue. A PR or a branch whose CI gic does not know is counted, never listed as passing. `gic ci <PR>` prints the PR's checks: the newest run of each, worst first; with --needs-look only those the board lists (failing, running, unknown, cancelled; at most 20 running and 48 KiB of checks, `meta.left_out` counts the rest), and `meta.counts` counts every check. The board lists at most 10 checks per PR and counts the rest; --json and --ndjson keep it under 52 KiB: 5 checks per PR, then fewer rows. My failing PRs keep their place first, then red default branches, my running and waiting PRs, my PRs in a merge queue, and branches green after a re-run; `meta.mine_left_out`, `meta.branches_left_out` and `meta.queue_left_out` count the rows left out. Human output lists every row.
+`gic ci` prints the CI board, as the TUI shows it: my open PRs whose CI fails, runs or waits for approval, each with the checks that need a look as its last detail read them; the default branches of my world that are red now, or that passed only on a re-run; and my PRs in a merge queue. A PR or a branch whose CI gic does not know is counted, never listed as passing. `gic ci <PR>` prints the PR's checks: the newest run of each, worst first; with --needs-look only those the board lists (failing, running, unknown, cancelled; at most 20 running and 48 KiB of checks, `meta.left_out` counts the rest), and `meta.counts` counts every check. The board lists at most 10 checks per PR and counts the rest; --json and --ndjson keep it under 54 KiB: 5 checks per PR, then fewer rows. My failing PRs keep their place first, then red default branches, my running and waiting PRs, my PRs in a merge queue, and branches green after a re-run; `meta.mine_left_out`, `meta.branches_left_out` and `meta.queue_left_out` count the rows left out. Human output lists every row.
 
 Both read the cache. --sync reads GitHub first: for the board, the reads of `gic next --sync` and then those of `gic landed --sync`, as `r` on the board does; for a PR, its detail (about 1 point). In the TUI, `:ci` and `:ci <PR>` open the same views. `gic ci failures <PR>` says why a check failed.";
 

@@ -2233,6 +2233,7 @@ mod tests {
             title: format!("Title of {number}"),
             author_login: Some("ann".into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],

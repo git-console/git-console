@@ -6991,6 +6991,7 @@ mod tests {
             title: "t".into(),
             author_login: None,
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
@@ -7027,6 +7028,7 @@ mod tests {
             title: "t".into(),
             author_login: None,
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
@@ -7235,6 +7237,7 @@ mod tests {
                             }],
                             total: 1,
                             commits: vec![gic_core::search::CommitHit {
+                                pr_author_association: None,
                                 repo: "o/r".into(),
                                 oid: "a".repeat(40),
                                 headline: "Fix the token".into(),

@@ -144,6 +144,7 @@ fn next_following_prints_the_change_logs_news() {
         labels_known: true,
         author_login: Some(fixture::LOGIN.into()),
         author_kind: gic_proto::AuthorKind::User,
+        author_association: None,
         state: gic_proto::PrState::Open,
         is_draft: false,
         labels: vec![],
@@ -6602,6 +6603,7 @@ mod mcp {
             labels_known: true,
             author_login: Some("someone".into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: gic_proto::PrState::Open,
             is_draft: false,
             labels: vec![],
@@ -7794,6 +7796,174 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
         assert!(gh.requests().contains(&"path_facts"), "{:?}", gh.requests());
         let (status, _, _) = c.finish();
         assert_eq!(status, Some(0));
+    }
+
+    /// With `--trusted-only`, no tool returns text by a person
+    /// outside the repo; a member's text stays, and each row says what it
+    /// lost. The same calls without the option return both, so each one
+    /// proves something. The ties come from GitHub's answer.
+    #[test]
+    fn trusted_only_leaves_out_an_outsiders_text_in_every_tool() {
+        const PR: &str = "ratatui/ratatui#1997";
+        let sb = Sandbox::new("mcp-trusted-only");
+        let store = fixture::Events::new(&sb.root.join("cache"), &sb.root.join("state"));
+        let store_as = |author: &str| {
+            let mut answer: serde_json::Value = serde_json::from_str(include_str!(
+                "../../github/tests/fixtures/pr_detail_ratatui_1997.json"
+            ))
+            .unwrap();
+            let pr = &mut answer["data"]["repository"]["pullRequest"];
+            pr["authorAssociation"] = author.into();
+            pr["title"] = "zzauthor title".into();
+            pr["body"] = "zzauthor body".into();
+            for c in pr["allCommits"]["nodes"].as_array_mut().unwrap() {
+                c["commit"]["message"] = "zzauthor commit".into();
+            }
+            for t in pr["reviewThreads"]["nodes"].as_array_mut().unwrap() {
+                for c in t["comments"]["nodes"].as_array_mut().unwrap() {
+                    let member = c["authorAssociation"] == "MEMBER";
+                    c["body"] = if member {
+                        "zzmember thread"
+                    } else {
+                        "zzoutside thread"
+                    }
+                    .into();
+                    c["diffHunk"] = "@@ -1 +1 @@\n+zzauthor code".into();
+                }
+            }
+            for (i, c) in pr["comments"]["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .enumerate()
+            {
+                // The last one: GitHub gave no tie.
+                let (tie, body) = match i {
+                    0 => ("COLLABORATOR".into(), "zzmember comment"),
+                    1 => ("CONTRIBUTOR".into(), "zzoutside comment"),
+                    _ => (serde_json::Value::Null, "zzoutside comment"),
+                };
+                c["authorAssociation"] = tie;
+                c["body"] = body.into();
+            }
+            let reviews = pr["latestOpinionatedReviews"]["nodes"]
+                .as_array_mut()
+                .unwrap();
+            for (r, (tie, body)) in reviews
+                .iter_mut()
+                .zip([("MEMBER", "zzmember review"), ("NONE", "zzoutside review")])
+            {
+                r["authorAssociation"] = tie.into();
+                r["body"] = body.into();
+            }
+            store.store_detail(&answer.to_string());
+        };
+        let calls = [
+            ("pr_show", serde_json::json!({ "pr": PR })),
+            ("pr_threads", serde_json::json!({ "pr": PR })),
+            ("agent_context", serde_json::json!({ "pr": PR })),
+            ("search", serde_json::json!({ "terms": ["zzauthor"] })),
+        ];
+        let answers = |args: &[&str]| -> Vec<serde_json::Value> {
+            let mut c = Client::start(&sb, args, &[]);
+            let init = c.initialize();
+            assert_eq!(
+                init["result"]["instructions"]
+                    .as_str()
+                    .unwrap()
+                    .contains("--trusted-only"),
+                !args.is_empty()
+            );
+            calls
+                .iter()
+                .map(|(tool, args)| {
+                    let r = c.call(tool, args.clone());
+                    assert_eq!(r["isError"], false, "{tool}: {r}");
+                    let text: serde_json::Value =
+                        serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
+                    assert_eq!(text, r["structuredContent"], "{tool}: both forms");
+                    text
+                })
+                .collect()
+        };
+        let left_out = |v: &serde_json::Value| v["end"]["text_left_out"].as_u64();
+
+        store_as("NONE");
+        for ((tool, _), v) in calls.iter().zip(answers(&[])) {
+            assert!(v.to_string().contains("zzauthor"), "{tool}: {v}");
+            assert_eq!(left_out(&v), None, "{tool}");
+        }
+        for ((tool, _), v) in calls.iter().zip(answers(&["--trusted-only"])) {
+            // The user's own search terms are not host text.
+            let mut shown = v.clone();
+            shown["meta"]["query"] = serde_json::Value::Null;
+            let shown = shown.to_string();
+            assert!(!shown.contains("zzauthor"), "{tool}: {shown}");
+            assert!(!shown.contains("zzoutside"), "{tool}: {shown}");
+            assert_eq!(shown.contains("zzmember"), *tool != "search", "{tool}");
+            assert_eq!(v["meta"]["trusted_only"], true, "{tool}");
+            assert!(left_out(&v) > Some(0), "{tool}: {v}");
+        }
+
+        // The same PR by a member: only the outsiders' text goes.
+        store_as("MEMBER");
+        for ((tool, _), v) in calls.iter().zip(answers(&["--trusted-only"])) {
+            let shown = v.to_string();
+            assert!(shown.contains("zzauthor"), "{tool}: {shown}");
+            assert!(!shown.contains("zzoutside"), "{tool}: {shown}");
+        }
+    }
+
+    /// The issue tools: the reporter of this issue is no member.
+    #[test]
+    fn trusted_only_leaves_out_a_reporters_text() {
+        let sb = Sandbox::new("mcp-trusted-issues");
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        for args in [
+            &["issue", "list", "--sync", "--json"][..],
+            &["issue", "status", ISSUE, "--sync", "--json"],
+        ] {
+            let out = sb.run(args, &env);
+            assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+        }
+        for (args, trusted_only) in [(&[][..], false), (&["--trusted-only"], true)] {
+            let mut c = Client::start(&sb, args, &[]);
+            c.initialize();
+            for (tool, args) in [
+                ("issue_show", serde_json::json!({ "issue": ISSUE })),
+                ("issue_status", serde_json::json!({ "issue": ISSUE })),
+            ] {
+                let r = c.call(tool, args);
+                assert_eq!(r["isError"], false, "{tool}: {r}");
+                let shown = r["structuredContent"].to_string();
+                // Its title; its description and comment, in `issue_show`.
+                assert_eq!(
+                    shown.contains("license-file globs"),
+                    !trusted_only,
+                    "{tool}: {shown}"
+                );
+                for text in ["I discovered this issue", "this might not be valid"] {
+                    assert_eq!(
+                        shown.contains(text),
+                        !trusted_only && tool == "issue_show",
+                        "{tool}: {shown}"
+                    );
+                }
+                // The row stays, with its author.
+                assert!(shown.contains("zahlman"), "{tool}: {shown}");
+            }
+            // Every row of the list: a member's title stays.
+            let r = c.call("issues", serde_json::json!({}));
+            let rows = r["structuredContent"]["items"].as_array().unwrap();
+            assert_eq!(rows.len(), 25, "{r}");
+            for row in rows {
+                let member = ["OWNER", "MEMBER", "COLLABORATOR"]
+                    .contains(&row["author_association"].as_str().unwrap());
+                assert_eq!(row.get("title").is_some(), member || !trusted_only, "{row}");
+            }
+        }
     }
 
     /// NEX-236: `agent_context` with `sync` reads the PR, its CI
