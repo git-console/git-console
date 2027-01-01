@@ -136,12 +136,8 @@ impl Decision {
     }
 }
 
-/// An open PR's review decision as stored. `None`: not known, or not
-/// open (a decision after the end is no news).
+/// A PR's review decision as stored, also after its end. `None`: not known.
 pub fn decision(summary: &PrSummary) -> Option<Decision> {
-    if summary.state != PrState::Open {
-        return None;
-    }
     match summary.details.as_ref()?.review_now() {
         crate::review::ReviewNow::Decision(ReviewDecision::Approved) => Some(Decision::Approved),
         crate::review::ReviewNow::Decision(ReviewDecision::ChangesRequested) => {
@@ -350,6 +346,9 @@ pub struct Found {
     pub pr: gic_proto::PrId,
     pub facts: Vec<Fact>,
     pub decision: Option<Decision>,
+    /// The PR is open. A decision after the end is no news: the log keeps
+    /// it in the standing, with no event.
+    pub open: bool,
     pub standing: Standing,
     /// `None`: how it landed is not read, or it did not land.
     pub landing: Option<Landing>,

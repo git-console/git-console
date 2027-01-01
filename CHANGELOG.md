@@ -17,6 +17,8 @@ tool copies the matching section into the GitHub release notes.
   none. The title of the x-ray keeps its margin when it wraps.
 
 ### Fixed
+- `gic next --following` and `gic watch mine`: a merged pull request shows its
+  last review decision, not the one Git Console saw before the merge.
 - Following says since when changes are requested, as the queue does.
 - The header no longer says `opening #…` after the pull request is open.
 
