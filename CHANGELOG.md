@@ -18,6 +18,7 @@ tool copies the matching section into the GitHub release notes.
 
 ### Fixed
 - Following says since when changes are requested, as the queue does.
+- The header no longer says `opening #…` after the pull request is open.
 
 ## 0.1.0 - 2027-01-01
 

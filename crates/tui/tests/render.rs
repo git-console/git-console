@@ -20329,6 +20329,8 @@ mod landed_view {
             pr: Box::new(queue()[0].clone()),
         });
         assert_eq!(h.app.depth(), depth + 1, "on top of :landed");
+        // It is open: the words that said it opens are gone.
+        assert!(!h.screen(200, 50).contains("opening #14437"));
         assert!(
             commands_of(&mut h)
                 .iter()
