@@ -10283,20 +10283,25 @@ fn landed_rows<P: rusqlite::Params>(
                 e.insert((tags, tag_state(conn, repo_id)?, stable))
             }
         };
-        let placed = of_repo.place(&oid, seq, at, fetched, tags, held);
-        // Only a change that is in a release has a time to it (#662).
-        let after = |placed: &crate::landed::Placed, tags| match placed.placement() {
-            crate::landed::Placement::Release(_) => {
-                crate::landed::released_after(&placed.release, at, tags, held)
-            }
-            _ => None,
+        // Off the chain, and landed before a force push that dropped
+        // commits: the branch lost it. Not known while a walk has
+        // not read the chain down to it.
+        let rewritten =
+            seq.is_none() && !chain_goes_on && rewrites.get(&repo_id).is_some_and(|f| at < *f);
+        let place = Place {
+            repo: repo_id,
+            oid: &oid,
+            seq,
+            landed_ms: at,
+            fetched_ms: fetched,
+            rewritten,
         };
-        let released_after_ms = after(&placed, tags);
+        let places = place.read(conn, of_repo, tags, held, stable_tags.as_deref())?;
+        let (placed, released_after_ms) = places.any;
         // The same rules among the stable releases only (#904).
-        let stable = stable_tags.as_ref().map(|stable_tags| {
-            let p = of_repo.place(&oid, seq, at, fetched, stable_tags, held);
+        let stable = places.stable.map(|(p, released_after_ms)| {
             Box::new(crate::landed::Stable {
-                released_after_ms: after(&p, stable_tags),
+                released_after_ms,
                 release: p.release,
                 revert: p.revert,
                 only_prereleases: held.only_prereleases,
@@ -10359,12 +10364,7 @@ fn landed_rows<P: rusqlite::Params>(
             failed_checks,
             release,
             seq,
-            // Off the chain, and landed before a force push that dropped
-            // commits (#902): the branch lost it. Not known while a walk
-            // has not read the chain down to it (#987).
-            rewritten: seq.is_none()
-                && !chain_goes_on
-                && rewrites.get(&repo_id).is_some_and(|f| at < *f),
+            rewritten,
             released_after_ms,
             stable,
             fetched_at_ms: fetched,
@@ -12150,6 +12150,169 @@ pub(super) fn release_tags(conn: &Connection, repo: i64) -> Result<Vec<crate::la
             .collect()
         })
         .map_err(|e| Error::cache("read releases", e))
+}
+
+/// One landed commit to place among its repo's releases.
+pub(super) struct Place<'a> {
+    pub repo: i64,
+    pub oid: &'a str,
+    /// Its number on the stored chain.
+    pub seq: Option<i64>,
+    pub landed_ms: i64,
+    pub fetched_ms: i64,
+    /// Its branch was rewritten since: what gic kept of it is of a
+    /// commit the branch may have lost.
+    pub rewritten: bool,
+}
+
+/// A placement, and the time from the landing to its release.
+type PlacedAfter = (crate::landed::Placed, Option<i64>);
+
+/// Where a landed commit stands among all releases, and among the stable
+/// ones when that can differ.
+pub(super) struct Places {
+    pub any: PlacedAfter,
+    pub stable: Option<PlacedAfter>,
+}
+
+impl Place<'_> {
+    /// The one read of a commit's place: by the stored chain and list of
+    /// releases (`RepoReverts::place`), else, where they do not know it,
+    /// by the release kept of it: once it left their reach, or
+    /// while an older release has no place.
+    pub fn read(
+        &self,
+        conn: &Connection,
+        reverts: &crate::landed::RepoReverts,
+        tags: &[crate::landed::StoredTag],
+        state: &crate::landed::TagState,
+        stable_tags: Option<&[crate::landed::StoredTag]>,
+    ) -> Result<Places> {
+        use crate::landed::{KeptRelease, Placement, Release, StoredTag, released_after};
+        let live = |tags: &[StoredTag]| {
+            let p = reverts.place(
+                self.oid,
+                self.seq,
+                self.landed_ms,
+                self.fetched_ms,
+                tags,
+                state,
+            );
+            // Only a change that is in a release has a time to it.
+            let after = match p.placement() {
+                Placement::Release(_) => released_after(&p.release, self.landed_ms, tags, state),
+                _ => None,
+            };
+            (p, after)
+        };
+        let any = live(tags);
+        let stable = stable_tags.map(live);
+        let known = |p: &PlacedAfter| p.0.release != Release::Unknown;
+        if self.rewritten || (known(&any) && stable.as_ref().is_none_or(known)) {
+            return Ok(Places { any, stable });
+        }
+        let Some(kept) = kept_release(conn, self.repo, self.oid)? else {
+            return Ok(Places { any, stable });
+        };
+        let of = |live: PlacedAfter, k: Option<&KeptRelease>| {
+            let by_kept = k.and_then(|k| {
+                Some((
+                    reverts.place_kept(self.oid, self.seq, &live.0, &kept, k)?,
+                    k,
+                ))
+            });
+            match by_kept {
+                Some((p, k)) => {
+                    let after = k.at_ms - self.landed_ms;
+                    (p, (k.published && after >= 0).then_some(after))
+                }
+                None => live,
+            }
+        };
+        let stable = stable.unwrap_or_else(|| any.clone());
+        Ok(Places {
+            stable: Some(of(stable, kept.first_stable())),
+            any: of(any, Some(&kept.first)),
+        })
+    }
+}
+
+type KeptRow = (
+    (String, String, i64, bool, bool),
+    (Option<String>, Option<String>, Option<i64>),
+);
+
+/// The release kept of one landed commit, by its key.
+fn kept_release(conn: &Connection, repo: i64, oid: &str) -> Result<Option<crate::landed::Kept>> {
+    conn.prepare_cached(
+        "SELECT name, commit_oid, at_ms, prerelease, published, stable_name, stable_oid, stable_ms,
+                revert_known, reverted_by
+         FROM kept_releases WHERE repo_db_id = ?1 AND oid = ?2",
+    )
+    .and_then(|mut s| {
+        s.query_row(params![repo, oid], |r| kept_of(r, 0))
+            .optional()
+    })
+    .map_err(|e| Error::cache("read a kept release", e))
+}
+
+/// Every release kept of a repo's landed commits, by commit.
+pub(super) fn kept_releases(
+    conn: &Connection,
+    repo: i64,
+) -> Result<std::collections::HashMap<String, crate::landed::Kept>> {
+    conn.prepare_cached(
+        "SELECT oid, name, commit_oid, at_ms, prerelease, published, stable_name, stable_oid,
+                stable_ms, revert_known, reverted_by
+         FROM kept_releases WHERE repo_db_id = ?1",
+    )
+    .and_then(|mut s| {
+        s.query_map([repo], |r| Ok((r.get(0)?, kept_of(r, 1)?)))?
+            .collect()
+    })
+    .map_err(|e| Error::cache("read the kept releases", e))
+}
+
+fn kept_of(r: &rusqlite::Row<'_>, at: usize) -> rusqlite::Result<crate::landed::Kept> {
+    use crate::landed::{Kept, KeptRelease, PrLink, RevertLink};
+    let ((name, commit_oid, at_ms, prerelease, published), stable): KeptRow = (
+        (
+            r.get(at)?,
+            r.get(at + 1)?,
+            r.get(at + 2)?,
+            r.get(at + 3)?,
+            r.get(at + 4)?,
+        ),
+        (r.get(at + 5)?, r.get(at + 6)?, r.get(at + 7)?),
+    );
+    Ok(Kept {
+        first: KeptRelease {
+            name,
+            commit_oid,
+            at_ms,
+            prerelease,
+            published,
+        },
+        // The schema stores the three together.
+        stable: match stable {
+            (Some(name), Some(commit_oid), Some(at_ms)) => Some(KeptRelease {
+                name,
+                commit_oid,
+                at_ms,
+                prerelease: false,
+                published,
+            }),
+            _ => None,
+        },
+        reverted_by: match (r.get(at + 8)?, r.get(at + 9)?) {
+            (false, _) => RevertLink::Unknown,
+            (true, None) => RevertLink::None,
+            (true, Some(oid)) => RevertLink::Commit {
+                oid,
+                pr: PrLink::Unknown,
+            },
+        },
+    })
 }
 
 /// Stored workflows for an exact commit, also when no landing is stored.

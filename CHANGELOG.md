@@ -25,6 +25,8 @@ tool copies the matching section into the GitHub release notes.
   none. The title of the x-ray keeps its margin when it wraps.
 
 ### Fixed
+- A change that landed more than 30 days ago keeps the release that holds it.
+  Before, Git Console said that the release was not known.
 - `gic next --following` and `gic watch mine`: a merged pull request shows its
   last review decision, not the one Git Console saw before the merge.
 - Following says since when changes are requested, as the queue does.

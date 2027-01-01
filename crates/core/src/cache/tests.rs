@@ -25713,6 +25713,45 @@ mod flow_rows {
                 "{}: the reverted count",
                 case.name
             );
+            // The releases have no place while more history comes
+            // below the chain, and past the reach the chain is gone. Every
+            // caller still names the release, or says that it is not known:
+            // never another release, "not released" or "reverted".
+            for lost in [
+                "UPDATE release_tags SET base_seq = NULL",
+                "DELETE FROM main_chain",
+            ] {
+                let lose = move |c: &mut Connection| {
+                    c.execute(lost, []).map_err(|e| Error::cache("test", e))
+                };
+                cache.call(lose).await.unwrap();
+                let after = said(&cache, 101, 'a').await;
+                let name = format!("{}, {lost}", case.name);
+                let reverted = case.reverts.iter().any(|(by, of)| *of == 'a' && *by != 'w');
+                let not_known = [
+                    "not_placed",
+                    "revert_reverted",
+                    "revert_undone_not_known",
+                    "revert_release_not_known",
+                ];
+                let kept = after == Said::all(case.want) && case.fixes;
+                let none = not_known.iter().any(|w| after == Said::all(w));
+                assert!(kept || none, "{name}: {after:?}");
+                // What reverts it, or that this is not known, stays too.
+                let commit = |by: &crate::landed::RevertLink| match by {
+                    crate::landed::RevertLink::Commit { oid, .. } => Some(oid.clone()),
+                    _ => None,
+                };
+                let stands = cache.stored_commit(1, oid('a')).await.unwrap().stands;
+                let by = stands.unwrap().reverted_by;
+                if kept {
+                    assert_eq!(commit(&by), commit(&row.reverted_by), "{name}");
+                    let not_known = |by: &_| *by == crate::landed::RevertLink::Unknown;
+                    assert_eq!(not_known(&by), not_known(&row.reverted_by), "{name}");
+                }
+                // Only a revert, or a release cut before one, puts it in doubt.
+                assert!(kept || reverted || !case.fixes, "{name}: {after:?}");
+            }
         }
     }
 

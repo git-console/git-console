@@ -12,6 +12,12 @@ actionable.
   the `landed` items it uses (re-review of #979: `release_rhythm.rs`
   in seconds, probes included). `clippy-driver` takes the same file;
   set `TMPDIR` to a scratch folder, or it fails on `/dev`.
+- A landing's place comes from `Place::read` (`cache/read.rs`), never from
+  `RepoReverts::place` alone: past 30 days the chain and the list of
+  releases do not reach the landing, and `kept_releases` answers.
+  What a fact kept past the chain must hold: the reverts too. A chain
+  commit with no landing can revert a change, and goes with the chain;
+  `every_caller_places_a_change_by_the_claims_end` ages each case.
 - Never key a release line on the stored chain (`base_seq`, final
   review of #979). The releases reach is 31 days and the chain prune
   keeps 30, so a release in reach can sit on a pruned row; and a walk

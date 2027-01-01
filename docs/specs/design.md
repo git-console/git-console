@@ -2471,7 +2471,8 @@ is the form for a column or a cut line; wide is the form for text.
      `reverted by #4400`, `in v2.9.0 · reverted by #4400`, `? reverted by
      #4400`, `release not known: a later commit may revert it`, or
      `release not known` (also for every commit older than the landed
-     history Git Console stores). A commit with no landing of its own takes that
+     history Git Console stores). A landing keeps the release that shipped it
+     for the 90 days it is stored. A commit with no landing of its own takes that
      of its PR's merge commit, said of the PR: `#4311 in v2.9.0` (a squash
      puts another commit on the branch). No word while a part that can
      name it is still read.

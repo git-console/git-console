@@ -1095,6 +1095,8 @@ type RepoReleases = (
 struct Releases {
     repos: std::collections::HashMap<i64, RepoReleases>,
     reverts: Option<crate::landed::AllReverts>,
+    /// Each repo's newest rewrite of its default branch.
+    rewrites: Option<std::collections::HashMap<i64, i64>>,
 }
 
 impl Releases {
@@ -1144,9 +1146,24 @@ impl Releases {
             none => none.insert(super::read::all_reverts(conn)?),
         }
         .of(repo);
-        let placed = reverts.place(oid, seq, at, fetched, tags, state);
-        let stable = (stable_tags.as_ref())
-            .map(|stable_tags| reverts.place(oid, seq, at, fetched, stable_tags, state));
+        let rewritten = match (&mut self.rewrites, seq) {
+            (_, Some(_)) => false,
+            (Some(r), None) => r.get(&repo).is_some_and(|f| at < *f),
+            (none, None) => {
+                let read = none.insert(super::read::rewrites(conn)?);
+                read.get(&repo).is_some_and(|f| at < *f)
+            }
+        };
+        let place = super::read::Place {
+            repo,
+            oid,
+            seq,
+            landed_ms: at,
+            fetched_ms: fetched,
+            rewritten,
+        };
+        let places = place.read(conn, reverts, tags, state, stable_tags.as_deref())?;
+        let (placed, stable) = (places.any.0, places.stable.map(|s| s.0));
         let (placement, by) = crate::issues::ship_placement(placed, stable);
         Ok((placement, by, state.only_prereleases))
     }

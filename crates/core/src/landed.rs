@@ -417,6 +417,170 @@ impl Placed {
     }
 }
 
+/// A release that held a landed commit when gic last placed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptRelease {
+    pub name: String,
+    /// The commit it named then: at another one it is another release.
+    pub commit_oid: String,
+    pub at_ms: i64,
+    pub prerelease: bool,
+    /// `at_ms` is a GitHub Release's publish time, not a tag's commit
+    /// time.
+    pub published: bool,
+}
+
+/// What stays of a landed commit's placement once it leaves the reach: the
+/// stored chain and the list of releases go back about 30 days, the landing
+/// stays for 90.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kept {
+    /// The first release that held it.
+    pub first: KeptRelease,
+    /// The first stable one, beside a `first` that is a prerelease.
+    pub stable: Option<KeptRelease>,
+    /// The commit that reverts it after that release, as `Placed::by`,
+    /// with no PR: a chain commit with no landing goes with the chain.
+    pub reverted_by: RevertLink,
+}
+
+impl Kept {
+    /// What to keep of a commit placed in `any`, and among the stable
+    /// releases in `stable`. `None`: no release ships it.
+    pub fn of(
+        any: &Placed,
+        stable: Option<&Placed>,
+        tags: &[StoredTag],
+        state: &TagState,
+    ) -> Option<Self> {
+        let kept = |p: &Placed| match p.placement() {
+            Placement::Release(Release::Tag { name, .. }) => {
+                tag_of(&name, tags).map(|t| KeptRelease {
+                    name,
+                    commit_oid: t.tag.commit_oid.clone(),
+                    at_ms: t.tag.at_ms,
+                    prerelease: t.tag.prerelease,
+                    published: state.source == Some(TagSource::Releases),
+                })
+            }
+            _ => None,
+        };
+        let first = kept(any)?;
+        let stable = stable.filter(|_| first.prerelease).and_then(kept);
+        Some(Self {
+            first,
+            stable,
+            reverted_by: match &any.by {
+                RevertLink::Commit { oid, .. } => RevertLink::Commit {
+                    oid: oid.clone(),
+                    pr: PrLink::Unknown,
+                },
+                by => by.clone(),
+            },
+        })
+    }
+
+    /// What a new read of releases leaves of it. A listed release counts
+    /// only at the commit it had, and with the mark it has now (a
+    /// prerelease can become the release). One that a list this long must
+    /// hold, and does not, was deleted.
+    pub fn after_read(self, tags: &[StoredTag], state: &TagState) -> Option<Self> {
+        let still = |k: KeptRelease| match tags.iter().find(|t| t.tag.name == k.name) {
+            Some(t) => (!t.moving && t.tag.commit_oid == k.commit_oid).then_some(KeptRelease {
+                prerelease: t.tag.prerelease,
+                ..k
+            }),
+            None => (state.complete_from_ms.is_none_or(|from| k.at_ms < from)).then_some(k),
+        };
+        let stable = self.stable.and_then(still);
+        let reverted_by = self.reverted_by;
+        match still(self.first) {
+            Some(first) => Some(Self {
+                stable: stable.filter(|_| first.prerelease),
+                first,
+                reverted_by,
+            }),
+            // A nightly goes; the stable release after it still holds the
+            // change.
+            None => stable.map(|first| Self {
+                first,
+                stable: None,
+                reverted_by,
+            }),
+        }
+    }
+
+    /// The first stable release it knows.
+    pub fn first_stable(&self) -> Option<&KeptRelease> {
+        match self.first.prerelease {
+            true => self.stable.as_ref(),
+            false => Some(&self.first),
+        }
+    }
+}
+
+impl RepoReverts {
+    /// Where commit `oid` stands by `kept`, its first release or its first
+    /// stable one (`release`), when `place` says that its release is not
+    /// known (`live`). A release published later is never its first one,
+    /// and an older one was known not to hold it. `None`: the kept release
+    /// proves nothing. A revert that landed after the release was
+    /// published is not in it; of an earlier one the release can hold both.
+    pub fn place_kept(
+        &self,
+        oid: &str,
+        seq: Option<i64>,
+        live: &Placed,
+        kept: &Kept,
+        release: &KeptRelease,
+    ) -> Option<Placed> {
+        if live.release != Release::Unknown {
+            return None;
+        }
+        let (revert, by) = match (self.of.get(oid), &kept.reverted_by) {
+            (Some(r), _) => {
+                let after = release.published && r.landed_ms.is_some_and(|at| at >= release.at_ms);
+                if !after {
+                    return None;
+                }
+                let by = match r.undone {
+                    true => RevertLink::Unknown,
+                    false => live.by.clone(),
+                };
+                (RevertState::AfterRelease, by)
+            }
+            (None, by @ RevertLink::Commit { .. }) => (RevertState::AfterRelease, by.clone()),
+            (None, RevertLink::Unknown) => (RevertState::None, RevertLink::Unknown),
+            // Every commit of the chain is above one that left it: one not
+            // read could revert it.
+            (None, RevertLink::None) if seq.is_none() && !self.gaps.is_empty() => {
+                (RevertState::None, RevertLink::Unknown)
+            }
+            (None, RevertLink::None) => (RevertState::None, live.by.clone()),
+        };
+        Some(Placed {
+            release: Release::Tag {
+                name: release.name.clone(),
+                prerelease: release.prerelease,
+            },
+            revert,
+            by,
+        })
+    }
+
+    /// What reverts commit `oid`, for the release kept of it: a revert of
+    /// a chain commit goes with the chain. `None`: no stored commit does.
+    pub fn kept_link(&self, oid: &str) -> Option<RevertLink> {
+        self.of.get(oid).map(|r| match r.undone {
+            true => RevertLink::Unknown,
+            false => RevertLink::Commit {
+                oid: r.by.0.clone(),
+                pr: PrLink::Unknown,
+            },
+        })
+    }
+}
+
 /// Whether a change's placement among all releases (`any`) says where it
 /// ships, and not its placement among the stable ones (`stable`, of the
 /// first stable release `stable_release`). The one rule of an issue's
@@ -6831,6 +6995,114 @@ mod tests {
             Unreleased::Unknown(NotKnown::Unplaced("0.10.5".into()))
         );
         assert!(matches!(waits(Some(4)), Unreleased::Known(_)));
+    }
+
+    /// A kept release holds a change whose revert landed after it
+    /// was published. One that landed before can be in it too.
+    #[test]
+    fn a_kept_release_answers_only_for_later_reverts() {
+        let oid = "a".repeat(40);
+        let kept = Kept {
+            first: KeptRelease {
+                name: "v1".into(),
+                commit_oid: "b".repeat(40),
+                at_ms: 100,
+                prerelease: false,
+                published: true,
+            },
+            stable: None,
+            reverted_by: RevertLink::None,
+        };
+        let by = RevertLink::Commit {
+            oid: "c".repeat(40),
+            pr: PrLink::Pr(7),
+        };
+        let place = |landed_ms, published| {
+            let mut repo = RepoReverts::default();
+            let r = Reverts {
+                undone: false,
+                first: None,
+                landed_ms,
+                off: true,
+                by: ("c".repeat(40), PrLink::Pr(7)),
+            };
+            repo.of.insert(oid.clone(), r);
+            let state = TagState::default();
+            let live = repo.place(&oid, None, 10, 10, &[], &state);
+            let release = KeptRelease {
+                published,
+                ..kept.first.clone()
+            };
+            repo.place_kept(&oid, None, &live, &kept, &release)
+        };
+        let after = place(Some(100), true).unwrap();
+        assert_eq!(after.revert, RevertState::AfterRelease);
+        assert_eq!(after.by, by);
+        assert_eq!(place(Some(99), true), None);
+        assert_eq!(place(None, true), None, "when it landed is not known");
+        assert_eq!(place(Some(100), false), None, "a tag's commit time");
+    }
+
+    /// What a new list of releases leaves of a kept release.
+    #[test]
+    fn a_kept_release_ends_when_the_list_says_so() {
+        let listed = |name: &str, c: char, at_ms, prerelease, moving| StoredTag {
+            tag: Tag {
+                name: name.into(),
+                commit_oid: c.to_string().repeat(40),
+                at_ms,
+                prerelease,
+                latest: false,
+            },
+            moving,
+            base_seq: None,
+            branch_point: None,
+        };
+        let kept = |name: &str, c: char, at_ms, prerelease| KeptRelease {
+            name: name.into(),
+            commit_oid: c.to_string().repeat(40),
+            at_ms,
+            prerelease,
+            published: true,
+        };
+        let state = |from| TagState {
+            source: Some(TagSource::Releases),
+            complete_from_ms: Some(from),
+            ..TagState::default()
+        };
+        let both = Kept {
+            first: kept("v2-rc", 'a', 10, true),
+            stable: Some(kept("v2", 'b', 20, false)),
+            reverted_by: RevertLink::None,
+        };
+        let v2 = Kept {
+            first: kept("v2", 'b', 20, false),
+            stable: None,
+            reverted_by: RevertLink::None,
+        };
+        let rc = || listed("v2-rc", 'a', 10, true, false);
+        let stable = || listed("v2", 'b', 20, false, false);
+        let after = |tags: &[StoredTag], from| both.clone().after_read(tags, &state(from));
+        // Listed as before, or older than a cut list.
+        assert_eq!(after(&[rc(), stable()], 0), Some(both.clone()));
+        assert_eq!(after(&[], 21), Some(both.clone()));
+        // The prerelease was deleted, or its tag moved: v2 holds it.
+        assert_eq!(after(&[stable()], 0), Some(v2.clone()));
+        assert_eq!(after(&[stable()], 15), Some(both.clone()), "cut below v2");
+        let moved = listed("v2-rc", 'c', 10, true, false);
+        assert_eq!(after(&[moved, stable()], 0), Some(v2.clone()));
+        let moving = listed("v2-rc", 'a', 10, true, true);
+        assert_eq!(after(&[moving, stable()], 0), Some(v2));
+        // The prerelease became the release.
+        let now = Kept {
+            first: kept("v2-rc", 'a', 10, false),
+            stable: None,
+            reverted_by: RevertLink::None,
+        };
+        let promoted = listed("v2-rc", 'a', 10, false, false);
+        assert_eq!(after(&[promoted, stable()], 0), Some(now));
+        // Both gone.
+        assert_eq!(after(&[], 0), None);
     }
 
     /// The earliest tag whose base is at or above the commit holds it; a

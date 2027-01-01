@@ -982,6 +982,7 @@ pub(super) const HISTORY: &[&str] = &[
     "landed_events",
     "landed_commits",
     "landed_revert_targets",
+    "kept_releases",
     "main_chain",
     "chain_revert_targets",
     "landed_sync",
@@ -1076,7 +1077,7 @@ fn swap_in(conn: &mut Connection, repo: i64) -> Result<(usize, usize)> {
                  AND oid NOT IN (SELECT oid FROM fresh.landed_commits WHERE repo_db_id = {repo})"
             ),
             // They go with their landing or chain row.
-            "landed_revert_targets" | "chain_revert_targets" => continue,
+            "landed_revert_targets" | "chain_revert_targets" | "kept_releases" => continue,
             _ => "false".to_owned(),
         };
         tx.execute(
@@ -6129,6 +6130,9 @@ pub(super) fn record_landed(
         record_chain_below(&tx, repo, b)?;
     }
     record_chain_reverts(&tx, repo, &l.reverts)?;
+    if let Some(crate::landed::ReleasesRead::Read { .. }) = &l.releases {
+        keep_releases(&tx, repo)?;
+    }
     match &l.frontier {
         crate::landed::Frontier::Keep => {}
         crate::landed::Frontier::Clear => {
@@ -6396,6 +6400,107 @@ fn record_chain_reverts(
         [repo],
     )
     .map_err(|e| Error::cache("store the revert targets of landed chain commits", e))?;
+    Ok(())
+}
+
+/// Keep the release of each landed commit that this read of releases
+/// places in one, before its chain row goes. A commit whose place
+/// is not known keeps the release it had, unless the read says that the
+/// release moved or was deleted. A known other answer (not released,
+/// reverted before a release) removes it.
+fn keep_releases(tx: &rusqlite::Transaction<'_>, repo: i64) -> Result<()> {
+    use crate::landed::{Kept, Placement, Release, RevertLink};
+    let tags = super::read::release_tags(tx, repo)?;
+    let state = super::read::tag_state(tx, repo)?;
+    let stable_tags = crate::landed::stable_tags(&tags);
+    let all = super::read::all_reverts(tx)?;
+    let reverts = all.of(repo);
+    let mut stored = super::read::kept_releases(tx, repo)?;
+    let on_chain: Vec<(String, i64, i64, i64)> = tx
+        .prepare_cached(
+            "SELECT c.oid, m.seq, e.occurred_at_ms, e.fetched_at_ms FROM main_chain m
+             JOIN landed_commits c ON c.repo_db_id = m.repo_db_id AND c.oid = m.oid
+             JOIN events e ON e.event_key = c.event_key
+             WHERE m.repo_db_id = ?1",
+        )
+        .and_then(|mut s| {
+            s.query_map([repo], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect()
+        })
+        .map_err(|e| Error::cache("read the landings to keep a release of", e))?;
+    let still = |oid: &str, had: Kept| {
+        let kept = had.after_read(&tags, &state)?;
+        Some(Kept {
+            reverted_by: reverts.kept_link(oid).unwrap_or(kept.reverted_by),
+            ..kept
+        })
+    };
+    // Each commit's stored release, and what is to be stored.
+    let mut now: Vec<(String, Option<Kept>, Option<Kept>)> = Vec::new();
+    for (oid, seq, at, fetched) in on_chain {
+        let place = |tags: &[_]| reverts.place(&oid, Some(seq), at, fetched, tags, &state);
+        let any = place(&tags);
+        let had = stored.remove(&oid);
+        let keep = match any.placement() {
+            Placement::Release(Release::Tag { .. }) => {
+                let stable = stable_tags.as_deref().map(place);
+                Kept::of(&any, stable.as_ref(), &tags, &state)
+            }
+            p if p.unknown().is_some() => had.clone().and_then(|k| still(&oid, k)),
+            _ => None,
+        };
+        now.push((oid, had, keep));
+    }
+    for (oid, had) in stored {
+        let keep = still(&oid, had.clone());
+        now.push((oid, Some(had), keep));
+    }
+    let mut put = tx
+        .prepare_cached(
+            "INSERT INTO kept_releases (repo_db_id, oid, name, commit_oid, at_ms, prerelease,
+               published, stable_name, stable_oid, stable_ms, revert_known, reverted_by)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT (repo_db_id, oid) DO UPDATE SET
+               name = excluded.name, commit_oid = excluded.commit_oid, at_ms = excluded.at_ms,
+               prerelease = excluded.prerelease, published = excluded.published,
+               stable_name = excluded.stable_name, stable_oid = excluded.stable_oid,
+               stable_ms = excluded.stable_ms, revert_known = excluded.revert_known,
+               reverted_by = excluded.reverted_by",
+        )
+        .map_err(|e| Error::cache("prepare a kept release", e))?;
+    let mut remove = tx
+        .prepare_cached("DELETE FROM kept_releases WHERE repo_db_id = ?1 AND oid = ?2")
+        .map_err(|e| Error::cache("prepare a kept release's end", e))?;
+    for (oid, had, keep) in now.iter().filter(|(_, had, keep)| had != keep) {
+        match keep {
+            Some(Kept {
+                first,
+                stable,
+                reverted_by,
+            }) => put.execute(params![
+                repo,
+                oid,
+                first.name,
+                first.commit_oid,
+                first.at_ms,
+                first.prerelease,
+                first.published,
+                stable.as_ref().map(|s| &s.name),
+                stable.as_ref().map(|s| &s.commit_oid),
+                stable.as_ref().map(|s| s.at_ms),
+                *reverted_by != RevertLink::Unknown,
+                match reverted_by {
+                    RevertLink::Commit { oid, .. } => Some(oid),
+                    RevertLink::None | RevertLink::Unknown => None,
+                },
+            ]),
+            None => {
+                debug_assert!(had.is_some());
+                remove.execute(params![repo, oid])
+            }
+        }
+        .map_err(|e| Error::cache(format!("keep the release of {oid}"), e))?;
+    }
     Ok(())
 }
 
