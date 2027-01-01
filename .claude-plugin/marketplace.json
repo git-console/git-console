@@ -13,7 +13,7 @@
         "source": "git-subdir",
         "url": "https://github.com/git-console/git-console.git",
         "path": "skills/gic",
-        "ref": "v0.1.0"
+        "ref": "v0.1.0-rc.1"
       },
       "skills": ["./"],
       "mcpServers": { "gic": { "command": "gic", "args": ["mcp"] } }

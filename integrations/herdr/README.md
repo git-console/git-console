@@ -32,7 +32,7 @@ Git Console's TUI.
 ## Install
 
 ```sh
-herdr plugin install git-console/git-console/integrations/herdr --ref v0.1.0
+herdr plugin install git-console/git-console/integrations/herdr --ref v0.1.0-rc.1
 ```
 
 From a checkout: `herdr plugin link integrations/herdr`.

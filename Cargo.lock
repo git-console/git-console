@@ -766,7 +766,7 @@ dependencies = [
 
 [[package]]
 name = "gic-cli"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "clap",
  "gic-core",
@@ -779,7 +779,7 @@ dependencies = [
 
 [[package]]
 name = "gic-core"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "clap",
  "gic-proto",
@@ -806,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "gic-github"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "gic-core",
  "gic-proto",
@@ -822,7 +822,7 @@ dependencies = [
 
 [[package]]
 name = "gic-mcp"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "clap",
  "gic-cli",
@@ -836,14 +836,14 @@ dependencies = [
 
 [[package]]
 name = "gic-proto"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "gic-tui"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "crossterm",
  "futures-core",
@@ -861,7 +861,7 @@ dependencies = [
 
 [[package]]
 name = "git-console"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "clap",
  "clap_complete",
