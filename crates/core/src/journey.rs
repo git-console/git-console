@@ -1185,6 +1185,7 @@ mod tests {
             took_ms: Some(H),
             queued_ms: None,
             ended_at_ms: Some(11 * H),
+            failed_at_ms: None,
             actions: Actions::Green,
         };
         tip.release = Release::Tag {

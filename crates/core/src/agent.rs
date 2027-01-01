@@ -2657,6 +2657,7 @@ mod tests {
                 took_ms: Some(600_000),
                 queued_ms: Some(5_000),
                 ended_at_ms: None,
+                failed_at_ms: None,
                 actions: crate::landed::Actions::Green,
             },
             // Host text, cleaned as the workflow names are.
@@ -9104,6 +9105,7 @@ mod golden {
                 took_ms: Some(200),
                 queued_ms: None,
                 ended_at_ms: Some(1_200),
+                failed_at_ms: None,
                 actions: crate::landed::Actions::Green,
             };
             tip.released_after_ms = Some(2_000);

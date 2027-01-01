@@ -1588,6 +1588,10 @@ fn landed_row(now: Time, landing: usize) -> LandedRow {
     let ci = if red(number) { Ci::Fail } else { Ci::Pass };
     let first = runs.iter().map(|r| r.created_at_ms).min().unwrap();
     let last = runs.iter().filter_map(|r| r.updated_at_ms).max().unwrap();
+    let failed = (runs.iter())
+        .filter(|r| r.conclusion.as_deref() == Some("failure"))
+        .filter_map(|r| r.updated_at_ms)
+        .min();
     let mut checks: Vec<String> = runs.iter().map(|r| r.name.clone()).collect();
     checks.sort();
     LandedRow {
@@ -1645,7 +1649,11 @@ fn landed_row(now: Time, landing: usize) -> LandedRow {
             took_ms: Some(last - first),
             queued_ms: Some(15_000),
             ended_at_ms: Some(last),
-            actions: crate::landed::Actions::Green,
+            failed_at_ms: failed,
+            actions: match failed {
+                Some(_) => crate::landed::Actions::Failed,
+                None => crate::landed::Actions::Green,
+            },
         },
         failed_checks: vec![],
         repo_db_id: repo_id(p.repo),

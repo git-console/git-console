@@ -1887,6 +1887,9 @@ pub struct CiTiming {
     /// When the last run ended, as `took_ms` counts it (NEX-384): the
     /// journey's Actions time. `None` when `took_ms` is.
     pub ended_at_ms: Option<i64>,
+    /// When the first run that failed ended, only with
+    /// `Actions::Failed`: each run ended at its first attempt.
+    pub failed_at_ms: Option<i64>,
     pub actions: Actions,
 }
 
@@ -1917,6 +1920,7 @@ impl CiTiming {
                 .iter()
                 .any(|r| r.conclusion().is_some_and(|c| words.contains(&c)))
         };
+        const FAILED: [&str; 3] = ["failure", "timed_out", "startup_failure"];
         let known = newest.iter().all(|r| {
             matches!(
                 r.conclusion(),
@@ -1963,7 +1967,7 @@ impl CiTiming {
             Actions::NotSettled
         } else if !known || span().is_none() {
             Actions::NoTime
-        } else if ended(&["failure", "timed_out", "startup_failure"]) {
+        } else if ended(&FAILED) {
             Actions::Failed
         } else if ended(&["success", "neutral"]) {
             Actions::Green
@@ -1975,6 +1979,11 @@ impl CiTiming {
             took_ms: span.map(|(start, end)| end - start),
             queued_ms,
             ended_at_ms: span.map(|(_, end)| end),
+            failed_at_ms: (newest.iter())
+                .filter(|r| r.conclusion().is_some_and(|c| FAILED.contains(&c)))
+                .filter_map(|r| r.updated_at_ms())
+                .min()
+                .filter(|_| actions == Actions::Failed),
             actions,
         }
     }

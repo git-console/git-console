@@ -1475,6 +1475,27 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
     }
 }
 
+/// Since when changes are requested on `pr`: the oldest request that
+/// stands. The queue and Following say the same. `None`: not
+/// known, as in `my_move_ms`.
+pub(crate) fn changes_requested_ms(d: &PrDetailView, pr: &PrSummary) -> Option<i64> {
+    let opinions = d.opinions.as_ref().filter(|_| read_since_update(d, pr))?;
+    let whole = opinions.total == opinions.reviews.len() as u64
+        && d.requested_total == d.requested_reviewers.len() as u64;
+    // Each reviewer's latest opinion, but of those asked again: it is
+    // their move now.
+    let again = |login: Option<&str>| {
+        let mut asked = d.requested_reviewers.iter();
+        login.is_some_and(|l| asked.any(|a| a.eq_ignore_ascii_case(l)))
+    };
+    (opinions.reviews.iter().filter(|_| whole))
+        .filter(|r| r.state == "CHANGES_REQUESTED" && !again(r.author_login.as_deref()))
+        .map(|r| r.submitted_at_ms)
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .min()
+}
+
 /// When the fact that made my PR my move came to be (NEX-441), from its
 /// stored detail: the oldest change request that stands, the first check
 /// that failed on this head, when I started my unsent review (#676), or
@@ -1499,22 +1520,7 @@ fn my_move_ms(own: &[Reason], detail: Option<&PrDetailView>, pr: &PrSummary) -> 
         .filter(|o| o.total == o.reviews.len() as u64)
         .map(|o| &o.reviews);
     let cause = |r: &Reason| match r {
-        Reason::ChangesRequestedOnMine => {
-            // Each reviewer's latest opinion, but of those asked again:
-            // it is their move now.
-            let d = d?;
-            let again = |login: Option<&str>| {
-                let mut asked = d.requested_reviewers.iter();
-                login.is_some_and(|l| asked.any(|a| a.eq_ignore_ascii_case(l)))
-            };
-            let whole = d.requested_total == d.requested_reviewers.len() as u64;
-            (opinions.filter(|_| whole)?.iter())
-                .filter(|r| r.state == "CHANGES_REQUESTED" && !again(r.author_login.as_deref()))
-                .map(|r| r.submitted_at_ms)
-                .collect::<Option<Vec<_>>>()?
-                .into_iter()
-                .min()
-        }
+        Reason::ChangesRequestedOnMine => changes_requested_ms(detail?, pr),
         Reason::CiFailedOnMine => (checks.as_ref()?.iter())
             .filter(|c| crate::checks::outcome(c) == crate::checks::Outcome::Failed)
             .map(|c| crate::checks::ended_ms(c))
