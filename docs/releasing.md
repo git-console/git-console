@@ -34,10 +34,16 @@ the build provenance and publishes the archives, the installers and the notes.
 A tag with a suffix, such as `v0.2.0-rc.1`, makes a pre-release: it does not go
 to Homebrew, and Git Console does not announce it; the release test installs its
 formula from a tap of its own. Use one to test the pipeline before the first
-release, and after a change to `dist-workspace.toml`.
+release, and after a change to `dist-workspace.toml`. Tag it on a commit that
+does not go to `main`: the notes then stay under `Unreleased` for the release.
 
 GitHub retires its runners. `[dist.github-custom-runners]` names ours: one
 target without a runner stops the whole release.
+
+Sometimes GitHub has no free machine for a build, most often for
+`aarch64-apple-darwin` ("The job was not acquired by Runner"). Nothing is
+published before every build passes, so start only that build again:
+`gh run rerun <run> --failed`. The tag stays.
 
 Releases are immutable: you cannot change a published one. To fix a bad
 release, publish the next patch version.

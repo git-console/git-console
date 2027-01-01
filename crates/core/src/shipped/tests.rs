@@ -491,6 +491,17 @@ fn the_tab_groups_each_row_once_and_says_its_counts() {
     assert_eq!(said, want);
     let total: usize = groups.iter().map(|(_, r)| r.len()).sum();
     assert_eq!(total, rows.len(), "each row in one group");
+    // The newest first by the time the tab shows: PR 11 left its
+    // path after PR 10, whose time is not known.
+    let mut timed = rows.clone();
+    for r in &mut timed {
+        let at = (r.pr.number == 11).then_some(NOW - DAY);
+        if let Some(s) = &mut r.standing {
+            s.since_ms = at;
+        }
+    }
+    let refs: Vec<(u64, &Row)> = timed.iter().map(|r| (r.pr.number, r)).collect();
+    assert_eq!(super::groups(&refs)[5].1, [11, 10]);
     assert_eq!(groups[5].0.is(), "waiting-on-you");
     // The header: the merged search read 6 of 7, so its counts are floors;
     // whether PR 12 waits on me is not known, so the wait is one too.
