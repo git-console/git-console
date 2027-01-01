@@ -18814,6 +18814,7 @@ mod landed_view {
             took_ms: Some(12 * MIN),
             queued_ms: Some(2 * MIN),
             ended_at_ms: None,
+            failed_at_ms: None,
             actions: gic_core::landed::Actions::Green,
         };
         f.rows[1].pr_facts = Some(gic_core::landed::PrFacts {
@@ -33081,7 +33082,7 @@ mod status_row {
             ),
         ]);
         for (name, h, wide, narrow) in &mut views {
-            // The top line names the account of several (NEX-462).
+            // The top line names the account of several.
             h.app.update(&Update::AccountsOnHost(2));
             let h = &*h;
             let head = header(h, 200);
@@ -55030,6 +55031,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
                 took_ms: Some(9 * MIN),
                 queued_ms: None,
                 ended_at_ms: Some(at + 9 * MIN),
+                failed_at_ms: None,
                 actions: gic_core::landed::Actions::Green,
             },
             failed_checks: Vec::new(),
@@ -59763,7 +59765,14 @@ mod shipped_tab {
                 labels_whole: true,
             },
             listed,
-            standing,
+            // Since its release; else since it merged or its check failed.
+            standing: standing.map(|s| Standing {
+                since_ms: Some(match s.stage {
+                    Stage::Released => NOW - 2 * DAY,
+                    _ => NOW - ago,
+                }),
+                ..s
+            }),
             release_unknown: false,
             title: title.map(str::to_owned),
             open_row: None,
