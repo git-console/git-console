@@ -153,6 +153,15 @@ pub fn approved_now(standing: Option<&Standing>, approval: Approval, now_ms: i64
         })
 }
 
+/// Since when a change is where its words say: one rule for Following and
+/// Shipped, which say the same words. `None`: not known; an
+/// approved PR's standing says only when it came to review.
+pub fn since(standing: Option<&Standing>, approval: Approval, now_ms: i64) -> Option<i64> {
+    standing
+        .filter(|_| !approved_now(standing, approval, now_ms))
+        .and_then(|s| s.since_ms)
+}
+
 /// The tone of a change's words.
 pub fn tone(standing: Option<&Standing>, t: &Theme) -> Style {
     match standing.map(|s| &s.track) {

@@ -27767,7 +27767,20 @@ mod flow_rows {
                 "{name}"
             );
             assert_eq!(t.ended_at_ms.is_some(), took.is_some(), "{name}");
+            assert_eq!(
+                t.failed_at_ms.is_some(),
+                actions == Actions::Failed,
+                "{name}"
+            );
         }
+        // The first failure's end, not the last run's.
+        let two = timing(&[
+            push("success", 0, 2),
+            push("failure", 1, 9),
+            push("timed_out", 0, 7),
+            push("success", 0, 12),
+        ]);
+        assert_eq!(two.failed_at_ms, Some(T + 7 * M));
         // Ten pushes, seven cancelled after 20 s: the three green ones are
         // the times, never a median of 20 s.
         let mut ten: Vec<CiTiming> = (0..7).map(|_| timing(&[push("cancelled", 0, 1)])).collect();
