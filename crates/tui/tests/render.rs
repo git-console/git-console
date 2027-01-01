@@ -33082,7 +33082,7 @@ mod status_row {
             ),
         ]);
         for (name, h, wide, narrow) in &mut views {
-            // The top line names the account of several.
+            // The top line names the account of several (NEX-462).
             h.app.update(&Update::AccountsOnHost(2));
             let h = &*h;
             let head = header(h, 200);
