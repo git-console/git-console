@@ -6912,9 +6912,9 @@ async fn r_while_offline_follows_the_backoff() {
     run.send(Command::Refresh).await;
     tokio::time::sleep(10 * MIN).await;
     run.drain();
-    // Backoff from 60 s, doubling to 15 min: a handful in ten minutes.
+    // A random wait up to 60 s (#934): about 20 in ten minutes, no loop.
     let n = count.load(Ordering::SeqCst);
-    assert!((2..=12).contains(&n), "{n} connects in ten minutes");
+    assert!((8..=45).contains(&n), "{n} connects in ten minutes");
 }
 
 /// NEX-35 finding 2: a PR opened from the last account's cache is never

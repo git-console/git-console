@@ -73,6 +73,16 @@ at once, as a diff or a job log does. A rate limit still holds them all.
 Before, the PR view said "Reading…" until the wait ended (up to 15 min),
 while nothing was sent.
 
+Amended 2026-12-31 (#934): after an error of the network the wait no longer
+grows. It is a random time from 1 to 60 s, however often the error came.
+The growing wait protects a host in trouble, but with no network no request
+reaches the host. It only kept old rows: after 15 minutes offline they
+stayed for 356 to 446 s more, now 9 to 42 s (report 78). The cost: a
+section offline tries about twice a minute, on this computer only. A host
+that takes a connection and never answers counts as the network too, and
+gets the same tries: about as many as a healthy section makes. An answer
+from the host (a rate limit, a 5xx) keeps its growing wait.
+
 ## Context
 ADR 0007 planned four pollers (review queue, pending CI, PR on screen,
 review and merge state), a cap of 10 search requests per minute across
@@ -106,7 +116,8 @@ Research: `docs/research/engineering/07-polling.md` and the NEX-15 comments
   including the feeds: only this process's completed claim can move, and
   another process's claim and rate limits still apply.
 - **Backoff.** A rate limit waits as long as the host says. Other failures
-  wait a random time below 60 s × 2^(n−1), at most 15 min (full jitter). A
+  wait a random time below 60 s × 2^(n−1), at most 15 min (full jitter);
+  after a network error always below 60 s (amended 2026-12-31). A
   missing or refused token stops automatic tries until `r`, which connects
   again. The wait is stored in `sync_state.next_allowed_at_ms`.
 - **`r`** syncs at once, at most once per 5 s, never inside a backoff. Presses

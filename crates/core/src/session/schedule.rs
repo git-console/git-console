@@ -67,7 +67,9 @@ pub fn jitter(d: Duration, unit: f64) -> Duration {
 /// `failures` counts consecutive failures, this one included. The backoff
 /// is full jitter: a random wait below `BACKOFF_BASE × 2^(failures-1)`,
 /// capped. A rate limit waits at least as long as the host says; other host
-/// errors at least `BACKOFF_BASE`; network errors only the backoff.
+/// errors at least `BACKOFF_BASE`. A network error waits below
+/// `BACKOFF_BASE` however often it came (#934): the network can be back any
+/// second, and a section that syncs well asks about as often.
 pub fn backoff(err: &Error, failures: u32, unit: f64) -> Option<Duration> {
     let exp = failures.saturating_sub(1).min(16);
     let ceiling = BACKOFF_BASE.saturating_mul(1 << exp).min(BACKOFF_CAP);
@@ -82,8 +84,11 @@ pub fn backoff(err: &Error, failures: u32, unit: f64) -> Option<Duration> {
         Error::RateLimited {
             retry_after_secs, ..
         } => Some(Duration::from_secs((*retry_after_secs).max(1)).max(jitter)),
-        // The network may come back any second.
-        Error::Network { .. } => Some(jitter),
+        Error::Network { .. } => Some(
+            BACKOFF_BASE
+                .mul_f64(unit.clamp(0.0, 1.0))
+                .max(Duration::from_secs(1)),
+        ),
         // An unexplained refusal or a server error that outlived the
         // client's retries: at least a minute, as for a secondary limit.
         _ => Some(jitter.max(BACKOFF_BASE)),
@@ -145,20 +150,19 @@ mod tests {
         // The host's wait wins, whatever the failure count or draw.
         assert_eq!(backoff(&rate, 5, 0.0), Some(Duration::from_secs(42)));
 
-        let net = Error::Network {
+        let host = Error::Host {
             host: "github.com".into(),
-            message: "timed out".into(),
+            message: "HTTP 502".into(),
         };
         // Ceilings double from 60 s and stop at 15 min.
-        let ceiling = |n| backoff(&net, n, 1.0).unwrap();
+        let ceiling = |n| backoff(&host, n, 1.0).unwrap();
         assert_eq!(ceiling(1), MIN);
         assert_eq!(ceiling(2), 2 * MIN);
         assert_eq!(ceiling(4), 8 * MIN);
         assert_eq!(ceiling(5), 15 * MIN);
         assert_eq!(ceiling(40), 15 * MIN);
-        // Full jitter: anywhere below the ceiling, but never below 1 s.
-        assert_eq!(backoff(&net, 3, 0.5), Some(2 * MIN));
-        assert_eq!(backoff(&net, 3, 0.0), Some(Duration::from_secs(1)));
+        // Full jitter: anywhere below the ceiling.
+        assert_eq!(backoff(&host, 3, 0.5), Some(2 * MIN));
 
         // A refused token does not get better by waiting.
         let auth = Error::Auth {
@@ -166,6 +170,22 @@ mod tests {
             remediation: "login".into(),
         };
         assert_eq!(backoff(&auth, 1, 0.5), None);
+    }
+
+    /// #934: a lost network can be back any second, and a wait that grew
+    /// while it was gone kept the old rows for up to 15 min after that.
+    #[test]
+    fn a_lost_network_never_waits_longer_than_a_minute() {
+        let net = Error::Network {
+            host: "github.com".into(),
+            message: "connection failed".into(),
+        };
+        for failures in [1, 2, 5, 40] {
+            assert_eq!(backoff(&net, failures, 1.0), Some(MIN), "{failures}");
+            assert_eq!(backoff(&net, failures, 0.5), Some(MIN / 2));
+            // Never sooner than 1 s.
+            assert_eq!(backoff(&net, failures, 0.0), Some(Duration::from_secs(1)));
+        }
     }
 
     /// NEX-40: while rate limits persist, the wait grows (GitHub: "an
