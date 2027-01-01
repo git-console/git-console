@@ -61,6 +61,9 @@ pub struct PrRecord {
     pub author_login: Option<String>,
     /// As GitHub types the account (NEX-237).
     pub author_kind: gic_proto::AuthorKind,
+    /// The author's tie to the repo (GitHub's `authorAssociation`),
+    /// verbatim; `None`: not known.
+    pub author_association: Option<String>,
     pub state: PrState,
     pub is_draft: bool,
     pub labels: Vec<Label>,
@@ -244,6 +247,9 @@ pub struct ConversationComment {
     pub author_login: Option<String>,
     /// As GitHub types the account (NEX-237).
     pub author_kind: gic_proto::AuthorKind,
+    /// The author's tie to the repo (GitHub's `authorAssociation`),
+    /// verbatim; `None`: not known.
+    pub author_association: Option<String>,
     pub body: String,
     pub created_at_ms: i64,
     /// GitHub hid ("minimized") it; the text stays.
@@ -337,6 +343,9 @@ pub struct ReviewRecord {
     pub author_login: Option<String>,
     /// As GitHub types the account (NEX-237).
     pub author_kind: gic_proto::AuthorKind,
+    /// The author's tie to the repo (GitHub's `authorAssociation`),
+    /// verbatim; `None`: not known.
+    pub author_association: Option<String>,
     /// `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, …, verbatim.
     pub state: String,
     pub submitted_at_ms: Option<i64>,
@@ -1874,10 +1883,10 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                detail_fetched_at_ms, my_review_known, my_review_oid, my_review_at_ms,
                base_ref, ci_known, ci_at_ms, head_at_ms, review_known, approvals,
                changes_requested, head_ref, bot_approvals, bot_changes_requested,
-               labels_whole)
+               labels_whole, author_association)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
                      ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?18, ?24, ?25, ?26, ?27,
-                     ?28, ?29, ?30, ?31)",
+                     ?28, ?29, ?30, ?31, ?32)",
             params![
                 repo_id,
                 number,
@@ -1910,6 +1919,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 opinions.3,
                 opinions.4,
                 pr.labels_known && pr.labels_whole,
+                pr.author_association,
             ],
         )
         .map_err(|e| Error::cache(format!("insert {}", what()), e))?;
@@ -1962,21 +1972,22 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                                          AND state_read_ms <= ?13 + ?14 THEN state
                                        ELSE ?6 END),
                is_draft = ?7, labels_json = coalesce(?8, labels_json),
-               labels_whole = ?15,
+               labels_whole = ?15, author_association = ?16,
                comments_count = ?9,
                created_at_ms = ?10, updated_at_ms = ?11, host_updated_at = ?12,
                fetched_at_ms = ?13
              WHERE pk = ?1
                AND (fetched_at_ms IS NOT ?13
                     OR (node_id, title, author_login, author_kind, state,
-                        is_draft, labels_json, labels_whole, comments_count, created_at_ms,
+                        is_draft, labels_json, labels_whole, author_association,
+                        comments_count, created_at_ms,
                         updated_at_ms, host_updated_at, state_fetched)
                        IS NOT (?2, ?3, ?4, ?5,
                           CASE WHEN ?6 = 'merged' OR state = 'merged' THEN 'merged'
                                WHEN state_read_ms > ?13
                                  AND state_read_ms <= ?13 + ?14 THEN state
                                ELSE ?6 END,
-                          ?7, coalesce(?8, labels_json), ?15,
+                          ?7, coalesce(?8, labels_json), ?15, ?16,
                           ?9, ?10, ?11, ?12,
                           nullif(?6, CASE WHEN ?6 = 'merged' OR state = 'merged' THEN 'merged'
                                        WHEN state_read_ms > ?13
@@ -2003,6 +2014,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 // Stored labels that a newer read did not give again are
                 // not known whole any more: the row's age moves on.
                 pr.labels_known && pr.labels_whole,
+                pr.author_association,
             ],
         )
         .map_err(|e| Error::cache(format!("update {}", what()), e))?;
@@ -2127,6 +2139,9 @@ fn review_json(r: &ReviewRecord) -> serde_json::Value {
         "author": r.author_login, "kind": kind_param(r.author_login.as_deref(), r.author_kind),
         "state": r.state, "at": r.submitted_at_ms,
     });
+    if let Some(tie) = &r.author_association {
+        v["tie"] = tie.as_str().into();
+    }
     if let Some(body) = &r.body {
         v["body"] = body.as_str().into();
     }
@@ -2224,7 +2239,7 @@ fn conversation_json(c: &Conversation) -> String {
                 "id": c.db_id, "author": c.author_login,
                 "kind": kind_param(c.author_login.as_deref(), c.author_kind),
                 "body": c.body, "at": c.created_at_ms, "minimized": c.minimized,
-                "reason": c.minimized_reason,
+                "reason": c.minimized_reason, "tie": c.author_association,
             })
         })
         .collect();
@@ -5504,8 +5519,9 @@ pub(super) fn record_landed(
             .prepare_cached(
                 "INSERT INTO landed_commits (repo_db_id, oid, event_key, position, headline,
                    author_login, pr_state, pr_number, reverts_known, reverts_oid, pr_title,
-                   pr_author, pr_author_kind, mapped_seq, pr_person_reviewed)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?15, ?9, ?10, ?11, ?12, ?13, ?14)
+                   pr_author, pr_author_kind, mapped_seq, pr_person_reviewed,
+                   pr_author_association)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?15, ?9, ?10, ?11, ?12, ?13, ?14, ?16)
                  ON CONFLICT (repo_db_id, oid) DO UPDATE SET
                    event_key = excluded.event_key, position = excluded.position,
                    headline = excluded.headline, author_login = excluded.author_login,
@@ -5514,6 +5530,7 @@ pub(super) fn record_landed(
                    pr_title = excluded.pr_title, pr_author = excluded.pr_author,
                    pr_author_kind = excluded.pr_author_kind,
                    pr_person_reviewed = excluded.pr_person_reviewed,
+                   pr_author_association = excluded.pr_author_association,
                    -- A size read stays with its PR.
                    pr_size_at_ms = CASE WHEN excluded.pr_number IS landed_commits.pr_number
                                    THEN landed_commits.pr_size_at_ms END,
@@ -5564,7 +5581,8 @@ pub(super) fn record_landed(
                         facts.and_then(|f| f.person_reviewed),
                         // #726: a revert the message names but gic cannot
                         // read stays not known (rule 23).
-                        c.reverts != RevertRead::NotKnown
+                        c.reverts != RevertRead::NotKnown,
+                        facts.and_then(|f| f.author_association.as_deref())
                     ],
                     |r| r.get(0),
                 )
@@ -5596,7 +5614,20 @@ pub(super) fn record_landed(
                    AND (?4 IS NOT NULL OR pr_additions IS NULL)",
             )
             .map_err(|e| Error::cache("prepare landed PR sizes", e))?;
+        // The tie goes only with the PR's title (a schema check).
+        let mut tie = tx
+            .prepare_cached(
+                "UPDATE landed_commits SET pr_author_association = ?3
+                 WHERE repo_db_id = ?1 AND pr_number = ?2
+                   AND pr_title IS NOT NULL AND pr_author_association IS NULL",
+            )
+            .map_err(|e| Error::cache("prepare landed PR ties", e))?;
         for s in &l.sizes {
+            if let Some(a) = &s.author_association {
+                added += tie
+                    .execute(params![repo, to_i64(s.number, "PR number")?, a])
+                    .map_err(|e| Error::cache(format!("store the tie of PR {}", s.number), e))?;
+            }
             let n = |v: u64, what: &str| to_i64(v, what);
             // A size stored counts as written: the feeds read again at once
             // (founder report 2026-11-06). A read without counts shows nothing new.

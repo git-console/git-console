@@ -65,10 +65,6 @@ pub const UNTRUSTED: &[&str] = &[
     "unreleased",
 ];
 
-/// The tie to a repo that `--trusted-only` keeps (GitHub's
-/// `authorAssociation`).
-const TRUSTED: &[&str] = &["OWNER", "MEMBER", "COLLABORATOR"];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Md,
@@ -351,7 +347,7 @@ fn filter_thread(t: &ShownThread, o: &Options, left: &mut Left) -> ShownThread {
             c.comment
                 .author_association
                 .as_deref()
-                .is_some_and(|a| TRUSTED.contains(&a))
+                .is_some_and(|a| crate::trusted::TRUSTED.contains(&a))
         });
         let gone = before - t.comments.len();
         left.unknown_tie += unknown;
@@ -869,6 +865,8 @@ fn overlap_part(i: &Inputs<'_>, nonce: &str) -> Part {
             id: pr.id.to_string(),
             number: pr.id.number,
             title: clean(&pr.title),
+            author: pr.author_login.as_deref().map(clean),
+            author_association: pr.author_association.as_deref().map(clean),
             paths: paths.iter().take(PATHS).map(|p| clean(p)).collect(),
             paths_total: paths.len(),
         })
@@ -1016,6 +1014,7 @@ fn head(
         title: clean(&s.title),
         author: s.author_login.as_deref().map(clean),
         author_kind: s.author_kind.as_str(),
+        author_association: s.author_association.as_deref().map(clean),
         state: s.state.as_str(),
         draft: s.is_draft,
         verdict: facts.verdict,

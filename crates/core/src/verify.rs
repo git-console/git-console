@@ -322,6 +322,7 @@ mod tests {
             title: format!("PR {n}"),
             author_login: Some("a".into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: PrState::Open,
             is_draft: false,
             labels: vec![Label {
@@ -356,6 +357,7 @@ mod tests {
             labels_known: true,
             author_login: s.author_login,
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: s.state,
             is_draft: s.is_draft,
             labels: s.labels,

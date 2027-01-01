@@ -308,6 +308,7 @@ mod tests {
             db_id: at as u64,
             author_login: Some(who.into()),
             author_kind: AuthorKind::User,
+            author_association: None,
             body: body.into(),
             created_at_ms: at,
             minimized: false,

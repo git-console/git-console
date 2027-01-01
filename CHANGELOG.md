@@ -6,6 +6,11 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Added
+- `gic mcp --trusted-only`: the agent gets no titles, descriptions, comments,
+  commit messages or logs by people outside a repo. Each answer says what was
+  left out. Rows also carry GitHub's `author_association`.
+
 ### Changed
 - New data for a full CI board takes about half as long to draw (3 ms, not 6,
   on Apple silicon): the old board is freed on its own thread.

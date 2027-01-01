@@ -720,6 +720,9 @@ pub struct PrFacts {
     /// As GitHub types the account (NEX-237, NEX-262): a bot, a person,
     /// or not known (stored before gic read it).
     pub author_kind: gic_proto::AuthorKind,
+    /// The author's tie to the repo (GitHub's `authorAssociation`),
+    /// verbatim; `None`: not known.
+    pub author_association: Option<String>,
     /// A person reviewed the PR (#676): a review by a person's account
     /// that is not the PR's author, in any state (approved, changes
     /// asked, commented, dismissed). `Some(false)`: the host listed every
@@ -748,11 +751,15 @@ pub struct CommitPr {
 
 /// A merged PR's size, as the host counts it. A merged PR's size does
 /// not change, so it is read once.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrSize {
     pub number: u64,
     /// `None`: the host gave no size, or the PR is not merged.
     pub size: Option<crate::cache::Size>,
+    /// The author's tie to the repo, verbatim: for landings stored before
+    /// schema step 114, which a later sync does not read again. `None`:
+    /// not known.
+    pub author_association: Option<String>,
 }
 
 /// The issues a merged PR closes, as one read gave them (#613): for
@@ -3162,8 +3169,9 @@ pub struct LandedWork {
     pub queue_after_ms: Option<i64>,
     /// When both runs lists were last read to the end.
     pub runs_full_ms: Option<i64>,
-    /// PRs of landed commits in reach whose size was not read yet, newest
-    /// landing first, at most `SIZES_PER_SYNC`.
+    /// PRs of landed commits in reach whose size was not read yet, or whose
+    /// author's tie to the repo is not known (stored before schema step
+    /// 114), newest landing first, at most `SIZES_PER_SYNC`.
     pub no_size: Vec<u64>,
     /// PRs of landed commits in reach whose closing links are not stored
     /// for their last update (#613), each with whether a placed release

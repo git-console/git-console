@@ -858,9 +858,12 @@ actionable.
   nonce (`masked_md`) and check lines outside fences
   (`outside_fences`). Host times there use `time::utc_minute`, never
   "ago": an age of fixture data ages the snapshot.
-- The detail stores `authorAssociation` only for review-thread
-  comments, not for conversation comments or reviews: filters on it
-  (`--trusted-only`) apply to threads only (NEX-236).
+- `agent-context --trusted-only` drops comments of threads only
+  (NEX-236). `gic mcp --trusted-only` (`trusted.rs`) covers all
+  text of every tool: since step 114 a PR, a conversation comment, an
+  opinion and a landed PR hold GitHub's `authorAssociation` too. NULL is
+  not known, never trusted, and a newer read that did not say makes it
+  NULL again.
 - Write bodies (NEX-230) go through `review::check_body`, which refuses
   what `text::hidden_in_sent_text` finds: what `clean` would change and
   every other default-ignorable char (VS1–16 runs carry 4 bits each;

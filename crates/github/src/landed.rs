@@ -127,7 +127,7 @@ pub const MERGED_SEARCH: &str = concat!(
     pageInfo { hasNextPage endCursor }
     nodes {
       __typename
-      ... on PullRequest { number baseRefName mergeCommit { oid } title author { __typename login }
+      ... on PullRequest { number baseRefName mergeCommit { oid } title author { __typename login } authorAssociation
         ",
     reviews!(),
     " }
@@ -147,7 +147,7 @@ pub const MERGED: &str = concat!(
       pullRequests(states: MERGED, baseRefName: $branch, first: 50, after: $after,
                    orderBy: { field: UPDATED_AT, direction: DESC }) {
         pageInfo { hasNextPage endCursor }
-        nodes { number updatedAt mergeCommit { oid } title author { __typename login }
+        nodes { number updatedAt mergeCommit { oid } title author { __typename login } authorAssociation
           ",
     reviews!(),
     " }
@@ -383,7 +383,12 @@ struct Login {
 }
 
 /// A PR's facts from the merged reads (NEX-162, NEX-262, #676).
-fn facts(title: String, author: Option<Login>, reviews: Option<Reviews>) -> PrFacts {
+fn facts(
+    title: String,
+    author: Option<Login>,
+    association: Option<String>,
+    reviews: Option<Reviews>,
+) -> PrFacts {
     let author_kind =
         crate::search::author_kind(author.as_ref().and_then(|a| a.typename.as_deref()));
     let person_reviewed = person_reviewed(author.as_ref(), reviews.as_ref());
@@ -391,6 +396,7 @@ fn facts(title: String, author: Option<Login>, reviews: Option<Reviews>) -> PrFa
         title,
         author_login: author.map(|a| a.login),
         author_kind,
+        author_association: association.filter(|a| !a.is_empty()),
         person_reviewed,
     }
 }
@@ -650,6 +656,8 @@ struct PrNode {
     merge_commit: Option<Oid>,
     title: String,
     author: Option<Login>,
+    /// Missing: not asked for.
+    author_association: Option<String>,
     reviews: Option<Reviews>,
 }
 
@@ -687,7 +695,7 @@ pub async fn merged(
                 prs.push(MergedPr {
                     number: pr.number,
                     merge_oid: m.oid,
-                    facts: facts(pr.title, pr.author, pr.reviews),
+                    facts: facts(pr.title, pr.author, pr.author_association, pr.reviews),
                 });
             }
         }
@@ -731,6 +739,8 @@ struct SearchNode {
     merge_commit: Option<Oid>,
     title: Option<String>,
     author: Option<Login>,
+    /// Missing: not asked for.
+    author_association: Option<String>,
     reviews: Option<Reviews>,
 }
 
@@ -783,7 +793,7 @@ pub async fn merged_between(
             prs.push(MergedPr {
                 number,
                 merge_oid: m.oid,
-                facts: facts(title, pr.author, pr.reviews),
+                facts: facts(title, pr.author, pr.author_association, pr.reviews),
             });
         }
         if !page.page_info.has_next_page {
@@ -819,6 +829,8 @@ struct AssocPr {
     merge_commit: Option<Oid>,
     title: String,
     author: Option<Login>,
+    /// Missing: not asked for.
+    author_association: Option<String>,
     reviews: Option<Reviews>,
 }
 
@@ -829,7 +841,7 @@ pub(crate) fn commit_prs_query(commits: usize) -> String {
     for i in 0..commits {
         vars.push(format!("$o{i}: GitObjectID!"));
         fields.push_str(&format!(
-            "c{i}: object(oid: $o{i}) {{ ... on Commit {{ associatedPullRequests(first: 5) {{ nodes {{ number merged baseRefName mergeCommit {{ oid }} title author {{ __typename login }} {} }} }} }} }}\n",
+            "c{i}: object(oid: $o{i}) {{ ... on Commit {{ associatedPullRequests(first: 5) {{ nodes {{ number merged baseRefName mergeCommit {{ oid }} title author {{ __typename login }} authorAssociation {} }} }} }} }}\n",
             reviews!()
         ));
     }
@@ -899,7 +911,7 @@ pub async fn commit_prs(
                         .map_or((PrLink::None, None), |p| {
                             (
                                 PrLink::Pr(p.number),
-                                Some(facts(p.title, p.author, p.reviews)),
+                                Some(facts(p.title, p.author, p.author_association, p.reviews)),
                             )
                         })
                 }
@@ -925,7 +937,7 @@ pub(crate) fn pr_sizes_query(prs: usize) -> String {
     for i in 0..prs {
         vars.push(format!("$n{i}: Int!"));
         fields.push_str(&format!(
-            "p{i}: pullRequest(number: $n{i}) {{ merged additions deletions changedFiles }}\n"
+            "p{i}: pullRequest(number: $n{i}) {{ merged additions deletions changedFiles authorAssociation }}\n"
         ));
     }
     format!(
@@ -941,9 +953,11 @@ struct SizeNode {
     additions: Option<u64>,
     deletions: Option<u64>,
     changed_files: Option<u64>,
+    /// Missing: not asked for.
+    author_association: Option<String>,
 }
 
-/// The size of each merged PR in `numbers`. A PR that is not
+/// The size of each merged PR in `numbers`, and its author's tie to the repo. A PR that is not
 /// merged has none: its size can still change. GitHub fails a whole
 /// batch when one number is not a PR (`NOT_FOUND`, HTTP 200): such a
 /// batch is read in halves, and a single number it cannot find has none.
@@ -977,6 +991,7 @@ pub async fn merged_pr_sizes(
                 out.push(PrSize {
                     number: batch[0],
                     size: None,
+                    author_association: None,
                 });
                 continue;
             }
@@ -987,12 +1002,12 @@ pub async fn merged_pr_sizes(
             Err(e) => return Err(e),
         };
         for (i, n) in batch.iter().enumerate() {
-            let size = match repo.get(&format!("p{i}")) {
-                Some(serde_json::Value::Null) | None => None,
+            let (size, author_association) = match repo.get(&format!("p{i}")) {
+                Some(serde_json::Value::Null) | None => (None, None),
                 Some(v) => {
                     let p: SizeNode =
                         serde_json::from_value(v.clone()).map_err(|_| bad(client, "PR sizes"))?;
-                    match (p.merged, p.additions, p.deletions, p.changed_files) {
+                    let size = match (p.merged, p.additions, p.deletions, p.changed_files) {
                         (true, Some(additions), Some(deletions), Some(changed_files)) => {
                             Some(gic_core::cache::Size {
                                 additions,
@@ -1001,10 +1016,15 @@ pub async fn merged_pr_sizes(
                             })
                         }
                         _ => None,
-                    }
+                    };
+                    (size, p.author_association.filter(|a| !a.is_empty()))
                 }
             };
-            out.push(PrSize { number: *n, size });
+            out.push(PrSize {
+                number: *n,
+                size,
+                author_association,
+            });
         }
     }
     Ok(out)

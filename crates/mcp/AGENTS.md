@@ -70,3 +70,14 @@ actionable.
 - `filter` of `activity` and `landed` (NEX-414) took 200 bytes each:
   25,879 and 28,032 bytes of the 26,624 and 28,672 the caps allow. The
   next tool or argument needs a measured raise or a cut.
+- `--trusted-only` is one filter over the printed JSON
+  (`gic_core::trusted::leave_out`), so no tool can forget it. It fails
+  closed: a row with no tie, or with a word GitHub adds later, loses its
+  text. A new string field in a record fails
+  `every_string_of_every_tool_is_text_or_a_name` until you choose: free
+  text goes into `TEXT`, a name into the test's `NAMES`. A new record
+  with free text carries its author's tie (`author_association`, or
+  `pr_author_association` for a PR's), or the option hides all of it.
+  Never decide from a stored list of logins (a login can go to another
+  person), from git's author of a commit (anyone can write one) or from
+  `pr: "direct"` (GitHub links no PR to some commits of a merged PR).

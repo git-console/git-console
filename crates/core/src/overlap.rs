@@ -301,6 +301,7 @@ pub(crate) mod tests {
             title: format!("PR {number}"),
             author_login: None,
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],

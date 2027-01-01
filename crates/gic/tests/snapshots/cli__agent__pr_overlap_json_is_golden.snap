@@ -18,6 +18,7 @@ expression: v
       "prs": [
         {
           "author": "lena",
+          "author_association": null,
           "author_kind": "user",
           "ci": "failure",
           "ci_at_ms": "[time]",
@@ -33,6 +34,7 @@ expression: v
         },
         {
           "author": "lena",
+          "author_association": null,
           "author_kind": "user",
           "ci": "unknown",
           "ci_at_ms": null,
@@ -55,6 +57,8 @@ expression: v
       "type": "group"
     },
     {
+      "author": "lena",
+      "author_association": null,
       "base": "trunk",
       "id": "pr:gh:212613049:13017",
       "listed": 100,
@@ -93,6 +97,7 @@ expression: v
       "prs",
       "paths",
       "title",
+      "author",
       "problems"
     ]
   }

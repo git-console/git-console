@@ -189,6 +189,7 @@ mod tests {
         ReviewRecord {
             author_login: Some(login.into()),
             author_kind: kind,
+            author_association: None,
             state: state.into(),
             submitted_at_ms: at,
             body: None,

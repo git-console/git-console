@@ -164,6 +164,9 @@ pub struct PrSummary {
     pub author_login: Option<String>,
     /// As GitHub types the account (NEX-237).
     pub author_kind: gic_proto::AuthorKind,
+    /// The author's tie to the repo (GitHub's `authorAssociation`),
+    /// verbatim; `None`: not known.
+    pub author_association: Option<String>,
     pub state: PrState,
     pub is_draft: bool,
     pub labels: Vec<Label>,
@@ -1260,7 +1263,7 @@ macro_rules! pr_columns {
     CASE WHEN p.auto_merge_head = p.head_sha THEN p.auto_merge END,
     CASE WHEN p.auto_merge_head = p.head_sha THEN p.auto_merge_enabled_ms END,
     CASE WHEN p.auto_merge_head = p.head_sha THEN p.auto_merge_at_ms END,
-    p.labels_whole"
+    p.labels_whole, p.author_association"
         )
     };
 }
@@ -1270,7 +1273,7 @@ const COLUMNS: &str =
 const LIST_COLUMNS: &str = pr_columns!("NULL");
 /// How many columns `COLUMNS` and `LIST_COLUMNS` hold: a read's extra
 /// column comes next.
-const COLUMN_COUNT: usize = 54;
+const COLUMN_COUNT: usize = 55;
 
 pub(super) fn section(
     conn: &Connection,
@@ -2637,7 +2640,8 @@ fn search_commits(
                 e.occurred_at_ms, ranked.score IS NOT NULL OR {no_terms},
                 (SELECT count(*) FROM matched WHERE inside),
                 (SELECT count(*) FROM matched WHERE NOT inside), matched.inside,
-                c.pr_title IS NOT NULL, c.pr_author, c.pr_author_kind, c.pr_state
+                c.pr_title IS NOT NULL, c.pr_author, c.pr_author_kind, c.pr_state,
+                c.pr_author_association
          FROM matched JOIN landed_commits c ON c.rowid = matched.k
          JOIN events e ON e.event_key = c.event_key
          JOIN repos r ON r.repo_db_id = c.repo_db_id
@@ -2666,6 +2670,7 @@ fn search_commits(
                     r.get::<_, bool>(10)?,
                     r.get::<_, Option<String>>(11)?,
                     r.get::<_, Option<String>>(12)?,
+                    r.get::<_, Option<String>>(14)?,
                 ),
                 r.get::<_, String>(13)?,
             ))
@@ -2693,7 +2698,8 @@ fn search_commits(
             },
             author: author.map(|a| clean(&a)),
             // The PR's facts, as `landed` reads them (`pr_title` marks a read).
-            pr_author: match facts {
+            pr_author_association: facts.3,
+            pr_author: match (facts.0, facts.1, facts.2) {
                 (true, who, kind) => Some((who.map(|a| clean(&a)), stored_kind(kind.as_deref())?)),
                 (false, ..) => None,
             },
@@ -8534,6 +8540,7 @@ fn conversation(j: &str) -> Result<super::write::Conversation> {
                 db_id: c["id"].as_u64().ok_or_else(|| bad("id"))?,
                 author_login: c["author"].as_str().map(str::to_owned),
                 author_kind: json_kind(&c["kind"]).ok_or_else(|| bad("kind"))?,
+                author_association: c["tie"].as_str().map(str::to_owned),
                 body: c["body"].as_str().ok_or_else(|| bad("body"))?.to_owned(),
                 created_at_ms: c["at"].as_i64().ok_or_else(|| bad("at"))?,
                 minimized: c["minimized"].as_bool().ok_or_else(|| bad("minimized"))?,
@@ -8585,6 +8592,7 @@ fn review_records(list: Vec<serde_json::Value>) -> Result<Vec<ReviewRecord>> {
             Ok(ReviewRecord {
                 author_login: v["author"].as_str().map(str::to_owned),
                 author_kind: json_kind(&v["kind"]).ok_or_else(|| corrupt("review", "kind"))?,
+                author_association: v["tie"].as_str().map(str::to_owned),
                 state: v["state"]
                     .as_str()
                     .ok_or_else(|| corrupt("review", "state"))?
@@ -8767,6 +8775,8 @@ struct Raw {
     auto_merge_at_ms: Option<i64>,
     /// #931.
     labels_whole: bool,
+    /// GitHub's word, verbatim.
+    author_association: Option<String>,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -8826,6 +8836,7 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         auto_merge_enabled_ms: row.get(51).map_err(e)?,
         auto_merge_at_ms: row.get(52).map_err(e)?,
         labels_whole: row.get(53).map_err(e)?,
+        author_association: row.get(54).map_err(e)?,
     })
 }
 
@@ -9136,6 +9147,7 @@ impl Raw {
             title: self.title,
             author_login: self.author_login,
             author_kind: stored_kind(self.author_kind.as_deref())?,
+            author_association: self.author_association,
             state,
             is_draft: self.is_draft,
             labels: parse_labels(&self.labels_json)?,
@@ -9389,12 +9401,17 @@ pub(super) fn landed_work(
             ))
         })
         .collect::<Result<crate::landed::RunStates>>()?;
-    // Merged PRs in reach whose size was not read yet.
+    // Merged PRs in reach whose size was not read yet, and those stored
+    // before step 114, without the author's tie to the repo. A PR that
+    // GitHub did not find has no size: it is not asked for again.
     let no_size = tx
         .prepare(
             "SELECT c.pr_number FROM landed_commits c JOIN events e ON e.event_key = c.event_key
              WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2
-               AND c.pr_number IS NOT NULL AND c.pr_size_at_ms IS NULL
+               AND c.pr_number IS NOT NULL
+               AND (c.pr_size_at_ms IS NULL
+                    OR (c.pr_additions IS NOT NULL AND c.pr_title IS NOT NULL
+                        AND c.pr_author_association IS NULL))
              GROUP BY c.pr_number
              ORDER BY max(e.occurred_at_ms) DESC, c.pr_number DESC
              LIMIT ?3",
@@ -9851,7 +9868,10 @@ pub(super) fn landed_select(filter: &str) -> String {
             -- #676: a person reviewed its PR, read with its facts.
             CASE WHEN c.pr_title IS NOT NULL THEN c.pr_person_reviewed END,
             -- #987: the history below the chain is still to be read.
-            s.frontier_oid IS NOT NULL
+            s.frontier_oid IS NOT NULL,
+            -- From the row that gives the title.
+            CASE WHEN c.pr_title IS NOT NULL THEN c.pr_author_association
+                 ELSE p.author_association END
      FROM landed_commits c
      JOIN events e ON e.event_key = c.event_key
      LEFT JOIN landed_commits t0
@@ -9929,8 +9949,8 @@ fn landed_rows<P: rusqlite::Params>(
     );
     // Read, state, failed checks, failed push workflows.
     type StoredRollup = (bool, Option<String>, Option<String>, Option<String>);
-    // The PR's title, author and size (NEX-162), and whether a person
-    // reviewed it (#676).
+    // The PR's title, author and size (NEX-162), whether a person
+    // reviewed it (#676), and the author's tie to the repo.
     type PrPart = (
         Option<String>,
         Option<String>,
@@ -9939,6 +9959,7 @@ fn landed_rows<P: rusqlite::Params>(
         Option<i64>,
         Option<String>,
         Option<bool>,
+        Option<String>,
     );
     // What the commit reverts: read, its target, the target's PR, and
     // whether the target is on the branch.
@@ -9973,6 +9994,7 @@ fn landed_rows<P: rusqlite::Params>(
                     r.get(19)?,
                     r.get(25)?,
                     r.get(37)?,
+                    r.get(39)?,
                 ),
                 (r.get(20)?, r.get(21)?, r.get(22)?, r.get(23)?, r.get(24)?),
                 (
@@ -10073,7 +10095,16 @@ fn landed_rows<P: rusqlite::Params>(
         (repo, oid, headline, author, at, kind),
         (actor, pos, state, number, repo_id, push, queue, seq),
         (retention_days, fetched, tip, mapped_seq, chain_goes_on),
-        (pr_title, pr_author, additions, deletions, changed_files, author_kind, person_reviewed),
+        (
+            pr_title,
+            pr_author,
+            additions,
+            deletions,
+            changed_files,
+            author_kind,
+            person_reviewed,
+            association,
+        ),
         (known, target, t_state, t_number, on_branch),
         (own_rollup, tip_rollup),
     ) in raw
@@ -10311,6 +10342,7 @@ fn landed_rows<P: rusqlite::Params>(
                     title,
                     author_login: pr_author,
                     author_kind: stored_kind(author_kind.as_deref())?,
+                    author_association: association,
                     person_reviewed,
                 }),
                 _ => None,

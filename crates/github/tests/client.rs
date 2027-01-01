@@ -199,6 +199,32 @@ async fn maps_a_search_answer_exactly() {
     mock.assert_async().await;
 }
 
+/// A list read asks for each author's tie to the repo and keeps
+/// GitHub's word; no word, or an empty one, is not known.
+#[tokio::test]
+async fn a_list_read_keeps_the_author_s_tie() {
+    let (server, gh) = setup().await;
+    let nodes = vec![
+        pr_node(1, json!({ "authorAssociation": "MEMBER" })),
+        pr_node(2, json!({ "authorAssociation": "NONE" })),
+        pr_node(3, json!({ "authorAssociation": "" })),
+        pr_node(4, json!({})),
+    ];
+    server
+        .mock_async(|when, then| {
+            when.method("POST")
+                .path("/graphql")
+                .body_includes("author { login __typename } authorAssociation");
+            then.status(200).json_body(page(4, nodes, None));
+        })
+        .await;
+    let r = gh.search_prs("is:pr author:@me").await.unwrap();
+    let ties: Vec<_> = (r.prs.iter())
+        .map(|p| p.author_association.as_deref())
+        .collect();
+    assert_eq!(ties, [Some("MEMBER"), Some("NONE"), None, None]);
+}
+
 /// #931: a body or a label list the answer did not give is not known,
 /// never "" or "no labels". A `null` label, fewer labels than GitHub
 /// counts, or no count makes the list not whole. A full page of 100 is
@@ -3594,7 +3620,9 @@ mod landed {
         let (server, gh) = setup().await;
         let mut answer: Value =
             serde_json::from_str(include_str!("fixtures/merged_search_cli.json")).unwrap();
-        // #676: the search asks for the reviews too (the fixture is older).
+        // #676: the search asks for the reviews and the author's tie
+        // too (the fixture is older).
+        answer["data"]["search"]["nodes"][0]["authorAssociation"] = "MEMBER".into();
         answer["data"]["search"]["nodes"][0]["reviews"] = json!({ "totalCount": 1, "nodes": [
             { "author": { "__typename": "Bot", "login": "copilot-pull-request-reviewer" } } ] });
         let q = "repo:cli/cli is:pr is:merged base:trunk \
@@ -3624,6 +3652,10 @@ mod landed {
         assert!(got.complete);
         assert_eq!(got.prs[0].facts.author_login.as_deref(), Some("BagToad"));
         assert_eq!(got.prs[0].facts.person_reviewed, Some(false));
+        let ties: Vec<_> = (got.prs.iter())
+            .map(|p| p.facts.author_association.as_deref())
+            .collect();
+        assert_eq!(ties, [Some("MEMBER"), None, None]);
         assert_eq!(
             got.prs[1].facts.person_reviewed, None,
             "no reviews in the answer"
@@ -3854,6 +3886,7 @@ mod landed {
                         { "number": 14516, "merged": true, "baseRefName": "trunk",
                           "title": "Fix the pager",
                           "author": { "__typename": "Bot", "login": "renovate" },
+                          "authorAssociation": "CONTRIBUTOR",
                           "reviews": { "totalCount": 2, "nodes": [
                             { "author": { "__typename": "Bot", "login": "copilot-pull-request-reviewer" } },
                             { "author": { "__typename": "User", "login": "babakks" } } ] } } ] } },
@@ -3880,6 +3913,7 @@ mod landed {
                 title: "Fix the pager".into(),
                 author_login: Some("renovate".into()),
                 author_kind: gic_proto::AuthorKind::Bot,
+                author_association: Some("CONTRIBUTOR".into()),
                 person_reviewed: Some(true),
             })
         );
@@ -4245,10 +4279,12 @@ mod landed {
                 PrSize {
                     number: 14918,
                     size: Some(size),
+                    author_association: Some("MEMBER".into()),
                 },
                 PrSize {
                     number: 9847,
                     size: None,
+                    author_association: Some("CONTRIBUTOR".into()),
                 },
             ]
         );
@@ -4281,10 +4317,12 @@ mod landed {
                 PrSize {
                     number: 14918,
                     size: Some(size),
+                    author_association: Some("MEMBER".into()),
                 },
                 PrSize {
                     number: 999_999,
                     size: None,
+                    author_association: None,
                 },
             ]
         );
@@ -4701,7 +4739,8 @@ mod landed {
             got[0],
             PrSize {
                 number: 1,
-                size: Some(one)
+                size: Some(one),
+                author_association: None,
             }
         );
         mock.assert_async().await;

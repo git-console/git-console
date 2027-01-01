@@ -273,6 +273,8 @@ expression: v
     "left_out": 0,
     "needs_look": false,
     "pr": "cli/cli#13788",
+    "pr_author": "speed",
+    "pr_author_association": null,
     "pr_id": "pr:gh:212613049:13788",
     "read_at_ms": "[time]",
     "replaced": 0,
@@ -290,7 +292,8 @@ expression: v
       "url",
       "description",
       "branch",
-      "checks_end"
+      "checks_end",
+      "pr_author"
     ],
     "waiting": null
   }

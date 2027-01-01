@@ -11,6 +11,8 @@ expression: status
   },
   "items": [
     {
+      "author": "zahlman",
+      "author_association": "NONE",
       "closed_at_ms": "[time]",
       "closed_by": "commit",
       "closed_by_actor": "charliermarsh",

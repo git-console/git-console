@@ -612,6 +612,7 @@ mod tests {
         let review = |at| ReviewRecord {
             author_login: Some("lena".into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: "COMMENTED".into(),
             submitted_at_ms: at,
             body: None,
@@ -676,6 +677,7 @@ mod tests {
             db_id: at as u64,
             author_login: Some(who.into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             body: String::new(),
             created_at_ms: at,
             minimized: false,

@@ -170,6 +170,7 @@ pub fn one(pr: &MergedPr) -> One {
         .map(|r| crate::cache::ReviewRecord {
             author_login: r.login.clone(),
             author_kind: r.kind,
+            author_association: None,
             state: r.state.clone(),
             submitted_at_ms: r.at_ms,
             body: None,

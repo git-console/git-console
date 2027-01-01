@@ -1047,6 +1047,7 @@ impl Provider for Fake {
                                 title: format!("PR {n}"),
                                 author_login: Some("author".into()),
                                 author_kind: gic_proto::AuthorKind::User,
+                                author_association: None,
                                 person_reviewed: None,
                             }),
                             _ => None,
@@ -1068,7 +1069,11 @@ impl Provider for Fake {
         next.unwrap_or_else(|| {
             Ok(numbers
                 .iter()
-                .map(|&number| crate::landed::PrSize { number, size: None })
+                .map(|&number| crate::landed::PrSize {
+                    number,
+                    size: None,
+                    author_association: None,
+                })
                 .collect())
         })
     }
@@ -1539,6 +1544,7 @@ fn pr(number: u64) -> PrRecord {
         labels_known: true,
         author_login: Some("a".into()),
         author_kind: gic_proto::AuthorKind::User,
+        author_association: None,
         state: PrState::Open,
         is_draft: false,
         labels: vec![],
@@ -2642,6 +2648,7 @@ async fn verify_links_a_landing_as_the_sync_does() {
                 title: "PR 506".into(),
                 author_login: None,
                 author_kind: gic_proto::AuthorKind::User,
+                author_association: None,
                 person_reviewed: None,
             },
         }],
@@ -14366,6 +14373,7 @@ mod landed {
                     title: "Fix the race".into(),
                     author_login: Some("lena".into()),
                     author_kind: gic_proto::AuthorKind::User,
+                    author_association: None,
                     person_reviewed: None,
                 },
             }],
@@ -14742,6 +14750,7 @@ mod landed {
             Ok(vec![PrSize {
                 number: 42,
                 size: Some(size),
+                author_association: Some("MEMBER".into()),
             }]),
         ]);
         let quiet = || {
@@ -16438,6 +16447,7 @@ mod landed {
             Ok(vec![PrSize {
                 number: 42,
                 size: Some(size),
+                author_association: None,
             }]),
         ]);
         let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
@@ -16545,6 +16555,7 @@ mod landed {
         state.sizes.lock().unwrap().push_back(Ok(vec![PrSize {
             number: 42,
             size: Some(size(120)),
+            author_association: None,
         }]));
         // The read of push 2 finds the PR at a later head, `7`: its push
         // is not in the activity feed yet.
@@ -18377,6 +18388,7 @@ mod landed {
                     title: "Old fix".into(),
                     author_login: Some("lena".into()),
                     author_kind: gic_proto::AuthorKind::User,
+                    author_association: None,
                     person_reviewed: None,
                 },
             }],
@@ -20206,6 +20218,7 @@ mod landed {
                     title: "Fix the race".into(),
                     author_login: Some("lena".into()),
                     author_kind: gic_proto::AuthorKind::User,
+                    author_association: None,
                     person_reviewed: None,
                 },
             }],

@@ -276,3 +276,32 @@ read cancellation uses the SDK token's `run_until_cancelled` method.
 - `readOnlyHint` stays `true` on `sync`: it changes only ngt's own cache.
   With `false`, clients ask before each sync.
 - The lock file no longer holds `chrono` for rmcp, but `jiff`.
+
+## Note: `gic mcp --trusted-only`
+
+- The maintainer decided on 2026-12-30 to add the option. The user
+  sets it when the server starts; no tool argument changes it, so
+  `tools/list` does not grow.
+- One filter over the result, not a flag on each command: it covers a new
+  tool by itself, and it fails closed.
+- Titles go too. A list then shows number, author and state, which is
+  enough to ask the user. A title can hold an order as well as a body.
+- The rows now carry GitHub's `authorAssociation` (`author_association`).
+  It costs no rate limit: one field more on nodes that gic reads anyway.
+- Rejected: a stored list of a repo's members. It needs more reads and a
+  token that may read them, and it is keyed on logins, which change hands.
+- Rejected: to trust a commit that GitHub links to no PR, because only a
+  person with write access can push it. In `cli/cli` two such commits came
+  in by a PR merge, and a stranger's PR can reach the branch through
+  another one. Its message is left out.
+- GitHub shows a private membership only to members of the organization.
+  To other readers that person is a `CONTRIBUTOR`, and their text goes
+  too: in `cli/cli`, 21 of 64 reviews by people with write access
+  (2026-12-31).
+- Issue fields: GitHub does not say who set a value, and whoever opens an
+  issue can send some. So a `text` field counts as the text of the issue's
+  author. A field value that GitHub suggests goes with it. Options,
+  numbers and dates stay.
+- Not yet read, so always left out: the tie of PRs in `xray_path`'s merged
+  list and of duplicate PRs in `next`. Their titles stay only when the
+  account itself wrote them.

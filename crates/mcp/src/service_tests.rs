@@ -54,6 +54,7 @@ impl Client {
             },
             Options {
                 allow_writes: true,
+                trusted_only: false,
                 gh_on_path: true,
             },
         );

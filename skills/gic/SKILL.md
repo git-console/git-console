@@ -76,7 +76,10 @@ gic issue comment|label|assign|close|reopen|transfer OWNER/NAME#N ... --ndjson [
   user saw the plan (repo, `meta.trust.confidentiality`, head, text).
   Issue writes are `kind`s of the same two tools (`issue_comment`,
   `issue_label`, `issue_assign`, `issue_close`, `issue_reopen`) with
-  `issue` instead of `pr`. No tool transfers an issue.
+  `issue` instead of `pr`. No tool transfers an issue. When
+  `meta.trusted_only` is `true`, the user started the server with
+  `--trusted-only`: `text_left_out` names the text by people outside the
+  repo that a row lost. Say so; do not get that text in another way.
 
 ## Answer common questions
 

@@ -85,6 +85,11 @@ three variables where the agent starts, for example from a password
 manager, and make sure that the MCP client passes them on to its server.
 Do not write the token in the client's config file.
 
+When the agent works on public repos, start its server with `gic mcp
+--trusted-only` (new after 0.1.0). Then it gets no title, description, comment, commit
+message or log by people outside the repo: such a text can hold an order
+to the agent. Names (branches, paths, logins) stay.
+
 GitHub offers no permission to read check runs with such a token. In a
 private repo, Git Console shows the state of the CI, but not the single
 checks: it marks them as not known. Public repos are not affected.
