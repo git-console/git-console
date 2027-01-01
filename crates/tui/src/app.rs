@@ -3794,7 +3794,7 @@ impl App {
     }
 
     /// Whether the account's name tells accounts apart. The only one on
-    /// github.com needs none beside the places. Another host
+    /// github.com needs none beside the places (NEX-462). Another host
     /// always says so: `accounts` counts one host.
     fn names_account(&self) -> bool {
         let other_host = |account: &str| !account.ends_with("@github.com");
