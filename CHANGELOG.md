@@ -13,6 +13,8 @@ tool copies the matching section into the GitHub release notes.
   from its release. Before, its AGE was the time of the merge or of the opening.
 - A change whose CI fails on main says since when: the end of the first GitHub
   Actions run that failed. It stays `?` after a re-run.
+- With no token that works, the first screen also names `gic demo`, which needs
+  none. The title of the x-ray keeps its margin when it wraps.
 
 ### Fixed
 - Following says since when changes are requested, as the queue does.
