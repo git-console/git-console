@@ -276,6 +276,12 @@ read cancellation uses the SDK token's `run_until_cancelled` method.
 - `readOnlyHint` stays `true` on `sync`: it changes only ngt's own cache.
   With `false`, clients ask before each sync.
 - The lock file no longer holds `chrono` for rmcp, but `jiff`.
+- An unknown tool gets the JSON-RPC error `-32602`, in every revision: it
+  was an `isError` result before. A bad argument stays a result, because an
+  agent can correct it. The refusal takes no tool slot.
+- rmcp writes `serverInfo` only into `server/discover`. gic adds it to the
+  `_meta` of each tool result and of `tools/list`, for clients of this
+  revision only.
 
 ## Note: `gic mcp --trusted-only`
 

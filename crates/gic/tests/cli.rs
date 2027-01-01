@@ -5539,8 +5539,8 @@ mod mcp {
                     "_meta": { "client_text": marker }
                 }
             }));
-            let result = c.call(marker, serde_json::json!({}));
-            assert_eq!(result["isError"], true, "{result}");
+            let refused = c.request("tools/call", serde_json::json!({ "name": marker }));
+            assert_eq!(refused["error"]["code"], -32602, "{refused}");
             let (status, _, stderr) = c.finish();
             assert_eq!(status, Some(0), "{stderr}");
             let log = sb.log_text();
@@ -5580,8 +5580,53 @@ mod mcp {
             found["result"]["structuredContent"]["meta"]["command"],
             "search"
         );
+        // A failed call is a result too.
+        let failed = c.request(
+            "tools/call",
+            serde_json::json!({ "_meta": meta, "name": "search", "arguments": {} }),
+        );
+        assert_eq!(failed["result"]["isError"], true, "{failed}");
+        // Without a handshake, each result says which server gave it.
+        for r in [&list, &found, &failed] {
+            let server = &r["result"]["_meta"]["io.modelcontextprotocol/serverInfo"];
+            assert_eq!(server["name"], "gic", "{r}");
+            assert_eq!(server["version"], env!("CARGO_PKG_VERSION"), "{r}");
+        }
         let (status, _, stderr) = c.finish();
         assert_eq!(status, Some(0), "{stderr}");
+    }
+
+    /// An unknown tool is an error of the request, `-32602`, in every
+    /// revision. A bad argument stays a result: the agent can mend it.
+    #[test]
+    fn an_unknown_tool_is_a_protocol_error() {
+        let sb = Sandbox::new("mcp-unknown-tool");
+        fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 3);
+        let mut old = Client::start(&sb, &[], &[]);
+        old.initialize();
+        let new = Client::start(&sb, &[], &[]);
+        let meta = serde_json::json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {}
+        });
+        for (mut c, meta) in [(old, serde_json::json!({})), (new, meta)] {
+            let r = c.request(
+                "tools/call",
+                serde_json::json!({ "_meta": meta, "name": "no\u{1b}[31mpe", "arguments": {} }),
+            );
+            assert!(r.get("result").is_none(), "{r}");
+            assert_eq!(r["error"]["code"], -32602, "{r}");
+            let said = r["error"]["message"].as_str().unwrap();
+            assert!(said.starts_with("there is no tool `no"), "{r}");
+            assert!(!said.contains('\u{1b}'), "{r}");
+            let r = c.request(
+                "tools/call",
+                serde_json::json!({ "_meta": meta, "name": "next", "arguments": { "nope": 1 } }),
+            );
+            assert_eq!(r["result"]["isError"], true, "{r}");
+            let (status, _, stderr) = c.finish();
+            assert_eq!(status, Some(0), "{stderr}");
+        }
     }
 
     /// #1024: what a client of revision 2026-07-28 does first, as its
@@ -5665,7 +5710,7 @@ mod mcp {
             let next = c.call("next", serde_json::json!({}));
             assert_eq!(next["isError"], false, "{next}");
             for r in [&init["result"], &list, &next] {
-                for new in ["resultType", "ttlMs", "cacheScope"] {
+                for new in ["resultType", "ttlMs", "cacheScope", "_meta"] {
                     assert!(r.get(new).is_none(), "{version}: {new} in {r}");
                 }
             }
@@ -8213,11 +8258,14 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
             .filter_map(|t| t["name"].as_str())
             .collect();
         assert!(!names.contains(&"pr_write_send"), "{names:?}");
-        let e = error_line(&c.call(
-            "pr_write_send",
-            with(&plan_args, serde_json::json!({ "plan_id": "p1.abc.0123" })),
-        ));
-        assert_eq!(e["error"]["code"], "usage", "{e}");
+        let e = c.request(
+            "tools/call",
+            serde_json::json!({
+                "name": "pr_write_send",
+                "arguments": with(&plan_args, serde_json::json!({ "plan_id": "p1.abc.0123" })),
+            }),
+        );
+        assert_eq!(e["error"]["code"], -32602, "{e}");
         let (status, _, stderr) = c.finish();
         assert_eq!(status, Some(0), "{stderr}");
         assert!(gh.requests().is_empty(), "{:?}", gh.requests());
@@ -9700,8 +9748,11 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
         assert_eq!(p["items"][0]["reason"], "completed", "{p}");
         let plan_id = p["meta"]["plan_id"].as_str().unwrap().to_owned();
         let send = with(&plan_args, serde_json::json!({ "plan_id": plan_id }));
-        let e = error_line(&c.call("pr_write_send", send.clone()));
-        assert_eq!(e["error"]["code"], "usage", "no send tool: {e}");
+        let e = c.request(
+            "tools/call",
+            serde_json::json!({ "name": "pr_write_send", "arguments": send }),
+        );
+        assert_eq!(e["error"]["code"], -32602, "no send tool: {e}");
         let e = error_line(&c.call(
             "pr_write_plan",
             serde_json::json!({ "kind": "issue_close", "pr": ISSUE }),

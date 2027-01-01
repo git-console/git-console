@@ -156,6 +156,10 @@ async fn a_burst_refuses_excess_work_without_queueing_it() {
         listed["result"]["tools"].is_array(),
         "control requests stay available"
     );
+    c.send(json!({"jsonrpc":"2.0", "id":901, "method":"tools/call", "params":{"name":"nope"}}))
+        .await;
+    let unknown = c.answer().await;
+    assert_eq!(unknown["error"]["code"], -32602, "{unknown}: not busy");
     for id in LIMIT + 1..=64 {
         c.call(id, false).await;
     }
