@@ -2016,8 +2016,11 @@ fn a_new_release_is_told_once_a_day() {
         ("GIC_DEBUG_RELEASES_URL", url.as_str()),
         ("GIC_NO_UPDATE_NOTIFIER", ""),
     ];
-    let told = "gic 9.9.9 is out (you have 0.0.0). Get it from \
-                https://github.com/git-console/git-console/releases/tag/v9.9.9";
+    let told = concat!(
+        "gic 9.9.9 is out (you have ",
+        env!("CARGO_PKG_VERSION"),
+        "). Get it from https://github.com/git-console/git-console/releases/tag/v9.9.9"
+    );
 
     let mut pty = Pty::spawn_with(&sb, &env);
     assert!(
