@@ -718,6 +718,20 @@ Controls:
   whole: refused after the send, it would say nothing happened, and an
   agent would send the write again. A `body` too large for a result is
   refused before anything is read or sent (`BODY_MAX_BYTES`).
+  With `--trusted-only`, one filter at the end of each call leaves out
+  free text by people outside the repo (`gic_core::trusted`). It takes
+  GitHub's tie of that PR, issue or comment, never a list of logins (a
+  login can go to another person), and never git's author (anyone can
+  write it). A tie that is not known counts as outside. The text field of
+  an outsider's issue goes too, and a value that GitHub suggests for a
+  field: whoever opens an issue can fill a field. What stays: names by
+  someone else's choice, some of them long (branches, paths, checks of a
+  fork's workflow), and a stranger's words that a member quotes. A test over the schema of every command fails on a new
+  string field until it is named as text or as a name.
+  Tests `trusted_only_leaves_out_an_outsiders_text_in_every_tool`,
+  `every_string_of_every_tool_is_text_or_a_name`,
+  `a_free_field_of_an_outsiders_issue_goes`,
+  `a_commits_author_is_no_proof`.
   Tests `no_argument_makes_a_tool_send`,
   `the_send_tool_runs_only_with_allow_writes`,
   `a_body_too_large_for_a_result_is_never_sent_through_mcp`.

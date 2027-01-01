@@ -29,6 +29,7 @@ fn row(n: u64) -> PrRecord {
         labels_known: true,
         author_login: Some("octocat".into()),
         author_kind: AuthorKind::User,
+        author_association: None,
         state: PrState::Open,
         is_draft: false,
         labels: vec![Label {

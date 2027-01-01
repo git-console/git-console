@@ -436,6 +436,9 @@ pub struct Landed {
     /// How GitHub types the PR's author (NEX-262): `user`, `bot`, or
     /// `unknown` (no PR facts, or stored before gic read it).
     pub pr_author_kind: &'static str,
+    /// The PR's author's tie to the repo, as GitHub gives it. `null`: not
+    /// known, or no PR.
+    pub pr_author_association: Option<String>,
     /// Its PR's size, when the cache holds the PR (NEX-160); else `null`.
     pub size: Option<Size>,
     /// It reached the branch without a PR: a direct push the host links to
@@ -784,6 +787,11 @@ pub struct SearchPr {
     pub repo: String,
     pub number: u64,
     pub title: String,
+    pub author: Option<String>,
+    /// The author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub author_association: Option<String>,
     pub state: &'static str,
     pub draft: bool,
     /// `title`, `body`, `comment`, `commit`, or `null` when the terms
@@ -814,6 +822,12 @@ pub struct SearchCommit {
     pub pr: Option<u64>,
     /// False when the stored PR link is unknown; null alone is not absence.
     pub pr_known: bool,
+    /// The PR's author.
+    pub pr_author: Option<String>,
+    /// The PR's author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub pr_author_association: Option<String>,
     pub author: Option<String>,
     pub landed_at_ms: i64,
     pub words: bool,
@@ -1608,6 +1622,10 @@ pub struct NextIssue {
     /// The reporter.
     pub author: Option<String>,
     pub author_kind: &'static str,
+    /// The author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub author_association: Option<String>,
     /// Always `your_issues`.
     pub lane: &'static str,
     /// `fix_ci_failed` (my PR that closes it failed CI),
@@ -1826,6 +1844,10 @@ pub struct NextPr {
     pub author: Option<String>,
     /// As in `pr show` (NEX-237).
     pub author_kind: &'static str,
+    /// The author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub author_association: Option<String>,
     /// `open`, or `merged` for a PR you follow that is off track after
     /// its merge (NEX-438).
     pub state: &'static str,
@@ -1991,6 +2013,9 @@ pub struct DuplicatePr {
     pub author: Option<String>,
     /// As in `pr show` (NEX-237).
     pub author_kind: &'static str,
+    /// The author's tie to the repo, as GitHub gives it. Always `null`
+    /// here: this read does not ask it.
+    pub author_association: Option<String>,
     pub draft: bool,
     pub created_at_ms: i64,
 }
@@ -2080,6 +2105,10 @@ pub struct OverlapPr {
     pub author: Option<String>,
     /// As in `pr show` (NEX-237).
     pub author_kind: &'static str,
+    /// The author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub author_association: Option<String>,
     pub draft: bool,
     /// GitHub's `mergeable` for the PR's head against its base, verbatim:
     /// `MERGEABLE`, `CONFLICTING` or `UNKNOWN` (GitHub is still checking).
@@ -2111,6 +2140,11 @@ pub struct OverlapNotKnown {
     pub repo: String,
     pub number: u64,
     pub title: String,
+    pub author: Option<String>,
+    /// The author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub author_association: Option<String>,
     /// `null`: not known.
     pub base: Option<String>,
     /// `not_read`: no file list read for its head and base yet; `cut`:
@@ -2601,6 +2635,12 @@ pub struct FailuresMeta {
     /// The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a
     /// rename (NEX-230).
     pub pr_id: String,
+    /// The PR's author.
+    pub pr_author: Option<String>,
+    /// The PR's author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub pr_author_association: Option<String>,
     /// The head the checks are for; `null` when GitHub gave none.
     pub head: Option<String>,
     /// When the checks were read.
@@ -2881,6 +2921,10 @@ pub struct CiPr {
     pub author: Option<String>,
     /// As in `pr show` (NEX-237).
     pub author_kind: &'static str,
+    /// The author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub author_association: Option<String>,
     pub draft: bool,
     /// The PR's head now; `null`: not known.
     pub head: Option<String>,
@@ -2944,6 +2988,12 @@ pub struct CiBranch {
     pub landed_at_ms: i64,
     /// As in `landed`: a number, `"direct"` or `"unknown"`.
     pub pr: PrLink,
+    /// The PR's author.
+    pub pr_author: Option<String>,
+    /// The PR's author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub pr_author_association: Option<String>,
     /// `fail` or `pass`, as in `landed`.
     pub ci: &'static str,
     pub failed: Vec<String>,
@@ -2972,6 +3022,11 @@ pub struct CiQueue {
     pub repo: String,
     pub number: u64,
     pub title: String,
+    pub author: Option<String>,
+    /// The author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub author_association: Option<String>,
     pub position: u32,
     /// GitHub's state of the queue entry, verbatim.
     pub state: String,
@@ -3006,6 +3061,12 @@ pub struct CiChecksMeta {
     pub pr: String,
     /// The PR's stable ID.
     pub pr_id: String,
+    /// The PR's author.
+    pub pr_author: Option<String>,
+    /// The PR's author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub pr_author_association: Option<String>,
     /// The PR's head now; `null`: not known.
     pub head: Option<String>,
     /// The PR's CI, as `pr status` gives it.
@@ -3258,6 +3319,12 @@ pub struct ThreadsMeta {
     /// The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a
     /// rename (NEX-230).
     pub pr_id: String,
+    /// The PR's author.
+    pub pr_author: Option<String>,
+    /// The PR's author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub pr_author_association: Option<String>,
     /// When the PR's detail (with its threads) was read.
     pub synced_at_ms: Option<i64>,
     /// The threads the host counts.
@@ -3399,6 +3466,12 @@ pub struct XrayMeta {
     /// The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a
     /// rename (NEX-230).
     pub pr_id: String,
+    /// The PR's author.
+    pub pr_author: Option<String>,
+    /// The PR's author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub pr_author_association: Option<String>,
     /// When the PR's detail (with its threads) was read.
     pub synced_at_ms: Option<i64>,
     /// When the commit list was read.
@@ -3991,6 +4064,10 @@ pub struct PrShowPr {
     /// Never read from the login. GitHub gives a deleted account as the
     /// user `ghost`.
     pub author_kind: &'static str,
+    /// The author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub author_association: Option<String>,
     /// `open`, `closed` or `merged`.
     pub state: &'static str,
     pub draft: bool,
@@ -4040,6 +4117,10 @@ pub struct PrReview {
     pub author: Option<String>,
     /// As in the PR's record (NEX-237).
     pub author_kind: &'static str,
+    /// The author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub author_association: Option<String>,
     /// GitHub's state, verbatim: `APPROVED` or `CHANGES_REQUESTED`.
     pub state: String,
     pub submitted_at_ms: Option<i64>,
@@ -4066,6 +4147,10 @@ pub struct PrComment {
     pub author: Option<String>,
     /// As in the PR's record (NEX-237).
     pub author_kind: &'static str,
+    /// The author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub author_association: Option<String>,
     pub created_at_ms: i64,
     /// GitHub hid ("minimized") it; the text stays.
     pub minimized: bool,
@@ -4156,6 +4241,10 @@ pub struct PrListPr {
     pub author: Option<String>,
     /// As in `pr show` (NEX-237).
     pub author_kind: &'static str,
+    /// The author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub author_association: Option<String>,
     /// `open`, `closed` or `merged`.
     pub state: &'static str,
     pub draft: bool,
@@ -4282,6 +4371,10 @@ pub struct ContextSummary {
     pub author: Option<String>,
     /// As in `pr show` (NEX-237).
     pub author_kind: &'static str,
+    /// The author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub author_association: Option<String>,
     /// `open`, `closed` or `merged`.
     pub state: &'static str,
     pub draft: bool,
@@ -4409,6 +4502,11 @@ pub struct ContextOverlapPr {
     pub id: String,
     pub number: u64,
     pub title: String,
+    pub author: Option<String>,
+    /// The author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub author_association: Option<String>,
     /// The shared files; at most 10.
     pub paths: Vec<String>,
     pub paths_total: usize,
@@ -4522,6 +4620,10 @@ pub struct XrayPathOpenPr {
     pub title: String,
     pub author: Option<String>,
     pub author_kind: &'static str,
+    /// The author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub author_association: Option<String>,
     pub draft: bool,
     /// As in `pr list`.
     pub ci: OrUnknown<&'static str>,
@@ -4549,6 +4651,11 @@ pub struct XrayPathNotKnown {
     pub id: String,
     pub number: u64,
     pub title: String,
+    pub author: Option<String>,
+    /// The author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub author_association: Option<String>,
     /// `not_read`, `cut` or `no_base`, as in `pr overlap`.
     pub why: &'static str,
     pub listed: Option<u64>,
@@ -4566,6 +4673,9 @@ pub struct XrayPathMergedPr {
     pub author: Option<String>,
     /// As in `pr show` (NEX-237): `user`, `bot` or `unknown`.
     pub author_kind: &'static str,
+    /// The author's tie to the repo, as GitHub gives it. Always `null`
+    /// here: this read does not ask it.
+    pub author_association: Option<String>,
     pub merged_at_ms: i64,
     pub merge_oid: Option<String>,
     /// Its files that are the path or under it.
@@ -4811,6 +4921,10 @@ pub struct TriageRow {
     pub reporter: Option<String>,
     /// `user`, `bot` or `unknown`.
     pub reporter_kind: &'static str,
+    /// The reporter's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub reporter_association: Option<String>,
     /// Who wrote the newest comment: `member`, `reporter`, `bot`,
     /// `other`; `null`: no comment.
     pub last: Option<&'static str>,
@@ -4921,6 +5035,10 @@ pub struct IssueRow {
     pub author: Option<String>,
     /// As in `pr show` (NEX-237): `user`, `bot` or `unknown`.
     pub author_kind: &'static str,
+    /// The author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub author_association: Option<String>,
     /// The first 100 label names.
     pub labels: Vec<String>,
     pub labels_total: u64,
@@ -4999,6 +5117,11 @@ pub struct IssueStatus {
     pub repo: String,
     pub number: u64,
     pub title: String,
+    pub author: Option<String>,
+    /// The author's tie to the repo, as GitHub gives it (`OWNER`,
+    /// `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not
+    /// known.
+    pub author_association: Option<String>,
     pub url: String,
     /// `open`, `closed` or `unknown`; `state_unknown` says why.
     pub state: &'static str,

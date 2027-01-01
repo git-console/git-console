@@ -3047,6 +3047,17 @@ UPDATE release_tags SET base_seq = NULL
     AND at_ms < (SELECT s.tags_success_ms - 2678400000 FROM landed_sync s
                  WHERE s.repo_db_id = release_tags.repo_db_id);
 "#,
+    // Step 114: the tie of a PR's author to the repo, as GitHub
+    // said it for that PR (`authorAssociation`, verbatim). NULL: not
+    // known (every row stored before this step), never "trusted". It is
+    // the PR's, not the login's: a login can go to another person.
+    r#"
+ALTER TABLE pull_requests ADD COLUMN author_association TEXT
+  CHECK (author_association <> '');
+ALTER TABLE landed_commits ADD COLUMN pr_author_association TEXT
+  CHECK (pr_author_association IS NULL
+         OR (pr_author_association <> '' AND pr_title IS NOT NULL));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

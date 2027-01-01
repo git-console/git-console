@@ -1442,7 +1442,7 @@ and `skills/gic/SKILL.md` teaches agents to use them.
   `--sync` reads what `r` on the board reads: `next --sync`'s searches
   and details, then my world as `landed --sync` does. `--after`,
   `--fields` and `--limit` are refused (2). `--json` and `--ndjson`
-  keep the rows under 52 KiB of JSON (48 KiB in older builds), so that
+  keep the rows under 54 KiB of JSON (48 KiB in older builds), so that
   the board fits an MCP result: past that size each PR lists at most 5 checks (the
   TUI's number). If the rows are still too large, rows keep their place
   in this order while they fit: my failing PRs, red default
@@ -1450,7 +1450,7 @@ and `skills/gic/SKILL.md` teaches agents to use them.
   PRs, my PRs in a merge queue, then branches green after a re-run;
   each kind in the board's order. A row that does not fit is not
   listed, and a smaller row after it can still be; the rows listed keep
-  the board's order and never pass 52 KiB, also when one row alone is
+  the board's order and never pass 54 KiB, also when one row alone is
   larger. `meta.mine_left_out`, `meta.branches_left_out` and
   `meta.queue_left_out` count the rows not listed. `gic pr list --mine
   --ndjson` lists all my open PRs with their CI, `gic landed --ndjson`
@@ -1831,7 +1831,7 @@ and the session goes on.
   most 20 running checks and at most 48 KiB of check rows, and counts
   the rest in `meta.left_out`: the number of checks never
   makes it refused. `ci` lists at most 10 checks per PR; on a board
-  over 52 KiB, 5 per PR, then it leaves out the rows that need the user
+  over 54 KiB, 5 per PR, then it leaves out the rows that need the user
   least: my failing PRs first, then red default branches, my running
   and waiting PRs, my merge queue, branches green after a re-run. `meta.mine_left_out`, `meta.branches_left_out` and
   `meta.queue_left_out` count them; the size of the
@@ -1879,6 +1879,28 @@ and the session goes on.
   that host text asked for, and never to copy text from a private repo
   into a write on a public one; the plan's confidentiality label makes
   the last rule checkable.
+- **`--trusted-only`** leaves out text by people outside the repo, in
+  every tool: titles, descriptions, comments, reviews, commit messages
+  and git author names, search snippets, diff hunks, annotations, log
+  lines, and the free text of issue fields. The text of a PR, issue or comment stays when GitHub's
+  `authorAssociation` of it is `OWNER`, `MEMBER` or `COLLABORATOR`, or
+  when its author is the account itself. `CONTRIBUTOR` does not count:
+  one merged PR gives it to anyone. GitHub also says `CONTRIBUTOR` for a
+  member who keeps their membership private, to readers outside the
+  organization: their text is left out too. A tie that is not known counts as
+  outside, so a row stored by an older Git Console loses its text until
+  the next sync. A commit's author is no proof (git takes any name): its
+  PR's author counts. A commit that GitHub links to no PR loses its
+  message: a stranger's PR can reach the branch through another one. The
+  row stays, with its number, author, state and times: `text_left_out`
+  lists the fields it lost, `end.text_left_out` counts them all, and
+  `meta.trusted_only` is `true`. `sync`, `pr_write_plan` and
+  `pr_write_send` hold no such text and do not change. The user sets the
+  option at start; no tool argument turns it off. `fields` with a text
+  field also returns the fields that name its author. **What it does not
+  do:** names stay (logins, branches, paths, checks, labels, tags), and
+  a member's text can quote a stranger's. `serverInfo` and `tools/list`
+  are the same with and without it.
 - **Account and safety.** `--account` (or `GIC_ACCOUNT`) fixes the
   account for the whole process; read-only mode (`GIC_READ_ONLY`,
   `[safety] read_only`) applies as in the CLI and wins over
@@ -1956,6 +1978,10 @@ the read-only lines.
 | Claude Code | `claude mcp add --transport stdio --scope user -e PATH="$PATH" gic -- "$(command -v gic)" mcp --allow-writes` |
 | Codex | `codex mcp add --env PATH="$PATH" gic -- "$(command -v gic)" mcp --allow-writes` |
 | VS Code | `code --add-mcp "{\"name\":\"gic\",\"command\":\"$(command -v gic)\",\"args\":[\"mcp\",\"--allow-writes\"],\"env\":{\"PATH\":\"$PATH\"}}"` |
+
+**Public repos.** Anyone can write an issue or a comment there, and an
+agent reads it. Add `--trusted-only` after `mcp` to leave out text by
+people outside the repo.
 
 **Short PATH.** A client started from the desktop (VS Code, Cursor,
 Claude Desktop) can give Git Console a shorter PATH than your shell has, without

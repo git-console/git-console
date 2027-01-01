@@ -387,6 +387,7 @@ fn summary_of(host: &Host, pr: &CensusPr, read_at_ms: i64) -> PrSummary {
         title: String::new(),
         author_login: None,
         author_kind: gic_proto::AuthorKind::Unknown,
+        author_association: None,
         state: pr.state,
         is_draft: pr.is_draft,
         labels: Vec::new(),

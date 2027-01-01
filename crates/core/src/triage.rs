@@ -1018,6 +1018,12 @@ pub fn suggestion_words(s: &Suggestion) -> String {
     }
 }
 
+/// Whether these [`suggestion_words`] propose the value of an issue
+/// field: free text, unlike a label, a type or a login.
+pub fn suggests_a_field_value(words: &str) -> bool {
+    words.starts_with("field ")
+}
+
 /// The tags of one issue (the similar issue is the cache's, apart).
 pub fn tags(issue: &IssueRecord, facts: &TriageFacts) -> Vec<Tag> {
     let mut out = Vec::new();

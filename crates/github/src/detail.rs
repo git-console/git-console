@@ -299,6 +299,7 @@ fn journey_facts(
                     review: i.review.map(|r| {
                         review(GqlReview {
                             author: r.author,
+                            author_association: None,
                             state: i.previous_review_state.clone().unwrap_or_default(),
                             submitted_at: r.submitted_at,
                             body: None,
@@ -338,6 +339,7 @@ struct ConversationPage {
 struct GqlConversationComment {
     database_id: Option<u64>,
     author: Option<Author>,
+    author_association: Option<String>,
     body: String,
     created_at: String,
     is_minimized: bool,
@@ -404,6 +406,7 @@ fn conversation(
             Ok(ConversationComment {
                 db_id: c.database_id.filter(|v| *v > 0).ok_or("comment ID")?,
                 author_kind: search::author_kind(c.author.as_ref().map(|a| a.typename.as_str())),
+                author_association: c.author_association.filter(|a| !a.is_empty()),
                 author_login: c.author.map(|a| a.login),
                 body: c.body,
                 created_at_ms: parse_ms(&c.created_at).ok_or("comment time")?,
@@ -782,6 +785,8 @@ struct Author {
 #[serde(rename_all = "camelCase")]
 struct GqlReview {
     author: Option<Author>,
+    /// Asked only with the opinions.
+    author_association: Option<String>,
     state: String,
     submitted_at: Option<String>,
     /// Asked only with the opinions (NEX-151).
@@ -796,6 +801,7 @@ struct GqlReview {
 fn review(r: GqlReview) -> ReviewRecord {
     ReviewRecord {
         author_kind: search::author_kind(r.author.as_ref().map(|a| a.typename.as_str())),
+        author_association: r.author_association.filter(|a| !a.is_empty()),
         author_login: r.author.map(|a| a.login),
         state: r.state,
         submitted_at_ms: r.submitted_at.as_deref().and_then(parse_ms),
@@ -2127,6 +2133,42 @@ mod opinion_tests {
 
     fn opinions(d: &PrDetailRecord) -> Option<Option<Opinions>> {
         d.pr.details.as_ref().unwrap().opinions
+    }
+
+    /// The PR, each comment and each opinion keep the tie GitHub
+    /// gave their author; an answer without one is not known.
+    #[test]
+    fn the_detail_keeps_each_author_s_tie() {
+        for field in [
+            "author { login __typename } authorAssociation\n",
+            "databaseId author { login __typename } authorAssociation body",
+            "author { login __typename } authorAssociation state submittedAt body",
+        ] {
+            assert!(QUERY.contains(field), "{field}");
+            assert!(QUERY_NO_STACK.contains(field), "{field}");
+        }
+        let text = include_str!("../tests/fixtures/pr_detail_ratatui_1997.json");
+        let ties = |tie: Option<&str>| {
+            let mut v: serde_json::Value = serde_json::from_str(text).unwrap();
+            let pr = &mut v["data"]["repository"]["pullRequest"];
+            pr["authorAssociation"] = tie.into();
+            pr["comments"]["nodes"][0]["authorAssociation"] = tie.into();
+            pr["latestOpinionatedReviews"]["nodes"][0]["authorAssociation"] = tie.into();
+            let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
+            let d = to_record(&Host::github_com(), data.into()).unwrap().0;
+            [
+                d.pr.author_association,
+                d.conversation.unwrap().comments[0]
+                    .author_association
+                    .clone(),
+                d.opinions.unwrap().reviews[0].author_association.clone(),
+            ]
+        };
+        let said = |t: &str| [(); 3].map(|()| Some(t.to_owned()));
+        assert_eq!(ties(Some("MEMBER")), said("MEMBER"));
+        assert_eq!(ties(Some("NONE")), said("NONE"));
+        assert_eq!(ties(Some("")), [None, None, None]);
+        assert_eq!(ties(None), [None, None, None]);
     }
 
     /// Bug B: williammartin approved, then replied in a thread.

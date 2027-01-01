@@ -80,6 +80,7 @@ fn record(view: &PrView) -> PrRecord {
         labels_known: true,
         author_login: s.author_login.clone(),
         author_kind: s.author_kind,
+        author_association: None,
         state: s.state,
         is_draft: s.is_draft,
         labels: s.labels.clone(),

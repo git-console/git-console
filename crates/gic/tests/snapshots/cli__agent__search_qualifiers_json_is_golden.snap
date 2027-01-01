@@ -13,6 +13,8 @@ expression: v
   },
   "items": [
     {
+      "author": "author-1",
+      "author_association": null,
       "comment_by": null,
       "commit_oid": null,
       "draft": false,
@@ -34,6 +36,8 @@ expression: v
       "words": true
     },
     {
+      "author": "author-10",
+      "author_association": null,
       "comment_by": null,
       "commit_oid": null,
       "draft": false,
@@ -72,7 +76,8 @@ expression: v
       "snippet",
       "comment_by",
       "headline",
-      "author"
+      "author",
+      "pr_author"
     ]
   }
 }

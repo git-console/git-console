@@ -4123,6 +4123,25 @@ No CLI or MCP command starts this optional work.
         AND at_ms < (SELECT s.tags_success_ms - 2678400000 FROM landed_sync s
                      WHERE s.repo_db_id = release_tags.repo_db_id);
     ```
+115. The tie of a PR's author to the repo (schema step 114).
+    ```sql
+    ALTER TABLE pull_requests ADD COLUMN author_association TEXT
+      CHECK (author_association <> '');
+    ALTER TABLE landed_commits ADD COLUMN pr_author_association TEXT
+      CHECK (pr_author_association IS NULL
+             OR (pr_author_association <> '' AND pr_title IS NOT NULL));
+    ```
+    GitHub's `authorAssociation` of that PR, verbatim. The comments in
+    `conversation_json` and the reviews in `reviews_json` and
+    `opinions_json` hold theirs as `tie`. NULL or no key: not known (every
+    row stored before this step), never "trusted". It belongs to the PR,
+    not to the login: a login can go to another person. It is as old as
+    the row: a person who left the repo keeps the old tie until the next
+    read.
+    - A later sync does not read stored landings again. So the read of
+      merged PRs' sizes (rule 56) also gives the tie, and asks for landings
+      in reach with a title and a size but no tie: at most 100 per repo and
+      sync, newest first. A PR that GitHub did not find is not asked again.
 
 ## Tests the implementation must have
 

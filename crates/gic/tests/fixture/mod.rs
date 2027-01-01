@@ -62,6 +62,7 @@ fn pr(i: u64, now_ms: i64) -> PrRecord {
         } else {
             gic_proto::AuthorKind::User
         },
+        author_association: None,
         state: PrState::Open,
         is_draft: i.is_multiple_of(11),
         labels: (0..(i % 3))
@@ -466,6 +467,7 @@ impl Events {
                 labels_known: true,
                 author_login: Some("lena".into()),
                 author_kind: gic_proto::AuthorKind::User,
+                author_association: None,
                 state: PrState::Open,
                 is_draft: false,
                 labels: vec![],
@@ -531,6 +533,7 @@ impl Events {
             labels_known: true,
             author_login: Some(LOGIN.into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: PrState::Open,
             is_draft: number == 3,
             labels: vec![],
@@ -630,6 +633,7 @@ impl Events {
             labels_known: true,
             author_login: Some(LOGIN.into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
@@ -760,6 +764,7 @@ impl Events {
             labels_known: true,
             author_login: Some(LOGIN.into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: PrState::Merged,
             is_draft: false,
             labels: vec![],

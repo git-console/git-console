@@ -178,6 +178,7 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "number",
             "title",
             "author",
+            "author_association",
             "author_kind",
             "state",
             "draft",
@@ -226,6 +227,9 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "pr",
             "pr_known",
             "author",
+            "author_association",
+            "pr_author",
+            "pr_author_association",
             "landed_at_ms",
             "trust",
         ],
@@ -254,6 +258,7 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "ship_prerelease",
             "pr_title",
             "pr_author",
+            "pr_author_association",
             "pr_author_kind",
             "size",
             "no_pr",
@@ -571,6 +576,10 @@ pub fn landed(row: &LandedRow, now_ms: i64, vis: &Visibility) -> Value {
             .as_ref()
             .and_then(|f| f.author_login.as_deref())
             .map(clean),
+        pr_author_association: row
+            .pr_facts
+            .as_ref()
+            .and_then(|f| opt(f.author_association.as_deref())),
         pr_author_kind: row
             .pr_facts
             .as_ref()
@@ -783,6 +792,7 @@ pub const UNTRUSTED_SEARCH: &[&str] = &[
     "comment_by",
     "headline",
     "author",
+    "pr_author",
 ];
 
 /// The `meta` record of `search`. Only the cache: no sync time, each row
@@ -828,6 +838,8 @@ pub fn search_hit(hit: &crate::search::Hit, vis: &Visibility) -> Value {
         repo: clean(&pr.pr_ref.full_name),
         number: pr.pr_ref.number,
         title: clean(&pr.title),
+        author: opt(pr.author_login.as_deref()),
+        author_association: opt(pr.author_association.as_deref()),
         state: pr.state.as_str(),
         draft: pr.is_draft,
         matched_in: hit.field.map(|f| match f {
@@ -859,6 +871,8 @@ pub fn search_commit(hit: &crate::search::CommitHit, vis: &Visibility) -> Value 
             _ => None,
         },
         pr_known: hit.pr != PrLink::Unknown,
+        pr_author: hit.pr_author.as_ref().and_then(|(who, _)| who.clone()),
+        pr_author_association: opt(hit.pr_author_association.as_deref()),
         author: hit.author.clone(),
         landed_at_ms: hit.landed_at_ms,
         words: hit.words,
@@ -1346,6 +1360,7 @@ pub fn next_row(
         title: clean(&pr.title),
         author: pr.author_login.as_deref().map(clean),
         author_kind: pr.author_kind.as_str(),
+        author_association: opt(pr.author_association.as_deref()),
         state: pr.state.as_str(),
         draft: pr.is_draft,
         group: row.group(),
@@ -1475,6 +1490,7 @@ fn duplicates_record(d: Option<&crate::cache::PrDetailsView>) -> OrUnknown<Vec<r
                         title: clean(&p.title),
                         author: p.author.as_deref().map(clean),
                         author_kind: p.author_kind.as_str(),
+                        author_association: None,
                         draft: p.draft,
                         created_at_ms: p.created_at_ms,
                     })
@@ -1550,7 +1566,9 @@ pub(crate) fn areas_record(d: Option<&crate::cache::PrDetailsView>) -> OrUnknown
 // `gic pr overlap` (NEX-173): open PRs that change the same files.
 
 /// Fields of a `pr overlap` record that hold host text.
-pub const UNTRUSTED_OVERLAP: &[&str] = &["repo", "base", "prs", "paths", "title", "problems"];
+pub const UNTRUSTED_OVERLAP: &[&str] = &[
+    "repo", "base", "prs", "paths", "title", "author", "problems",
+];
 
 /// The `meta` record of `pr overlap`.
 pub fn overlap_meta(
@@ -1601,6 +1619,7 @@ pub fn overlap_rows(map: &crate::overlap::Map, vis: &Visibility) -> Vec<Value> {
                     title: clean(&m.pr.title),
                     author: m.pr.author_login.as_deref().map(clean),
                     author_kind: m.pr.author_kind.as_str(),
+                    author_association: opt(m.pr.author_association.as_deref()),
                     draft: m.pr.is_draft,
                     mergeable: mergeable_record(crate::merge::mergeable(&m.pr, None)),
                     ci: ci_code(m.pr.details.as_ref(), now_ms),
@@ -1629,6 +1648,8 @@ pub fn overlap_rows(map: &crate::overlap::Map, vis: &Visibility) -> Vec<Value> {
             repo: clean(&n.pr.pr_ref.full_name),
             number: n.pr.id.number,
             title: clean(&n.pr.title),
+            author: opt(n.pr.author_login.as_deref()),
+            author_association: opt(n.pr.author_association.as_deref()),
             base: n.base.as_deref().map(clean),
             why: n.why.code(),
             listed,
@@ -1681,6 +1702,7 @@ pub fn next_issue(
         title: clean(&r.title),
         author: r.author_login.as_deref().map(clean),
         author_kind: r.author_kind.as_str(),
+        author_association: opt(Some(&r.author_association)),
         lane: crate::next::Lane::YourIssues.code(),
         reasons: row.codes(),
         fixes: row
@@ -2618,6 +2640,7 @@ mod tests {
                 title: "Fix\u{202e} the race".into(),
                 author_login: Some("sam".into()),
                 author_kind: gic_proto::AuthorKind::User,
+                author_association: None,
                 person_reviewed: None,
             }),
             size: Some(crate::cache::Size {
@@ -2672,6 +2695,7 @@ mod tests {
                 "ship": "unknown", "ship_unknown": "revert_not_known",
                 "ship_prerelease": null,
                 "pr_title": "Fix  the race", "pr_author": "sam", "pr_author_kind": "user",
+                "pr_author_association": null,
                 "size": { "additions": 10, "deletions": 2, "changed_files": 3 },
                 "no_pr": false, "passed_on_retry": ["Tests"],
                 "ci_took_ms": 600_000, "ci_took_unknown": null, "ci_queued_ms": 5_000,
@@ -3707,7 +3731,7 @@ pub fn watch_mine_end(s: &crate::session::mine::Summary) -> Value {
 }
 
 /// Host text in `pr threads` records (NEX-81).
-pub const UNTRUSTED_THREADS: &[&str] = &["path", "author", "body", "hunk"];
+pub const UNTRUSTED_THREADS: &[&str] = &["path", "author", "body", "hunk", "pr_author"];
 
 /// The records of `gic pr threads`: `meta`, one `thread` per thread
 /// shown, `end` with the cursor for `--after`.
@@ -3731,6 +3755,8 @@ pub fn threads_records(
         read_at_ms: now_ms,
         pr: pr.summary.pr_ref.to_string(),
         pr_id: pr.summary.id.to_string(),
+        pr_author: opt(pr.summary.author_login.as_deref()),
+        pr_author_association: opt(pr.summary.author_association.as_deref()),
         synced_at_ms: detail.map(|d| d.fetched_at_ms),
         threads_total: detail.map_or(0, |d| d.threads_total),
         threads_complete: detail.is_some_and(|d| d.threads.len() as u64 >= d.threads_total),
@@ -3811,6 +3837,7 @@ pub const UNTRUSTED_XRAY: &[&str] = &[
     "author_name",
     "pusher",
     "reviews.author",
+    "pr_author",
 ];
 
 /// `gic xray pr --sync` (NEX-33): read the PR's detail (its threads with
@@ -3931,6 +3958,7 @@ pub fn xray_path_records(
             title: clean(&p.pr.title),
             author: p.pr.author_login.as_deref().map(clean),
             author_kind: p.pr.author_kind.as_str(),
+            author_association: opt(p.pr.author_association.as_deref()),
             draft: p.pr.is_draft,
             ci: ci_code(row, now),
             ci_unknown: ci_unknown(row, now),
@@ -3952,6 +3980,8 @@ pub fn xray_path_records(
             id: n.pr.id.to_string(),
             number: n.pr.id.number,
             title: clean(&n.pr.title),
+            author: opt(n.pr.author_login.as_deref()),
+            author_association: opt(n.pr.author_association.as_deref()),
             why: n.why.code(),
             listed,
             total,
@@ -3988,6 +4018,7 @@ pub fn xray_path_records(
             title: clean(&pr.title),
             author: pr.author.as_deref().map(clean),
             author_kind: pr.author_kind.as_str(),
+            author_association: None,
             merged_at_ms: pr.merged_at_ms,
             merge_oid: pr.merge_oid.clone(),
             paths: row.paths.iter().map(|x| clean(x)).collect(),
@@ -4191,6 +4222,8 @@ pub fn xray_records(
         read_at_ms: now_ms,
         pr: pr.summary.pr_ref.to_string(),
         pr_id: pr.summary.id.to_string(),
+        pr_author: opt(pr.summary.author_login.as_deref()),
+        pr_author_association: opt(pr.summary.author_association.as_deref()),
         synced_at_ms: detail.map(|d| d.fetched_at_ms),
         commits_read_at_ms: list.fetched_at_ms,
         commits_head: list.head_oid.clone(),
@@ -4718,7 +4751,14 @@ pub fn xray_compare_records(
 
 /// Host text in `ci failures` records (NEX-81).
 pub const UNTRUSTED_FAILURES: &[&str] = &[
-    "check", "workflow", "url", "path", "title", "message", "text",
+    "check",
+    "workflow",
+    "url",
+    "path",
+    "title",
+    "message",
+    "text",
+    "pr_author",
 ];
 
 /// What `gic ci failures` found: the failed checks of the PR's head, each
@@ -4728,6 +4768,9 @@ pub struct FailuresReport {
     pub pr_ref: gic_proto::PrRef,
     /// The PR's stable ID (NEX-230).
     pub pr_id: gic_proto::PrId,
+    /// Who wrote the PR, and their tie to the repo.
+    pub author_login: Option<String>,
+    pub author_association: Option<String>,
     pub head: Option<String>,
     pub checks_at_ms: Option<i64>,
     pub checks_complete: bool,
@@ -4802,6 +4845,8 @@ pub async fn read_failures<P: crate::provider::Provider>(
     Ok(FailuresReport {
         pr_ref: pr.summary.pr_ref.clone(),
         pr_id: pr.summary.id.clone(),
+        author_login: pr.summary.author_login.clone(),
+        author_association: pr.summary.author_association.clone(),
         head: detail.head_sha.clone(),
         checks_at_ms: Some(detail.checks_at_ms),
         checks_complete: detail.checks.len() as u64 >= detail.checks_total,
@@ -4860,6 +4905,8 @@ pub fn failures_records(
         read_at_ms: now_ms,
         pr: report.pr_ref.to_string(),
         pr_id: report.pr_id.to_string(),
+        pr_author: opt(report.author_login.as_deref()),
+        pr_author_association: opt(report.author_association.as_deref()),
         head: report.head.clone(),
         checks_at_ms: report.checks_at_ms,
         checks_complete: report.checks_complete,
@@ -5072,6 +5119,7 @@ pub fn pr_show_records(
         title: clean(&s.title),
         author: s.author_login.as_deref().map(clean),
         author_kind: s.author_kind.as_str(),
+        author_association: opt(s.author_association.as_deref()),
         state: s.state.as_str(),
         draft: s.is_draft,
         base: row.and_then(|d| d.base_ref.as_deref()).map(clean),
@@ -5110,6 +5158,7 @@ pub fn pr_show_records(
         out.push(S::Review(r::PrReview {
             author: review.author_login.as_deref().map(clean),
             author_kind: review.author_kind.as_str(),
+            author_association: opt(review.author_association.as_deref()),
             state: clean(&review.state),
             submitted_at_ms: review.submitted_at_ms,
             body: b.text,
@@ -5136,6 +5185,7 @@ pub fn pr_show_records(
             id: c.db_id,
             author: c.author_login.as_deref().map(clean),
             author_kind: c.author_kind.as_str(),
+            author_association: opt(c.author_association.as_deref()),
             created_at_ms: c.created_at_ms,
             minimized: c.minimized,
             minimized_reason: c.minimized_reason.as_deref().map(clean),
@@ -5337,6 +5387,7 @@ pub fn pr_list_row(
         title: clean(&pr.title),
         author: pr.author_login.as_deref().map(clean),
         author_kind: pr.author_kind.as_str(),
+        author_association: opt(pr.author_association.as_deref()),
         state: pr.state.as_str(),
         draft: pr.is_draft,
         base: row.and_then(|d| d.base_ref.as_deref()).map(clean),
@@ -5397,6 +5448,7 @@ pub const UNTRUSTED_CI: &[&str] = &[
     "workflow",
     "url",
     "description",
+    "pr_author",
 ];
 
 /// The checks a board row lists at most (NEX-404); `checks_left_out`
@@ -5416,8 +5468,9 @@ pub const BOARD_CHECKS_CUT: usize = 5;
 /// pytorch-like checks: 15 red PRs with 10 checks each were 62 KB, 20
 /// were 82 KB. NEX-406 raised it from 48 KiB: `required`, `attempt` and
 /// `description` add about 45 bytes to each check, and 20 PRs with 5
-/// checks each grew from about 45.6 KB to 50,102 bytes.
-pub const BOARD_MAX_BYTES: usize = 52 * 1024;
+/// checks each grew from about 45.6 KB to 50,102 bytes. Raised again
+/// from 52 KiB: `author_association` adds about 28 bytes to each row.
+pub const BOARD_MAX_BYTES: usize = 54 * 1024;
 
 /// The checks that have not finished (running, waiting or pending,
 /// #876) `gic ci <PR> --needs-look` lists at most (NEX-416): 400 running
@@ -5447,6 +5500,7 @@ pub const UNTRUSTED_CI_CHECKS: &[&str] = &[
     "description",
     "branch",
     "checks_end",
+    "pr_author",
 ];
 
 /// Whether a check must pass before the PR can merge (NEX-406). GitHub's
@@ -5616,6 +5670,7 @@ pub fn ci_board_records(
             title: clean(&pr.title),
             author: pr.author_login.as_deref().map(clean),
             author_kind: pr.author_kind.as_str(),
+            author_association: opt(pr.author_association.as_deref()),
             draft: pr.is_draft,
             checks_stale: checks_stale(head.as_deref(), checks_head.as_deref()),
             head,
@@ -5657,6 +5712,14 @@ pub fn ci_board_records(
             headline: clean(&tip.headline),
             landed_at_ms: tip.landed_at_ms,
             pr: pr(tip.pr),
+            pr_author: tip
+                .pr_facts
+                .as_ref()
+                .and_then(|f| opt(f.author_login.as_deref())),
+            pr_author_association: tip
+                .pr_facts
+                .as_ref()
+                .and_then(|f| opt(f.author_association.as_deref())),
             ci: ci(tip.ci_at(now_ms)),
             failed: tip.failed.iter().map(|n| clean(n)).collect(),
             failed_checks: failed_checks(&tip.failed_checks),
@@ -5675,6 +5738,8 @@ pub fn ci_board_records(
             repo: clean(&q.pr.pr_ref.full_name),
             number: q.pr.id.number,
             title: clean(&q.pr.title),
+            author: opt(q.pr.author_login.as_deref()),
+            author_association: opt(q.pr.author_association.as_deref()),
             position: q.entry.position,
             state: clean(&q.entry.state),
             eta_secs: q.entry.eta_secs,
@@ -5927,6 +5992,8 @@ pub fn ci_checks_records(
         read_at_ms: now_ms,
         pr: clean(&pr.pr_ref.to_string()),
         pr_id: pr.id.to_string(),
+        pr_author: opt(pr.author_login.as_deref()),
+        pr_author_association: opt(pr.author_association.as_deref()),
         checks_stale: checks_stale(head.as_deref(), detail.head_sha.as_deref()),
         head,
         ci: ci_code(row, now_ms),
@@ -6278,6 +6345,7 @@ mod golden {
             .map(|i| crate::cache::ReviewRecord {
                 author_login: Some(format!("reviewer-with-a-long-name-{i}")),
                 author_kind: gic_proto::AuthorKind::User,
+                author_association: None,
                 state: "APPROVED".into(),
                 submitted_at_ms: Some(5),
                 body: None,
@@ -6566,6 +6634,7 @@ mod golden {
             title: "Fix\u{1b}[31m it".into(),
             author_login: Some("lena".into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: PrState::Open,
             is_draft: true,
             labels: vec![],
@@ -8096,9 +8165,10 @@ mod golden {
     /// Before, every PR went and the rows stayed over the budget.
     #[test]
     fn a_full_board_keeps_my_failing_prs_first() {
-        // 8 red branches of about 7.7 KB, 2 retried, 60 queue rows: 91
-        // KB without one PR, 114 KB with them.
-        let board = full_board(3, 2, 8, 2, 120, 60);
+        // 8 red branches of about 8 KB, 2 retried, 60 queue rows: far
+        // over the budget without one PR. After the red branches that fit
+        // there is room for both running PRs, not for another branch.
+        let board = full_board(3, 2, 8, 2, 125, 60);
         let (keys, [mine, branches, queue]) = cut_board(&board);
         assert!(keys.starts_with(&["pr 1".into(), "pr 2".into(), "pr 3".into()]));
         let reds: Vec<&String> = keys
@@ -8515,6 +8585,7 @@ mod golden {
         out.extend(releases(&feed, &vis));
 
         let commit = CommitHit {
+            pr_author_association: None,
             repo: "o/r".into(),
             oid: "d".repeat(40),
             headline: "Refresh the token".into(),
@@ -8947,6 +9018,7 @@ mod golden {
             let review = |login: &str, kind, state: &str, at| ReviewRecord {
                 author_login: Some(login.into()),
                 author_kind: kind,
+                author_association: None,
                 state: state.into(),
                 submitted_at_ms: Some(at),
                 body: None,
@@ -9458,6 +9530,8 @@ mod golden {
                 }
             }
             let report = FailuresReport {
+                author_login: None,
+                author_association: None,
                 pr_ref: PrRef {
                     host: Host::github_com(),
                     full_name: "o/r".into(),

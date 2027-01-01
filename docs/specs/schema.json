@@ -1401,6 +1401,19 @@
         },
         "ContextOverlapPr": {
           "properties": {
+            "author": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "type": "string"
             },
@@ -1429,6 +1442,8 @@
             "id",
             "number",
             "title",
+            "author",
+            "author_association",
             "paths",
             "paths_total"
           ],
@@ -1498,6 +1513,13 @@
           "description": "What the document holds, first.",
           "properties": {
             "author": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
               "type": [
                 "string",
                 "null"
@@ -1587,6 +1609,7 @@
             "title",
             "author",
             "author_kind",
+            "author_association",
             "state",
             "draft",
             "verdict",
@@ -4424,6 +4447,20 @@
               "$ref": "#/$defs/PrLink",
               "description": "As in `landed`: a number, `\"direct\"` or `\"unknown\"`."
             },
+            "pr_author": {
+              "description": "The PR's author.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pr_author_association": {
+              "description": "The PR's author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "red": {
               "description": "As in `landed`: what changed since each red workflow was green.",
               "items": {
@@ -4476,6 +4513,8 @@
             "headline",
             "landed_at_ms",
             "pr",
+            "pr_author",
+            "pr_author_association",
             "ci",
             "failed",
             "failed_checks",
@@ -4633,6 +4672,13 @@
                 "null"
               ]
             },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "author_kind": {
               "description": "As in `pr show`.",
               "type": "string"
@@ -4751,6 +4797,7 @@
             "title",
             "author",
             "author_kind",
+            "author_association",
             "draft",
             "head",
             "ci",
@@ -4772,6 +4819,19 @@
         "CiQueue": {
           "description": "One of my PRs in a merge queue.",
           "properties": {
+            "author": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "eta_secs": {
               "format": "uint64",
               "minimum": 0,
@@ -4817,6 +4877,8 @@
             "repo",
             "number",
             "title",
+            "author",
+            "author_association",
             "position",
             "state",
             "eta_secs",
@@ -5453,6 +5515,20 @@
               "description": "`owner/repo#n`.",
               "type": "string"
             },
+            "pr_author": {
+              "description": "The PR's author.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pr_author_association": {
+              "description": "The PR's author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "pr_id": {
               "description": "The PR's stable ID.",
               "type": "string"
@@ -5507,6 +5583,8 @@
             "read_at_ms",
             "pr",
             "pr_id",
+            "pr_author",
+            "pr_author_association",
             "head",
             "ci",
             "ci_unknown",
@@ -6210,6 +6288,20 @@
               "description": "`owner/repo#n`.",
               "type": "string"
             },
+            "pr_author": {
+              "description": "The PR's author.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pr_author_association": {
+              "description": "The PR's author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "pr_id": {
               "description": "The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a\nrename.",
               "type": "string"
@@ -6244,6 +6336,8 @@
             "read_at_ms",
             "pr",
             "pr_id",
+            "pr_author",
+            "pr_author_association",
             "head",
             "checks_at_ms",
             "checks_complete",
@@ -6852,6 +6946,13 @@
                 "null"
               ]
             },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "author_kind": {
               "description": "As in `pr show`: `user`, `bot` or `unknown`.",
               "type": "string"
@@ -7050,6 +7151,7 @@
             "state_reason_unknown",
             "author",
             "author_kind",
+            "author_association",
             "labels",
             "labels_total",
             "assignees",
@@ -7959,6 +8061,19 @@
         "IssueStatus": {
           "description": "The issue's fix chain: state, how it closed, its fixes and their\nreleases.",
           "properties": {
+            "author": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "closed_at_ms": {
               "format": "int64",
               "type": [
@@ -8183,6 +8298,8 @@
             "repo",
             "number",
             "title",
+            "author",
+            "author_association",
             "url",
             "state",
             "state_unknown",
@@ -8852,6 +8969,13 @@
                 "null"
               ]
             },
+            "reporter_association": {
+              "description": "The reporter's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "reporter_kind": {
               "description": "`user`, `bot` or `unknown`.",
               "type": "string"
@@ -8955,6 +9079,7 @@
             "wait_level",
             "reporter",
             "reporter_kind",
+            "reporter_association",
             "last",
             "last_at_ms",
             "member_reply",
@@ -9617,6 +9742,13 @@
                 "null"
               ]
             },
+            "pr_author_association": {
+              "description": "The PR's author's tie to the repo, as GitHub gives it. `null`: not\nknown, or no PR.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "pr_author_kind": {
               "description": "How GitHub types the PR's author: `user`, `bot`, or\n`unknown` (no PR facts, or stored before gic read it).",
               "type": "string"
@@ -9735,6 +9867,7 @@
             "pr_title",
             "pr_author",
             "pr_author_kind",
+            "pr_author_association",
             "size",
             "no_pr",
             "passed_on_retry",
@@ -10926,6 +11059,13 @@
                 "null"
               ]
             },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it. Always `null`\nhere: this read does not ask it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "author_kind": {
               "description": "As in `pr show`.",
               "type": "string"
@@ -10955,6 +11095,7 @@
             "title",
             "author",
             "author_kind",
+            "author_association",
             "draft",
             "created_at_ms"
           ],
@@ -11031,6 +11172,13 @@
             },
             "author": {
               "description": "The reporter.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
               "type": [
                 "string",
                 "null"
@@ -11115,6 +11263,7 @@
             "title",
             "author",
             "author_kind",
+            "author_association",
             "lane",
             "reasons",
             "fixes",
@@ -11333,6 +11482,13 @@
                 "null"
               ]
             },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "author_kind": {
               "description": "As in `pr show`.",
               "type": "string"
@@ -11533,6 +11689,7 @@
             "title",
             "author",
             "author_kind",
+            "author_association",
             "state",
             "draft",
             "group",
@@ -12638,6 +12795,13 @@
                 "null"
               ]
             },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "author_kind": {
               "description": "As in `pr show`.",
               "type": "string"
@@ -12795,6 +12959,7 @@
             "title",
             "author",
             "author_kind",
+            "author_association",
             "state",
             "draft",
             "base",
@@ -13103,6 +13268,19 @@
         "OverlapNotKnown": {
           "description": "An open PR whose files are not known: it may overlap.",
           "properties": {
+            "author": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "base": {
               "description": "`null`: not known.",
               "type": [
@@ -13153,6 +13331,8 @@
             "repo",
             "number",
             "title",
+            "author",
+            "author_association",
             "base",
             "why",
             "listed",
@@ -13164,6 +13344,13 @@
         "OverlapPr": {
           "properties": {
             "author": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
               "type": [
                 "string",
                 "null"
@@ -13233,6 +13420,7 @@
             "title",
             "author",
             "author_kind",
+            "author_association",
             "draft",
             "mergeable",
             "ci",
@@ -13459,6 +13647,13 @@
                 "null"
               ]
             },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "author_kind": {
               "description": "As in the PR's record.",
               "type": "string"
@@ -13513,6 +13708,7 @@
             "id",
             "author",
             "author_kind",
+            "author_association",
             "created_at_ms",
             "minimized",
             "minimized_reason",
@@ -13529,6 +13725,13 @@
           "description": "A reviewer's latest approval or change request, with its text.",
           "properties": {
             "author": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
               "type": [
                 "string",
                 "null"
@@ -13578,6 +13781,7 @@
           "required": [
             "author",
             "author_kind",
+            "author_association",
             "state",
             "submitted_at_ms",
             "body",
@@ -13747,6 +13951,13 @@
                 "null"
               ]
             },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "author_kind": {
               "description": "The account's type as GitHub gives it: `user`, `bot`,\nor `unknown` (no account given, or a type gic does not know).\nNever read from the login. GitHub gives a deleted account as the\nuser `ghost`.",
               "type": "string"
@@ -13821,6 +14032,7 @@
             "title",
             "author",
             "author_kind",
+            "author_association",
             "state",
             "draft",
             "base",
@@ -16966,6 +17178,20 @@
             "pr": {
               "type": "string"
             },
+            "pr_author": {
+              "description": "The PR's author.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pr_author_association": {
+              "description": "The PR's author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "pr_id": {
               "description": "The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a\nrename.",
               "type": "string"
@@ -17022,6 +17248,8 @@
             "read_at_ms",
             "pr",
             "pr_id",
+            "pr_author",
+            "pr_author_association",
             "synced_at_ms",
             "threads_total",
             "threads_complete",
@@ -17417,6 +17645,20 @@
                 "null"
               ]
             },
+            "pr_author": {
+              "description": "The PR's author.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pr_author_association": {
+              "description": "The PR's author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "pr_known": {
               "description": "False when the stored PR link is unknown; null alone is not absence.",
               "type": "boolean"
@@ -17441,6 +17683,8 @@
             "snippet",
             "pr",
             "pr_known",
+            "pr_author",
+            "pr_author_association",
             "author",
             "landed_at_ms",
             "words",
@@ -17530,6 +17774,19 @@
         },
         "SearchPr": {
           "properties": {
+            "author": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "comment_by": {
               "type": [
                 "string",
@@ -17599,6 +17856,8 @@
             "repo",
             "number",
             "title",
+            "author",
+            "author_association",
             "state",
             "draft",
             "matched_in",
@@ -20683,6 +20942,13 @@
                 "null"
               ]
             },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it. Always `null`\nhere: this read does not ask it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "author_kind": {
               "description": "As in `pr show`: `user`, `bot` or `unknown`.",
               "type": "string"
@@ -20791,6 +21057,7 @@
             "title",
             "author",
             "author_kind",
+            "author_association",
             "merged_at_ms",
             "merge_oid",
             "paths",
@@ -20895,6 +21162,19 @@
         "XrayPathNotKnown": {
           "description": "An open PR whose files gic does not know: it may touch the path.",
           "properties": {
+            "author": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "type": "string"
             },
@@ -20934,6 +21214,8 @@
             "id",
             "number",
             "title",
+            "author",
+            "author_association",
             "why",
             "listed",
             "total",
@@ -20945,6 +21227,13 @@
           "description": "An open PR whose stored file list holds the path.",
           "properties": {
             "author": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "author_association": {
+              "description": "The author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
               "type": [
                 "string",
                 "null"
@@ -21017,6 +21306,7 @@
             "title",
             "author",
             "author_kind",
+            "author_association",
             "draft",
             "ci",
             "ci_unknown",
@@ -21697,6 +21987,20 @@
             "pr": {
               "type": "string"
             },
+            "pr_author": {
+              "description": "The PR's author.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pr_author_association": {
+              "description": "The PR's author's tie to the repo, as GitHub gives it (`OWNER`,\n`MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …). `null`: not\nknown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "pr_id": {
               "description": "The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a\nrename.",
               "type": "string"
@@ -21777,6 +22081,8 @@
             "read_at_ms",
             "pr",
             "pr_id",
+            "pr_author",
+            "pr_author_association",
             "synced_at_ms",
             "commits_read_at_ms",
             "commits_head",

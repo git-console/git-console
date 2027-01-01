@@ -340,6 +340,9 @@ pub struct CommitHit {
     /// the landed sync read the PR (NEX-162, NEX-376): who `:landed` and
     /// `author:` name. `None`: not read.
     pub pr_author: Option<(Option<String>, gic_proto::AuthorKind)>,
+    /// The PR author's tie to the repo, verbatim; `None`: not
+    /// known, or no PR.
+    pub pr_author_association: Option<String>,
     pub landed_at_ms: i64,
     /// Every term matched as a word or word prefix.
     pub words: bool,

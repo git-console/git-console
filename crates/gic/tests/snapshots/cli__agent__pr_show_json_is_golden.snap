@@ -17,6 +17,7 @@ expression: v
   "items": [
     {
       "author": "quietpigeon",
+      "author_association": null,
       "author_kind": "user",
       "base": "main",
       "created_at_ms": 1752854486000,
@@ -54,6 +55,7 @@ expression: v
     },
     {
       "author": "j-g00da",
+      "author_association": null,
       "author_kind": "user",
       "body": "LGTM! I left some nitpick comments, but I'm fine with merging this as-is too.\n\nI'll wait for @joshka to take a look, since he suggested this feature in the first place.",
       "body_truncated": false,
@@ -70,6 +72,7 @@ expression: v
     },
     {
       "author": "orhun",
+      "author_association": null,
       "author_kind": "user",
       "body": "",
       "body_truncated": false,
@@ -86,6 +89,7 @@ expression: v
     },
     {
       "author": "orhun",
+      "author_association": null,
       "author_kind": "user",
       "body": "Looking good to me. Would be also nice to add unit tests :)",
       "body_truncated": false,
@@ -104,6 +108,7 @@ expression: v
     },
     {
       "author": "j-g00da",
+      "author_association": null,
       "author_kind": "user",
       "body": "Oh I didn't realize this is still a draft, sorry if I commented on something you already planned to change!",
       "body_truncated": false,
@@ -122,6 +127,7 @@ expression: v
     },
     {
       "author": "codecov",
+      "author_association": null,
       "author_kind": "bot",
       "body": "## [Codecov](https://app.codecov.io/gh/ratatui/ratatui/pull/1997?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=ratatui) Report\n:white_check_mark: All modified and coverable lines are covered by tests.\n:white_check_mark: Project coverage is 91.5%. Comparing base ([`a89d3d6`](https://app.codecov.io/gh/ratatui/ratatui/commit/a89d3d62ffc3d38e6967a3b1a7a2ac975338c48c?dropdown=coverage&el=desc&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=ratatui)) to head ([`1c3c9cf`](https://app.codecov.io/gh/ratatui/ratatui/commit/1c3c9cff55ab8acfbbe6cbb02a7718f6b4df028d?dropdown=coverage&el=desc&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=ratatui)).\n:warning: Report is 491 commits behind head on main.\n\n\n\n[:umbrella: View full report in Codecov by Harness](https://app.codecov.io/gh/ratatui/ratatui/pull/1997?dropdown=coverage&src=pr&el=continue&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=ratatui).   \n:loudspeaker: Have feedback on the report? [Share it here](https://about.codecov.io/codecov-pr-comment-feedback/?utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=ratatui).",
       "body_truncated": false,
@@ -140,6 +146,7 @@ expression: v
     },
     {
       "author": "orhun",
+      "author_association": null,
       "author_kind": "user",
       "body": "I think this is a nice feature to include in the new release and I'm afraid we will drag this longer if we keep it open for improvements/bikeshedding. How about we get this in for now and track the new API in a follow up PR / issue?",
       "body_truncated": false,
@@ -158,6 +165,7 @@ expression: v
     },
     {
       "author": "j-g00da",
+      "author_association": null,
       "author_kind": "user",
       "body": "> I think this is a nice feature to include in the new release and I'm afraid we will drag this longer if we keep it open for improvements/bikeshedding. How about we get this in for now and track the new API in a follow up PR / issue?\n\nI'm not sure about merging something that we know will most likely be modified and will a cause breaking change in v0.31",
       "body_truncated": false,

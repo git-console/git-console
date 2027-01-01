@@ -4740,6 +4740,7 @@ mod tests {
             title: "A title".into(),
             author_login: Some("ann".into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
@@ -4759,6 +4760,7 @@ mod tests {
         ReviewRecord {
             author_login: Some(who.into()),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             state: "APPROVED".into(),
             submitted_at_ms: Some(NOW - ago_ms),
             body: Some(vec![line; 7].join("\n")),
@@ -4772,6 +4774,7 @@ mod tests {
             db_id: id,
             author_login: Some(format!("user{id}")),
             author_kind: gic_proto::AuthorKind::User,
+            author_association: None,
             body: format!("{line}\n```\nlet ok = true;\u{FE01}\n```\n{line}"),
             created_at_ms: NOW - ago_ms,
             minimized: false,

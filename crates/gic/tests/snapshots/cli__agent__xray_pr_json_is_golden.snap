@@ -479,6 +479,8 @@ expression: v
     "force_pushes": 2,
     "open_threads": 4,
     "pr": "ratatui/ratatui#1997",
+    "pr_author": "quietpigeon",
+    "pr_author_association": null,
     "pr_id": "pr:gh:600886023:1997",
     "push_boundaries": "partly_known",
     "read_at_ms": "[time]",
@@ -499,7 +501,8 @@ expression: v
       "author_login",
       "author_name",
       "pusher",
-      "reviews.author"
+      "reviews.author",
+      "pr_author"
     ],
     "versions_read_at_ms": "[time]"
   }
