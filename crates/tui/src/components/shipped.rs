@@ -111,7 +111,7 @@ impl Columns {
         s.push_str("  ");
         s.push_str(&fit("OUTCOME", self.words, ell));
         s.push_str("  ");
-        s.push_str(&right("AGE", AGO_W, ell));
+        s.push_str(&right("SINCE", AGO_W, ell));
         Line::styled(s, t.faint)
     }
 }
@@ -538,11 +538,13 @@ impl Shipped {
         let standing = r.standing.as_ref();
         spans.extend(follow::path(standing, now_ms, t));
         let said = follow::words(standing, approval(r), c.words, now_ms, t);
+        let since = follow::since(standing, approval(r), now_ms);
+        let since = since.map_or_else(|| "?".to_owned(), |ms| ago(now_ms, ms));
         spans.extend([
             Span::raw(" ".repeat(GAP)),
             Span::styled(fit(&said, c.words, ell), follow::tone(standing, t)),
             Span::raw(" ".repeat(GAP)),
-            Span::styled(right(&ago(now_ms, shipped::age_ms(r)), AGO_W, ell), t.muted),
+            Span::styled(right(&since, AGO_W, ell), t.muted),
         ]);
         Line::from(spans)
     }

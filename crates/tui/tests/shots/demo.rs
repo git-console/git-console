@@ -387,7 +387,7 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
         "following",
         &["Following 11", "OFF TRACK", "ON THE WAY", "ARRIVED"],
     );
-    t.step(Char('j')).key(
+    t.key(
         Char('j'),
         "chosen",
         &["OFF TRACK", "› api-gateway#4809", "its CI on main fails"],
@@ -604,6 +604,35 @@ fn the_demo_s_open_prs_stand_the_same_on_both_tabs() {
         for screen in [&following, &shipped] {
             assert!(row(screen, pr).contains(says), "{pr}: {screen}");
         }
+    }
+    // One change has one time, too: a release was `2h ago` in Following
+    // and `21h ago`, its merge, in Shipped. Following's preview
+    // stands right of its rows.
+    let since = |screen: &str, pr: &str| {
+        let line = row(screen, pr);
+        let words: Vec<&str> = line.split('\u{2502}').next().unwrap().split(' ').collect();
+        let words: Vec<&str> = words.into_iter().filter(|w| !w.is_empty()).collect();
+        match words.iter().position(|w| *w == "ago") {
+            Some(at) => words[at - 1].to_owned(),
+            None => "?".to_owned(),
+        }
+    };
+    let mine = [
+        ("api-gateway#4798", "2h"),
+        ("billing#1201", "17h"),
+        ("api-gateway#4809", "25m"),
+        ("billing#1207", "49m"),
+        ("web-app#9935", "3h"),
+        ("api-gateway#4815", "1d"),
+        ("infra#318", "4m"),
+        ("billing#1212", "?"),
+    ];
+    for (pr, time) in mine {
+        assert_eq!(
+            (&*since(&following, pr), &*since(&shipped, pr)),
+            (time, time),
+            "{pr}: {shipped}"
+        );
     }
 }
 
