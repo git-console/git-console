@@ -4,7 +4,7 @@ expression: "tree_from_a_row(icons).screen(w, rows)"
 ---
 " gic · Needs my review › #4812 x-ray                           threads not read "
 " org/api-gateway#4812 · 3 commits · threads not read  Fix token refresh race in "
-"session middleware                                                              "
+" session middleware                                                             "
 " commits read 1m ago · for an older head: r syncs them                          "
 " versions not read · r syncs them                                               "
 "                                                                                "

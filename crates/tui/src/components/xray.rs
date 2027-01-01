@@ -49,7 +49,7 @@ use ratatui::widgets::Paragraph;
 use super::landed::{AUTHOR_W, TITLE_MIN, share_title};
 use super::popup::{Choice, Memories, centred, skip_to};
 use super::status::{Fresh, Message, NOT_KNOWN, count as plural, fit_line};
-use super::text::{cell, clean, fit, fit_middle, visible, width, wrap_line};
+use super::text::{cell, clean, fit, fit_middle, visible, width, wrap_indented};
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -2774,7 +2774,7 @@ impl Component for XrayView {
         let head: Vec<Line<'static>> = self
             .header(ctx)
             .iter()
-            .flat_map(|l| wrap_line(l, cols))
+            .flat_map(|l| wrap_indented(l, cols))
             .collect();
         let head_h = u16::try_from(head.len() + 1).unwrap_or(u16::MAX);
         let [top, body] =

@@ -4854,6 +4854,23 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
             })
             .collect(),
         mine_total: gic_core::session::LIST_LIMIT,
+        // Synced, so each arrival compares its rows with the ones before.
+        mine_sync: Some(gic_core::cache::SyncStatus {
+            last_attempt_at_ms: queue::NOW,
+            last_synced_at_ms: Some(queue::NOW),
+            last_synced_end_ms: None,
+            complete: Some(true),
+            read_all: Some(true),
+            total: Some(gic_core::session::LIST_LIMIT as u64),
+            last_error: None,
+            next_allowed_at_ms: None,
+            hidden: None,
+            waiting_error: None,
+            asks_error: None,
+            since_error: None,
+            links_error: None,
+        }),
+        landed_synced_at_ms: Some(queue::NOW),
         red: (0..200)
             .map(|i| BranchRow {
                 tip: tip(i),
@@ -4878,8 +4895,8 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
             .collect(),
         ..CiBoard::default()
     };
-    // The session builds each board off the UI loop. The view drops the
-    // one before on it, so that is timed.
+    // The session builds each board off the UI loop, and the view hands
+    // the one before to a thread that frees it.
     let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
             let update = gic_core::session::Update::CiBoard(std::sync::Arc::new(board.clone()));

@@ -7,10 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Changed
+- New data for a full CI board takes about half as long to draw (3 ms, not 6,
+  on Apple silicon): the old board is freed on its own thread.
 - `Shipped` shows SINCE, the time that Following shows: a released change counts
   from its release. Before, its AGE was the time of the merge or of the opening.
 - A change whose CI fails on main says since when: the end of the first GitHub
   Actions run that failed. It stays `?` after a re-run.
+- With no token that works, the first screen also names `gic demo`, which needs
+  none. The title of the x-ray keeps its margin when it wraps.
 
 ### Fixed
 - A change that landed more than 30 days ago keeps the release that holds it.
@@ -18,6 +22,7 @@ tool copies the matching section into the GitHub release notes.
 - `gic next --following` and `gic watch mine`: a merged pull request shows its
   last review decision, not the one Git Console saw before the merge.
 - Following says since when changes are requested, as the queue does.
+- The header no longer says `opening #…` after the pull request is open.
 
 ## 0.1.0 - 2027-01-01
 

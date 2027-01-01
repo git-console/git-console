@@ -178,8 +178,14 @@ impl Blocked {
     }
 
     /// Nothing was read, and nothing can be now; the banner says why.
+    /// Without a token that works, the demo still does: say so to who
+    /// starts here.
     pub fn not_read(&self, t: &Theme) -> Line<'static> {
-        says("Not read yet", self.keys(), t)
+        let mut hints = self.keys().to_vec();
+        if self.code == ErrorCode::Auth.as_str() {
+            hints.push(("gic demo", "needs no token"));
+        }
+        says("Not read yet", &hints, t)
     }
 
     /// The banner: the one place that says the cause and what helps. With
