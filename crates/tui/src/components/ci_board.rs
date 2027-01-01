@@ -178,6 +178,16 @@ const PREVIEW: usize = 13;
 const XRAY: usize = 14;
 const OLD_PREVIEW: usize = 15;
 
+/// Free the board before on its own thread. The view holds the
+/// last reference, and at the list limit the free alone took 3 of the 5 ms
+/// of an arrival. With no thread to have, it is freed here.
+fn free_off_the_loop(old: Option<Arc<CiBoard>>) {
+    if let Some(old) = old {
+        let free = std::thread::Builder::new().name("free-board".into());
+        let _ = free.spawn(move || drop(old));
+    }
+}
+
 /// My PRs were read once: a first sync that failed read none.
 fn mine_read(b: &CiBoard) -> bool {
     let sync = b.mine_sync.as_ref();
@@ -2102,7 +2112,7 @@ impl Component for CiBoardView {
                 self.pane.refresh();
                 self.note_changes(board);
                 self.widths = Self::measure(board);
-                self.board = Some(Arc::clone(board));
+                free_off_the_loop(self.board.replace(Arc::clone(board)));
                 self.read_under = self.scope.clone();
                 self.error = None;
                 self.build(Gone::Place);
