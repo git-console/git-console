@@ -6,6 +6,10 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Changed
+- With no token that works, the first screen also names `gic demo`, which needs
+  none. The title of the x-ray keeps its margin when it wraps.
+
 ## 0.1.0 - 2027-01-01
 
 The first public release. Git Console follows every change on GitHub, from
