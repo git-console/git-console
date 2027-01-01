@@ -27,8 +27,8 @@ use gic_core::grammar::{CiAction, Command};
 use gic_core::{Error, Result};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
-    ToolAnnotations,
+    JsonObject, ListToolsResult, MetaObject, PaginatedRequestParams, ServerCapabilities,
+    ServerConfig, Tool, ToolAnnotations,
 };
 use rmcp::service::{QuitReason, RequestContext, ServerInitializeError};
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
@@ -1059,6 +1059,10 @@ pub fn tools_list(allow_writes: bool) -> Value {
     json!({ "tools": tools(allow_writes) })
 }
 
+fn no_tool(name: &str) -> String {
+    format!("there is no tool `{}`", gic_core::text::clean(name))
+}
+
 fn usage(message: impl Into<String>) -> Error {
     Error::Usage(message.into())
 }
@@ -1066,12 +1070,9 @@ fn usage(message: impl Into<String>) -> Error {
 /// The command line for a tool call: `gic --json <command> <flags> --
 /// <positionals>`. Without `--allow-writes`, `pr_write_send` is no tool.
 fn command_line(name: &str, args: &JsonObject, allow_writes: bool) -> Result<Vec<String>> {
-    let def = defs(allow_writes).find(|t| t.name == name).ok_or_else(|| {
-        usage(format!(
-            "there is no tool `{}`",
-            gic_core::text::clean(name)
-        ))
-    })?;
+    let def = defs(allow_writes)
+        .find(|t| t.name == name)
+        .ok_or_else(|| usage(no_tool(name)))?;
     for key in args.keys() {
         if !def.params.iter().any(|p| p.name == key) {
             return Err(usage(format!(
@@ -1467,11 +1468,27 @@ impl<R> Server<R> {
 }
 
 /// `serverInfo`: gic, not the SDK's crate name.
+fn server_info() -> Implementation {
+    Implementation::new("gic", env!("CARGO_PKG_VERSION")).with_title("Git Console")
+}
+
+/// The `_meta` of a result. Revision 2026-07-28 has no handshake, so each
+/// result names its server. An older client read that in `initialize`.
+fn result_meta(context: &RequestContext<RoleServer>) -> Option<MetaObject> {
+    let version = context.protocol_version()?;
+    (!version.has_initialize()).then(|| {
+        let mut meta = MetaObject::default();
+        meta.insert(
+            "io.modelcontextprotocol/serverInfo".to_owned(),
+            json!(server_info()),
+        );
+        meta
+    })
+}
+
 pub fn server_config(allow_writes: bool, trusted_only: bool) -> ServerConfig {
     ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-        .with_server_info(
-            Implementation::new("gic", env!("CARGO_PKG_VERSION")).with_title("Git Console"),
-        )
+        .with_server_info(server_info())
         .with_instructions(instructions(allow_writes, trusted_only))
 }
 
@@ -1487,11 +1504,11 @@ where
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> std::result::Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(tools(
-            self.opts.allow_writes,
-        )))
+        let mut list = ListToolsResult::with_all_items(tools(self.opts.allow_writes));
+        list.meta = result_meta(&context);
+        Ok(list)
     }
 
     async fn call_tool(
@@ -1503,6 +1520,11 @@ where
         if context.ct.is_cancelled() {
             return Err(cancelled());
         }
+        // An error of the request, not a result (the MCP spec): `-32602`.
+        let Some(def) = defs(self.opts.allow_writes).find(|d| d.name == request.name) else {
+            tracing::info!("tool call refused: no such tool");
+            return Err(ErrorData::invalid_params(no_tool(&request.name), None));
+        };
         self.in_flight
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
                 (n < MAX_IN_FLIGHT).then_some(n + 1)
@@ -1516,10 +1538,9 @@ where
                 )
             })?;
         let _slot = InFlight(&self.in_flight);
-        let sends = defs(self.opts.allow_writes).any(|d| d.name == request.name && d.sends);
         let args = request.arguments.unwrap_or_default();
         let work = call(self.run.as_ref(), &request.name, &args, self.opts);
-        let result = if sends {
+        let mut result = if def.sends {
             // A cancelled response does not undo a host write. Keep the
             // command and its slot alive until the command finishes.
             work.await
@@ -1530,6 +1551,7 @@ where
                 .await
                 .ok_or_else(cancelled)?
         };
+        result.meta = result_meta(&context);
         Ok(result.into())
     }
 }

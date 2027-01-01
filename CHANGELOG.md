@@ -12,6 +12,9 @@ tool copies the matching section into the GitHub release notes.
   left out. Rows also carry GitHub's `author_association`.
 
 ### Changed
+- `gic mcp`: a call to a tool that does not exist is now a JSON-RPC error
+  (`-32602`), not a tool result. For clients of MCP revision 2026-07-28, each
+  result names its server.
 - New data for a full CI board takes about half as long to draw (3 ms, not 6,
   on Apple silicon): the old board is freed on its own thread.
 - `Shipped` shows SINCE, the time that Following shows: a released change counts

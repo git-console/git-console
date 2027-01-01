@@ -1849,6 +1849,8 @@ and the session goes on.
   only the arguments the tool has to ask for less. An `auth`
   error when Git Console finds no `gh` on its PATH adds how an MCP client can
   hide it (below). A dry run is a result, not an error (the CLI exits 6).
+  A call to a tool that does not exist is not a result: it gets the
+  JSON-RPC error `-32602`, "there is no tool", as the MCP spec says.
   The `code`s are the CLI's (`read_only`, `plan_stale`, `rate_limited`,
   `auth`, `cursor_gone`, `host_refused`, and the others); after each,
   the cache is as it was.
@@ -1863,7 +1865,7 @@ and the session goes on.
   (`items[0].steps`); a transfer's confidentiality is the stricter of
   both repos'. No argument becomes `--body-file`: a body
   comes inline. Without `--allow-writes`, `pr_write_send` is not listed,
-  and a call to it is a `usage` error ("there is no tool").
+  and a call to it gets the error `-32602` ("there is no tool").
 - **`--allow-writes`** lists `pr_write_send`. It runs the CLI's write
   with `--confirm <plan_id>` (ADR 0019): Git Console reads the PR again, plans
   the write, and sends it once, only when the plan has the same ID;
@@ -1915,7 +1917,9 @@ and the session goes on.
 - **stdout** carries only JSON-RPC. Logs and panics go to the log file and
   stderr; the `rmcp` log target is disabled whatever `GIC_LOG` says,
   because SDK events can contain client text and tool results. Git Console keeps
-  safe lifecycle logs and logs only validated tool names. `serverInfo` is `{"name":"gic","version":…}`.
+  safe lifecycle logs and logs only validated tool names. `serverInfo` is `{"name":"gic","version":…}`:
+  in the answer to `initialize`, and with revision 2026-07-28, which has no
+  handshake, in each result's `_meta` as `io.modelcontextprotocol/serverInfo`.
 - `--json`, `--ndjson`, `--after`, `--fields`, `--limit` and `--sync` are
   usage errors: tool arguments replace them. The TUI's `:` bar does not
   run `mcp`.
