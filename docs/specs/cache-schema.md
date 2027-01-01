@@ -4123,6 +4123,51 @@ No CLI or MCP command starts this optional work.
         AND at_ms < (SELECT s.tags_success_ms - 2678400000 FROM landed_sync s
                      WHERE s.repo_db_id = release_tags.repo_db_id);
     ```
+115. The release a landing had when its chain row went (schema step 114).
+    - The stored chain and the list of releases go back about 30 days, and
+      a landing stays for 90. `kept_releases` holds the first release of
+      each landing that a release ships, and its first stable one beside a
+      prerelease. Each good read of releases writes it, in its own
+      transaction, before the old chain rows go.
+    - It is read only when the live rule does not know the release
+      (`Place::read`, the one read of a landing's place): the chain or the
+      list does not reach the landing any more, or an older release lost
+      its place when more history came below the chain (69 landings of
+      zed-industries/zed after a first run). A later release is never the
+      first one, and the older ones were known not to hold it.
+    - A read of releases ends it when the release is at another commit
+      now, moves, or is not in a list that must hold it (deleted). A
+      release older than a cut list stays. A prerelease that became the
+      release takes the new mark.
+    - A landing that is not released, or was reverted before a release,
+      has no row: "not yet" is true only at its read. Past the reach it
+      is not known.
+    - `reverted_by` is the commit that reverts it: a chain commit with no
+      landing goes with the chain. `revert_known` 0: a message was not
+      read, so whether one does is not known. A revert that landed before
+      the release was published leaves the release not known.
+    - While a rewrite of the default branch is stored (rule 90), a
+      landing from before it does not read its row.
+    ```sql
+    CREATE TABLE IF NOT EXISTS kept_releases (
+      repo_db_id INTEGER NOT NULL,
+      oid        TEXT NOT NULL,
+      name       TEXT NOT NULL CHECK (name <> ''),
+      commit_oid TEXT NOT NULL CHECK (length(commit_oid) IN (40, 64)),
+      at_ms      INTEGER NOT NULL,
+      prerelease INTEGER NOT NULL CHECK (prerelease IN (0, 1)),
+      published  INTEGER NOT NULL CHECK (published IN (0, 1)),  -- 0: a plain tag's commit time
+      stable_name TEXT CHECK (stable_name IS NULL OR (stable_name <> '' AND prerelease = 1)),
+      stable_oid TEXT CHECK ((stable_oid IS NULL) = (stable_name IS NULL)
+                             AND (stable_oid IS NULL OR length(stable_oid) IN (40, 64))),
+      stable_ms  INTEGER CHECK ((stable_ms IS NULL) = (stable_name IS NULL)),
+      revert_known INTEGER NOT NULL CHECK (revert_known IN (0, 1)),
+      reverted_by TEXT CHECK (reverted_by IS NULL
+                              OR (revert_known = 1 AND length(reverted_by) IN (40, 64))),
+      PRIMARY KEY (repo_db_id, oid),
+      FOREIGN KEY (repo_db_id, oid) REFERENCES landed_commits ON DELETE CASCADE
+    ) STRICT, WITHOUT ROWID;
+    ```
 
 ## Tests the implementation must have
 

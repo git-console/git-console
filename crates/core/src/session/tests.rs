@@ -20232,6 +20232,106 @@ mod landed {
         assert_eq!(of_b(&w, seq), v1_holds);
     }
 
+    /// A landing past the reach, whose chain row is gone, keeps the
+    /// release that shipped it, until a read says that the release is
+    /// another one now or was deleted. Before, "in v1.0.0" became "not
+    /// known" 30 days after the landing.
+    #[tokio::test(start_paused = true)]
+    async fn a_landing_past_the_reach_keeps_its_release() {
+        use crate::landed::{Placement, RevertLink, RevertRead};
+        use crate::standing::{Stage, Track};
+        let days = 32 * 24 * 60 * MIN;
+        // The tag list 32 days later, how far back it goes, and whether
+        // the new landing reverts #42's.
+        type Later = fn(Duration) -> (Vec<crate::landed::Tag>, i64);
+        let listed: Later = |d| (vec![tag("v1.0.0", 'c', d + 10 * MIN)], 0);
+        let cut: Later = |_| (vec![], clock() - ms_of(31 * 24 * 60 * MIN));
+        let moved: Later = |d| (vec![tag("v1.0.0", 'b', d + 10 * MIN)], 0);
+        let deleted: Later = |_| (vec![], 0);
+        for (name, later, reverted, kept) in [
+            ("listed", listed, false, true),
+            ("cut", cut, false, true),
+            ("moved", moved, false, false),
+            ("deleted", deleted, false, false),
+            ("reverted-later", listed, true, true),
+        ] {
+            fresh_clock();
+            let (_dir, cache, state) = setup(&format!("landed-kept-{name}")).await;
+            first_sync(&state);
+            let sync = || {
+                let (fake, cache) = (Fake(state.clone()), cache.clone());
+                async move {
+                    let no = crate::follows::Choices::new();
+                    let w = crate::events::sync_world(&fake, &cache, &[], &no, clock)
+                        .await
+                        .unwrap();
+                    assert!(w.failed.is_empty(), "{:?}", w.failed);
+                }
+            };
+            let first = releases(vec![tag("v1.0.0", 'c', 10 * MIN)]);
+            state.tags.lock().unwrap().push_back(first);
+            sync().await;
+            merged(&cache, 42, Some('c')).await;
+            tokio::time::sleep(days).await;
+            let landing = ev(4, "push", "refs/heads/main", 'c', 'e', 120 * MIN);
+            (state.activity.lock().unwrap()).push_back(Ok(ActivityPage::Page {
+                events: vec![landing],
+                next: None,
+                etag: Some("F".into()),
+            }));
+            let mut e = commit('e', 'c');
+            if reverted {
+                e.reverts = RevertRead::Commit(o('c'));
+            }
+            state.history.lock().unwrap().push_back(Ok(MainHistory {
+                branch: "main".into(),
+                tip: o('e'),
+                commits: vec![e, commit('c', 'b'), commit('b', 'a')],
+                next: Some("older".into()),
+            }));
+            state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+                prs: vec![],
+                complete: true,
+            }));
+            (state.commit_prs.lock().unwrap()).push_back(Ok(vec![(o('e'), PrLink::None)]));
+            (state.runs.lock().unwrap())
+                .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+            let (tags, complete_from_ms) = later(days);
+            let list = releases(tags).map(|l| crate::landed::TagList {
+                complete_from_ms,
+                ..l
+            });
+            state.tags.lock().unwrap().push_back(list);
+            sync().await;
+            let w = cache.landed_work(7, 0, clock()).await.unwrap();
+            assert!(!w.chain.contains_key(&o('c')), "{name}: past the reach");
+
+            let pr = cache.get_pr(pr_id(42)).await.unwrap().unwrap();
+            let s = crate::standing::of_view(&pr, clock());
+            let stands = (cache.stored_commit(7, o('c')).await.unwrap().stands).unwrap();
+            if kept {
+                assert_eq!(
+                    (s.stage, s.release.as_deref()),
+                    (Stage::Released, Some("v1.0.0")),
+                    "{name}"
+                );
+                // As within the reach: a later revert takes it off track.
+                assert_eq!(s.track == Track::On, !reverted, "{name}: {:?}", s.track);
+                assert_eq!(
+                    stands.placement,
+                    Placement::Release(released("v1.0.0")),
+                    "{name}"
+                );
+                let by = matches!(stands.reverted_by, RevertLink::Commit { .. });
+                assert_eq!(by, reverted, "{name}");
+            } else {
+                assert_ne!(s.stage, Stage::Released, "{name}");
+                assert_eq!(s.release, None, "{name}");
+                assert!(stands.placement.unknown().is_some(), "{name}");
+            }
+        }
+    }
+
     /// Founder report 2026-11-06 (a private repo): each release is a merge
     /// of the last release and a commit of the branch, and the release
     /// line is merged back. Its merge base with the tip is the release
@@ -20894,6 +20994,13 @@ mod landed {
         // c is off the new chain: placed by its merge base with x.
         state.bases.lock().unwrap().push_back(Ok(o('b')));
         world(&state).await;
+        // The branch lost c: the release kept of it, at the same
+        // commit still, does not answer for it.
+        let of_c = release_of(&feed(&cache).await);
+        assert!(
+            of_c.contains(&(o('c'), crate::landed::Release::Unknown)),
+            "{of_c:?}"
+        );
         // A sync later, when the releases are due again, v1.0.0 names
         // its new commit x.
         tokio::time::sleep(crate::landed::TAGS_EVERY).await;

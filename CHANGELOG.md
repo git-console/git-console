@@ -6,6 +6,10 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Fixed
+- A change that landed more than 30 days ago keeps the release that holds it.
+  Before, Git Console said that the release was not known.
+
 ## 0.1.0 - 2027-01-01
 
 The first public release. Git Console follows every change on GitHub, from

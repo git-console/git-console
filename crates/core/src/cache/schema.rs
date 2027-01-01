@@ -3047,6 +3047,33 @@ UPDATE release_tags SET base_seq = NULL
     AND at_ms < (SELECT s.tags_success_ms - 2678400000 FROM landed_sync s
                  WHERE s.repo_db_id = release_tags.repo_db_id);
 "#,
+    // Step 114: the first release that held each landed commit,
+    // as gic last placed it. The chain and the list of releases reach
+    // back about 30 days and a landing stays for 90: past the reach its
+    // release was not known any more. `stable_*`: its first stable
+    // release, beside a prerelease that came first. `reverted_by`: the
+    // commit that reverts it after that release, which can be a chain
+    // commit with no landing; `revert_known` 0: not known whether one does.
+    r#"
+CREATE TABLE IF NOT EXISTS kept_releases (
+  repo_db_id INTEGER NOT NULL,
+  oid        TEXT NOT NULL,
+  name       TEXT NOT NULL CHECK (name <> ''),
+  commit_oid TEXT NOT NULL CHECK (length(commit_oid) IN (40, 64)),
+  at_ms      INTEGER NOT NULL,
+  prerelease INTEGER NOT NULL CHECK (prerelease IN (0, 1)),
+  published  INTEGER NOT NULL CHECK (published IN (0, 1)),
+  stable_name TEXT CHECK (stable_name IS NULL OR (stable_name <> '' AND prerelease = 1)),
+  stable_oid TEXT CHECK ((stable_oid IS NULL) = (stable_name IS NULL)
+                         AND (stable_oid IS NULL OR length(stable_oid) IN (40, 64))),
+  stable_ms  INTEGER CHECK ((stable_ms IS NULL) = (stable_name IS NULL)),
+  revert_known INTEGER NOT NULL CHECK (revert_known IN (0, 1)),
+  reverted_by TEXT CHECK (reverted_by IS NULL
+                          OR (revert_known = 1 AND length(reverted_by) IN (40, 64))),
+  PRIMARY KEY (repo_db_id, oid),
+  FOREIGN KEY (repo_db_id, oid) REFERENCES landed_commits ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.
