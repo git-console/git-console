@@ -4762,11 +4762,11 @@ pub(super) fn follow_pass(
                 news.push((key.clone(), pr.clone(), fact.clone(), silent));
             }
             let changed = (f.decision)
-                .filter(|d| Some(*d) != stored)
+                .filter(|d| f.open && Some(*d) != stored)
                 .and_then(|d| d.kind());
             if let Some(kind) = changed {
-                // A decision first known now (the baseline knew none: the PR
-                // was closed, or its review not read) is no news either.
+                // A decision first known now (the baseline knew none: its
+                // review was not read) is no news either.
                 let silent = baseline || stored.is_none() || new_pr;
                 let fact = Fact {
                     kind,

@@ -6,6 +6,10 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Fixed
+- `gic next --following` and `gic watch mine`: a merged pull request shows its
+  last review decision, not the one Git Console saw before the merge.
+
 ## 0.1.0 - 2027-01-01
 
 The first public release. Git Console follows every change on GitHub, from
