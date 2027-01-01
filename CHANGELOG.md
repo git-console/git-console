@@ -6,6 +6,8 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+## 0.1.0 - 2027-01-01
+
 The first public release. Git Console follows every change on GitHub, from
 review to release, for you and your agents.
 
