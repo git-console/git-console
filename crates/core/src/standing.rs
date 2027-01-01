@@ -641,7 +641,7 @@ fn open(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, Option<i64>
         return off(
             Off::ChangesRequested,
             list().list(Some(r.fetched_at_ms)),
-            None,
+            detail.and_then(|d| crate::next::changes_requested_ms(d, s)),
         );
     }
     let mergeable = merge::mergeable(s, f.detail);
@@ -981,7 +981,12 @@ fn merged(
         Track::Off(Off::Reverted(_)) => (landing.commits.iter())
             .find(|c| matches!(c.reverted_by, RevertLink::Commit { .. }))
             .and_then(|c| c.reverted_at_ms),
-        // No stored fact says when the failure came.
+        // The end of its first failing run, as `checks_fail` counts
+        //. A check outside Actions that failed too has no stored
+        // time, and could be the first.
+        Track::Off(Off::MainFailing) if tip.failed_checks.is_empty() => {
+            tip.timing_at(now_ms).failed_at_ms
+        }
         Track::Off(_) => None,
         _ => end.since_ms,
     };
@@ -2323,6 +2328,32 @@ mod tests {
                 "changes_requested",
                 |_| None,
             ),
+            // The oldest request that stands; who was asked
+            // again has the move.
+            (
+                "changes requested: the review",
+                9935,
+                |v| {
+                    let d = v.detail.as_mut().unwrap();
+                    let opinions = d.opinions.as_mut().unwrap();
+                    let mut asked_again = opinions.reviews[0].clone();
+                    asked_again.author_login = Some("again".into());
+                    asked_again.submitted_at_ms = Some(NOW - 9 * HOUR);
+                    opinions.reviews.push(asked_again);
+                    opinions.total += 1;
+                    d.requested_reviewers = vec!["Again".into()];
+                    d.requested_total = 1;
+                },
+                "changes_requested",
+                |_| Some(NOW - MIN - 3 * HOUR),
+            ),
+            (
+                "changes requested: the PR moved since the detail",
+                9935,
+                |v| v.summary.updated_at_ms = NOW,
+                "changes_requested",
+                |_| None,
+            ),
             (
                 "conflicts",
                 4812,
@@ -2340,7 +2371,37 @@ mod tests {
                 "main_red_since",
                 |v| v.landing.as_ref().map(|l| l.commits[0].landed_at_ms),
             ),
-            ("main failing", 4809, |_| {}, "main_failing", |_| None),
+            (
+                "main failing: the first failing run's end",
+                4809,
+                |v| tip(v).timing.failed_at_ms = Some(NOW - 11 * MIN),
+                "main_failing",
+                |_| Some(NOW - 11 * MIN),
+            ),
+            (
+                "main failing, run again: no time",
+                4809,
+                |v| {
+                    tip(v).timing = crate::landed::CiTiming {
+                        actions: crate::landed::Actions::ReRun,
+                        ..Default::default()
+                    };
+                },
+                "main_failing",
+                |_| None,
+            ),
+            (
+                "main failing, and a check outside Actions: it can be the first",
+                4809,
+                |v| {
+                    tip(v).failed_checks = vec![crate::landed::FailedCheck {
+                        name: "buildkite/main".into(),
+                        failed: 1,
+                    }];
+                },
+                "main_failing",
+                |_| None,
+            ),
             (
                 "reverted after its release",
                 9914,

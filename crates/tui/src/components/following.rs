@@ -158,13 +158,9 @@ fn approval(row: &FollowedRow) -> Approval {
     (pr.as_deref()).map_or(Approval::None, |pr| follow::approval(pr, None))
 }
 
-/// Since when the row is where its words say. `None`: not known; an
-/// approved PR's standing says only when it came to review.
+/// Since when the row is where its words say. `None`: not known.
 fn since(row: &FollowedRow, now_ms: i64) -> Option<i64> {
-    let standing = row.standing.as_ref();
-    standing
-        .filter(|_| !follow::approved_now(standing, approval(row), now_ms))
-        .and_then(|s| s.since_ms)
+    follow::since(row.standing.as_ref(), approval(row), now_ms)
 }
 
 /// Where a row is now, in words that fit `cols`. An issue names its fix;

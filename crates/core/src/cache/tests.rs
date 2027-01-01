@@ -27806,7 +27806,20 @@ mod flow_rows {
                 "{name}"
             );
             assert_eq!(t.ended_at_ms.is_some(), took.is_some(), "{name}");
+            assert_eq!(
+                t.failed_at_ms.is_some(),
+                actions == Actions::Failed,
+                "{name}"
+            );
         }
+        // The first failure's end, not the last run's.
+        let two = timing(&[
+            push("success", 0, 2),
+            push("failure", 1, 9),
+            push("timed_out", 0, 7),
+            push("success", 0, 12),
+        ]);
+        assert_eq!(two.failed_at_ms, Some(T + 7 * M));
         // Ten pushes, seven cancelled after 20 s: the three green ones are
         // the times, never a median of 20 s.
         let mut ten: Vec<CiTiming> = (0..7).map(|_| timing(&[push("cancelled", 0, 1)])).collect();
@@ -41896,19 +41909,57 @@ async fn an_issues_events_name_its_fix() {
     );
 }
 
+/// The Follow soak, 2027-01-01 (pnpm/pnpm#19526): changes requested, then
+/// approved and merged between two reads. The log's standing says what the
+/// stored PR says, also after the end, and the approval is no event then.
+/// A decision not known after the end keeps the last one.
+#[tokio::test]
+async fn the_log_keeps_the_review_of_a_merged_pr_as_stored() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("log-merged-review");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let pass = |at: i64, state, review: Option<ReviewDecision>| {
+        let cache = cache.clone();
+        async move {
+            let mut p = with_ci(pr(1, 1, "mine", now - DAY), None, review);
+            p.author_login = Some("user1".into());
+            p.state = state;
+            p.details.as_mut().unwrap().review_known = review.is_some();
+            let f = fetch("s", at, true, vec![p]);
+            cache.record_section_fetch(f).await.unwrap();
+            cache.follow_pass(Default::default(), at).await.unwrap();
+            let log = cache.change_log(Some(0), 0, 500).await.unwrap();
+            let kinds: Vec<_> = log.rows.iter().map(|r| r.kind.as_str()).collect();
+            let last = log.rows.last().and_then(|r| r.standing.as_ref());
+            (kinds.join(" "), last.and_then(|s| s.review.clone()))
+        }
+    };
+    let asked = Some(ReviewDecision::ChangesRequested);
+    let approved = Some(ReviewDecision::Approved);
+    pass(now, PrState::Open, Some(ReviewDecision::ReviewRequired)).await;
+    let says = |review: &str| ("changes_requested".to_owned(), Some(review.to_owned()));
+    let open = pass(now + 10, PrState::Open, asked).await;
+    assert_eq!(open, says("changes_requested"));
+    let merged = pass(now + 20, PrState::Merged, approved).await;
+    assert_eq!(merged, says("approved"), "no event for the approval");
+    let unknown = pass(now + 30, PrState::Merged, None).await;
+    assert_eq!(unknown, says("approved"), "the last one known");
+}
+
 /// Review of #866, LOW-1: a decision first known after the baseline is no
-/// news. The baseline saw the PR closed (no decision); it reopens, already
-/// approved: silent. Dismissed, then approved again: news.
+/// news. The baseline did not know the review; then it reads as approved:
+/// silent. Dismissed, then approved again: news.
 #[tokio::test]
 async fn a_decision_first_known_after_the_baseline_is_silent() {
     const DAY: i64 = 24 * 60 * 60 * 1000;
     let now = 100 * DAY;
     let dir = Dir::new("log-first-decision");
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
-    let mine = |state, review| {
-        let mut p = with_ci(pr(1, 1, "mine", now - DAY), None, Some(review));
+    let mine = |review: Option<ReviewDecision>| {
+        let mut p = with_ci(pr(1, 1, "mine", now - DAY), None, review);
         p.author_login = Some("user1".into());
-        p.state = state;
+        p.details.as_mut().unwrap().review_known = review.is_some();
         p
     };
     let at = |at: i64, p: PrRecord| {
@@ -41919,19 +41970,15 @@ async fn a_decision_first_known_after_the_baseline_is_silent() {
             cache.follow_pass(Default::default(), at + 1).await.unwrap()
         }
     };
-    at(now, mine(PrState::Closed, ReviewDecision::Approved)).await;
-    let reopened = at(now + 10, mine(PrState::Open, ReviewDecision::Approved)).await;
+    at(now, mine(None)).await;
+    let read = at(now + 10, mine(Some(ReviewDecision::Approved))).await;
     assert_eq!(
-        (reopened.events, reopened.silent),
+        (read.events, read.silent),
         (0, 1),
         "approved before gic knew a decision"
     );
-    at(
-        now + 20,
-        mine(PrState::Open, ReviewDecision::ReviewRequired),
-    )
-    .await;
-    let again = at(now + 30, mine(PrState::Open, ReviewDecision::Approved)).await;
+    at(now + 20, mine(Some(ReviewDecision::ReviewRequired))).await;
+    let again = at(now + 30, mine(Some(ReviewDecision::Approved))).await;
     assert_eq!(again.events, 1, "approved again");
 }
 

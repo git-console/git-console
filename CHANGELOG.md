@@ -6,9 +6,18 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Changed
+- `Shipped` shows SINCE, the time that Following shows: a released change counts
+  from its release. Before, its AGE was the time of the merge or of the opening.
+- A change whose CI fails on main says since when: the end of the first GitHub
+  Actions run that failed. It stays `?` after a re-run.
+
 ### Fixed
 - A change that landed more than 30 days ago keeps the release that holds it.
   Before, Git Console said that the release was not known.
+- `gic next --following` and `gic watch mine`: a merged pull request shows its
+  last review decision, not the one Git Console saw before the merge.
+- Following says since when changes are requested, as the queue does.
 
 ## 0.1.0 - 2027-01-01
 

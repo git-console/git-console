@@ -727,16 +727,17 @@ impl Outcome {
     }
 }
 
-/// When a row's outcome came: the merge, the close, else the open. The
-/// tab's AGE.
-pub fn age_ms(row: &Row) -> i64 {
+/// When a row was merged, closed, else opened: the order of rows whose
+/// standing says no time, or the same one (a release's).
+fn age_ms(row: &Row) -> i64 {
     (row.pr.merged_at_ms)
         .or(row.pr.closed_at_ms)
         .unwrap_or(row.pr.created_at_ms)
 }
 
-/// Rows by outcome, in the tab's order; the newest first in each, ties by
-/// repo and number. Each row is in one group. `T` names a row for the
+/// Rows by outcome, in the tab's order; the newest first in each, by the
+/// time the tab shows (`Standing::since_ms`; not known is last),
+/// then by `age_ms`, repo and number. Each row is in one group. `T` names a row for the
 /// caller (its index, or the row).
 pub fn groups<'a, T: Copy>(rows: &[(T, &'a Row)]) -> Vec<(Outcome, Vec<T>)> {
     let mut by: std::collections::BTreeMap<Outcome, Vec<(T, &'a Row)>> = Default::default();
@@ -745,7 +746,11 @@ pub fn groups<'a, T: Copy>(rows: &[(T, &'a Row)]) -> Vec<(Outcome, Vec<T>)> {
     }
     (by.into_iter())
         .map(|(outcome, mut rows)| {
-            rows.sort_by_key(|(_, r)| (std::cmp::Reverse(age_ms(r)), r.pr.repo.db_id, r.pr.number));
+            let since = |r: &Row| r.standing.as_ref().and_then(|s| s.since_ms);
+            rows.sort_by_key(|(_, r)| {
+                let newest = std::cmp::Reverse((since(r), age_ms(r)));
+                (newest, r.pr.repo.db_id, r.pr.number)
+            });
             (outcome, rows.into_iter().map(|(t, _)| t).collect())
         })
         .collect()

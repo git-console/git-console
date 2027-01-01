@@ -889,6 +889,23 @@ fn the_queue_holds_what_is_followed_off_track() {
     assert!(muted.iter().all(|(n, _)| *n != 4809), "{muted:?}");
 }
 
+/// The queue and Following say the same time for changes
+/// requested on my PR.
+#[test]
+fn the_queue_and_following_agree_since_when_changes_are_requested() {
+    let mut demo = Demo::film(THEN);
+    let next = updates(&mut demo, Command::Next { sync: false }, THEN);
+    let queue = (next.iter()).find_map(|u| match u {
+        Update::Next { shown, .. } => (shown.queue.rows.iter())
+            .find(|r| r.pr.id.number == 9935)
+            .and_then(|r| r.waits_since_ms()),
+        _ => None,
+    });
+    let following = crate::standing::of_view(&world::pr_view(Time::live(THEN), 9935), THEN);
+    assert!(queue.is_some());
+    assert_eq!(following.since_ms, queue);
+}
+
 /// NEX-440: Shipped's census comes with the queue, so its tab shows a
 /// count from the first frame, in each window. Its story, by Shipped's
 /// own rules: of my four merged PRs two are released and two are not,
