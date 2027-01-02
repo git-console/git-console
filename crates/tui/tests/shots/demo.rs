@@ -933,6 +933,24 @@ fn the_demo_s_feeds_answer_their_filters() {
     assert!(nowhere.contains(demo::NOT_HELD), "{nowhere}");
 }
 
+/// One PR that is ready to merge: the queue, Following and Shipped say it
+/// with the same words and the same time. Two of them said `?` and `open`.
+#[test]
+fn a_ready_pr_has_one_time_on_every_tab() {
+    let start = gic_core::config::Start::Queue;
+    let mut live = Live::starting(start, IconSet::Unicode, 120, 50);
+    let mut seen = vec![live.h.screen(120, 50)];
+    seen.extend(['3', '4'].map(|tab| live.press(Char(tab))));
+    for screen in seen {
+        let row = (screen.lines())
+            .find(|l| l.contains("billing#1212"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        let words: Vec<&str> = row.split_whitespace().collect();
+        let words = words.join(" ");
+        assert!(words.contains("ready to merge 1h"), "{screen}");
+    }
+}
+
 /// #994: the demo reads its world again every 15 s, and nothing in it
 /// changed. Five minutes on one screen: no view marks a row, a review
 /// or a comment as new that it did not mark at first, and activity

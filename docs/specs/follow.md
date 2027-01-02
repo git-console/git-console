@@ -755,10 +755,13 @@ a bot's. The standing has no stage of its own for it, so the PR view and
 Following take it from the PR's stored row, which the standing rests on;
 for an issue, from the row of its fix (`FollowedRow::fix_row`), never from
 the read of its closing PRs, which is from another time. Whether GitHub
-can merge it is in the PR's detail, which Following does not read: only
-the PR view says `ready to merge`. While auto-merge is on, the PR view's
+can merge it is in the PR's detail, which Following does not read: it
+says `ready to merge` when the queue's last read says so of the same
+head, with the queue's time under SINCE (`follow::ReadyPrs`), as long as
+the queue's facts are not old. While auto-merge is on, the PR view's
 words start with `auto-merge on`, also off the path (`auto-merge on · 1
-check fails`). `since` is then left out, and SINCE says `?`: the
+check fails`). `since` is then left out, and SINCE of a PR that is
+approved, but not in the queue as ready, says `?`: the
 standing says only when the PR came to review, not when it was approved;
 Following's preview says `in review since 3d ago`. Shipped
 says the same words, from the stored row of an open PR

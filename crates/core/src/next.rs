@@ -871,6 +871,15 @@ impl NextRow {
         }
     }
 
+    /// My PR that is ready to merge: since when, `Some(None)` when that is
+    /// not known, or when the row also waits for another reason and its
+    /// time can be that one's. `None`: not said to be ready, or the last
+    /// sync did not return it.
+    pub fn ready_since(&self) -> Option<Option<i64>> {
+        (self.reasons.contains(&Reason::ReadyToMerge) && self.not_seen_since_ms.is_none())
+            .then(|| self.move_since_ms.filter(|_| self.reasons.len() == 1))
+    }
+
     /// The words that ask me, if a reason says so (NEX-372).
     pub fn asked(&self) -> Option<&asks::Asked> {
         self.reasons.iter().find_map(|r| match r {
