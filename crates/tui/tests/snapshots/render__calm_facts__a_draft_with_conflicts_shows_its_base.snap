@@ -25,7 +25,7 @@ expression: screen
 " DESCRIPTION                                                                                                            "
 "  Adds a mutex around the refresh.                                                                                      "
 "                                                                                                                        "
-" CHECKS 1 failed (1 required), 1 running, 1 not known · 1 passed · 1 skipped                                            "
+" CHECKS 1 failed (1 required), 1 running, 1 not known · 1 passed · 1 skipped · C opens the log                          "
 "   ✗ test (linux)    failing    CI  2m ago          required                                                            "
 "   ◉ test (macos)    running    CI  started 2m ago  required                                                            "
 "   ? deploy-preview  not known  CI  1m ago          (COMPLETED/SOMETHING_NEW)                                           "

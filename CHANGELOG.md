@@ -6,7 +6,15 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Added
+- `D` in a pull request opens the diff since your review, in one key. The head
+  of SINCE YOUR REVIEW names it.
+
 ### Changed
+- A pull request with a failed check says `C opens the log` on its CHECKS line.
+- A comparison that starts at the version you reviewed, or at the first one,
+  goes to the newest version: `T`, then `c`.
+- The CI board says how many more default branches pass.
 - `gic landed --repo R --sync` and `gic activity --repo R --sync`, and the MCP
   tools `landed` and `activity` with `repo`, read only that repo from GitHub.
   Before, they read every repo of your world first: minutes with a few busy ones.
@@ -22,6 +30,14 @@ tool copies the matching section into the GitHub release notes.
   page. `y` there also copies a link to that line.
 
 ### Fixed
+- The log shows the whole error when it is wider than the screen. At 80 columns
+  the file and the line were cut off.
+- The queue at 80 columns says why a pull request waits, such as `3 commits
+  since`. It said `re-review asked · ⋯`.
+- SINCE YOUR REVIEW counts the files of the pull request apart from the others
+  that differ, so the count agrees with the diff.
+- Landed says `the only change after green 1a2b3c4`, not `1 change since green`,
+  which read as another change.
 - A failed job's log opens at its cause more often. Git Console now knows the
   failure lines of Jest, Vitest, Playwright, pytest, JUnit, PHPUnit, .NET,
   TypeScript, npm, make and others, and puts a failed test before error texts
