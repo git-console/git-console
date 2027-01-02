@@ -241,6 +241,7 @@ each one.
 | `J` `K` | list, landed, activity, `:next`, search, overlap, `:ci` | scroll the preview |
 | `J` `K` | diff | choose lines: the first press puts a cursor on the first line on screen, then each press adds a line below or above (below, "Lines in the diff") |
 | `r` | list, PR, diff, checks, activity, landed, a landing's runs, `:next`, log | sync; in Activity and Landed, also permits one failed preview fetch to retry after a cache read |
+| `r` | activity, landed, with a `--repo` that gic does not read | reads this repo now; it stays for 14 days |
 | `r` | x-ray | reads the x-ray and the PR's detail from GitHub |
 | `r` | issue | reads the issue from GitHub: description, comments, events, sub-issues and blockers |
 | `r` | versions compared | compares again from GitHub |

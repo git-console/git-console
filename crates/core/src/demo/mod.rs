@@ -411,6 +411,8 @@ impl Demo {
             }
             // An open feed reads again.
             Command::SyncEvents | Command::Resync(_) => Answer::one(Update::EventsChanged),
+            // The demo's world has no other repo.
+            Command::ReadRepo(_) => Answer::one(Update::EventsChanged),
             Command::Open(id) => match world::holds_id(&id) {
                 true => Answer::of(vec![
                     Update::Pr(Box::new(world::pr_view(now, id.number))),

@@ -3545,6 +3545,15 @@ impl Component for NextView {
                     &[("gic demo", "in a shell shows gic with demo data")],
                     t,
                 ));
+                // What works at once, on real data.
+                lines.push(form::says(
+                    "Any other repo",
+                    &[
+                        (":landed --repo owner/name", "shows what landed there"),
+                        (":pr owner/name#1", "opens a PR"),
+                    ],
+                    t,
+                ));
             }
             lines.extend(self.outside_line(usize::MAX, t));
             form::draw(frame, body, lines);
