@@ -809,6 +809,84 @@ mod search_type {
         mock.assert_async().await;
     }
 
+    /// The advanced search reads `repo:a repo:b` as both repos and finds
+    /// nothing, with no error: the section was empty. A host that falls
+    /// back gets the query as written, which its search reads as either.
+    #[tokio::test]
+    async fn two_repos_are_sent_as_either_of_them() {
+        let (server, gh) = setup().await;
+        let advanced = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("type: ISSUE_ADVANCED")
+                    .json_body_includes(
+                        r#"{ "variables": { "q": "is:pr (repo:a/b OR repo:c/d) is:open" } }"#,
+                    );
+                then.status(200)
+                    .json_body(page(1, vec![pr_node(1, json!({}))], None));
+            })
+            .await;
+        let r = gh.search_prs("is:pr repo:a/b is:open repo:c/d").await;
+        assert_eq!(r.unwrap().prs.len(), 1);
+        advanced.assert_async().await;
+
+        let (server, gh) = setup().await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("type: ISSUE_ADVANCED");
+                then.status(200).json_body(no_such_type());
+            })
+            .await;
+        let basic = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("type: ISSUE,")
+                    .json_body_includes(
+                        r#"{ "variables": { "q": "is:pr repo:a/b is:open repo:c/d" } }"#,
+                    );
+                then.status(200)
+                    .json_body(page(1, vec![pr_node(1, json!({}))], None));
+            })
+            .await;
+        let r = gh.search_prs("is:pr repo:a/b is:open repo:c/d").await;
+        assert_eq!(r.unwrap().prs.len(), 1);
+        basic.assert_async().await;
+    }
+
+    #[test]
+    fn only_terms_that_cannot_both_hold_are_grouped() {
+        use gic_github::search::advanced;
+        for (query, sent) in [
+            ("repo:a/b org:c user:d", "(repo:a/b OR org:c OR user:d)"),
+            ("is:pr author:a Author:b", "is:pr (author:a OR Author:b)"),
+            (
+                "is:pr status:failure status:pending repo:a/b",
+                "is:pr (status:failure OR status:pending) repo:a/b",
+            ),
+            (
+                "repo:a/b repo:c/d (label:x OR label:y)",
+                "(repo:a/b OR repo:c/d) (label:x OR label:y)",
+            ),
+        ] {
+            assert_eq!(advanced(query), sent);
+        }
+        for same in [
+            "is:pr is:open repo:a/b author:@me",
+            // Both can hold.
+            "label:x label:y involves:a involves:b",
+            "is:issue status:a status:b",
+            // Excluded, joined, in parentheses or in quotes.
+            "-repo:a/b -repo:c/d",
+            "NOT repo:a/b repo:c/d",
+            "repo:a/b OR repo:c/d",
+            "(repo:a/b is:open) (repo:c/d is:draft)",
+            "\"repo:a/b repo:c/d\" label:\"x repo:e/f\"",
+            "repo:a/b \"not closed repo:c/d",
+        ] {
+            assert_eq!(advanced(same), same);
+        }
+    }
+
     /// A host without it: the basic search from then on; a boolean query
     /// there is an error, never 0 rows.
     #[tokio::test]

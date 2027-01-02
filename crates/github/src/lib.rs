@@ -399,11 +399,11 @@ impl GitHub {
         after: &Option<String>,
     ) -> Result<client::Answer<T>> {
         use std::sync::atomic::Ordering;
-        let vars = serde_json::json!({ "q": query, "first": first, "after": after });
+        let vars = |q: &str| serde_json::json!({ "q": q, "first": first, "after": after });
         if !self.basic_search.load(Ordering::Relaxed) {
             match self
                 .client
-                .graphql_partial::<T>(document, vars.clone())
+                .graphql_partial::<T>(document, vars(&search::advanced(query)))
                 .await
             {
                 Err(Error::Host { message, .. }) if message.contains("ISSUE_ADVANCED") => {
@@ -423,7 +423,7 @@ impl GitHub {
             ));
         }
         self.client
-            .graphql_partial::<T>(&search::basic_query(document), vars)
+            .graphql_partial::<T>(&search::basic_query(document), vars(query))
             .await
     }
 }
