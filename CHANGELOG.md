@@ -6,14 +6,21 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Changed
+- `o` in the diff opens GitHub at the line on screen, not at the top of the
+  page. `y` there also copies a link to that line.
+
+## 0.1.1 - 2027-01-02
+
+A section that names several repos is no longer empty. A list that was never
+read says so. An agent can be kept away from text by people outside a repo.
+
 ### Added
 - `gic mcp --trusted-only`: the agent gets no titles, descriptions, comments,
   commit messages or logs by people outside a repo. Each answer says what was
   left out. Rows also carry GitHub's `author_association`.
 
 ### Changed
-- `o` in the diff opens GitHub at the line on screen, not at the top of the
-  page. `y` there also copies a link to that line.
 - `gic mcp`: a call to a tool that does not exist is now a JSON-RPC error
   (`-32602`), not a tool result. For clients of MCP revision 2026-07-28, each
   result names its server.
@@ -27,6 +34,13 @@ tool copies the matching section into the GitHub release notes.
   none. The title of the x-ray keeps its margin when it wraps.
 
 ### Fixed
+- `gic next`, `gic pr list`, `gic issue list` and `gic issue triage` exit with 4
+  and say what to run when GitHub was never read for that list. Before, they
+  printed no rows with exit 0, which a script or an agent reads as "nothing
+  waits".
+- A section or an issue tab that names several repos, organizations or authors
+  (`repo:cli/cli repo:astral-sh/uv`) lists the items of all of them. Before, it
+  was empty, also after `gic config import-gh-dash`.
 - A change that landed more than 30 days ago keeps the release that holds it.
   Before, Git Console said that the release was not known.
 - `gic next --following` and `gic watch mine`: a merged pull request shows its
