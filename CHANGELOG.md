@@ -19,6 +19,11 @@ tool copies the matching section into the GitHub release notes.
   page. `y` there also copies a link to that line.
 
 ### Fixed
+- A failed job's log opens at its cause more often. Git Console now knows the
+  failure lines of Jest, Vitest, Playwright, pytest, JUnit, PHPUnit, .NET,
+  TypeScript, npm, make and others, and puts a failed test before error texts
+  that passing tests and passing steps print. `gic ci failures` gives its bytes
+  to those lines first.
 - Issues marks a fix whose reviewer asked for changes with `✗`, as every other
   list does, not with the `◉` of one in review.
 - The command box no longer matches letters from the middle of other words:
@@ -53,11 +58,6 @@ read says so. An agent can be kept away from text by people outside a repo.
   none. The title of the x-ray keeps its margin when it wraps.
 
 ### Fixed
-- A failed job's log opens at its cause more often. Git Console now knows the
-  failure lines of Jest, Vitest, Playwright, pytest, JUnit, PHPUnit, .NET,
-  TypeScript, npm, make and others, and puts a failed test before error texts
-  that passing tests and passing steps print. `gic ci failures` gives its bytes
-  to those lines first.
 - `gic next`, `gic pr list`, `gic issue list` and `gic issue triage` exit with 4
   and say what to run when GitHub was never read for that list. Before, they
   printed no rows with exit 0, which a script or an agent reads as "nothing
