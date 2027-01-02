@@ -1218,35 +1218,20 @@ pub async fn search(
     let mut seen = std::collections::HashSet::new();
     let mut denied: Vec<crate::access::Denied> = Vec::new();
     let mut hidden_rows = 0_u64;
-    let max_pages = crate::search::RESULT_CAP.div_ceil(crate::search::MIN_PAGE_SIZE);
-    let mut size = PAGE_SIZE;
     let mut pages = 0_u64;
     // A smaller first page comes sooner (NEX-422, as NEX-169 for PRs);
     // one more page at most.
-    let mut first_page = paging
-        .first
-        .map(|n| n.clamp(crate::search::MIN_PAGE_SIZE, PAGE_SIZE));
-    for _ in 0..=max_pages {
-        let first = first_page.map_or(size, |n| n.min(size));
+    let mut size = crate::page_size::PageSize::new(PAGE_SIZE, paging.first);
+    for _ in 0..crate::page_size::MAX_REQUESTS {
         let answer = match gh
-            .search_page_of::<SearchData>(document, query, first, &after)
+            .search_page_of::<SearchData>(document, query, size.ask(), &after)
             .await
         {
             // A page GitHub stopped for asking too much: the same cursor,
-            // half as many issues (NEX-99). The small first page halves
-            // alone: later pages halve from their own size, not from it
-            // (second review of NEX-422: 10 made every page 6).
-            Err(e) if crate::client::asked_too_much(&e) && first > crate::search::MIN_PAGE_SIZE => {
-                let half = |n: u64| (n / 2).max(crate::search::MIN_PAGE_SIZE);
-                if first < size {
-                    size = half(size);
-                    first_page = Some(half(first));
-                } else {
-                    size = half(first);
-                    first_page = None;
-                }
+            // half as many issues (NEX-99).
+            Err(e) if crate::client::asked_too_much(&e) && size.too_much() => {
                 tracing::warn!(
-                    first = size,
+                    first = size.ask(),
                     "issue search page asked too much; reading fewer issues per page"
                 );
                 continue;
@@ -1260,7 +1245,7 @@ pub async fn search(
             }
             other => other?,
         };
-        first_page = None;
+        size.answered();
         denied.extend(answer.denied);
         let page = answer.data.search;
         hidden_rows = hidden_rows.saturating_add(denied_rows(&answer.denied_paths, &page) as u64);

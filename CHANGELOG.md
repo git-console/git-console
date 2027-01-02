@@ -78,6 +78,8 @@ tool copies the matching section into the GitHub release notes.
 - In a public repo that is not yours, a commit with no CI says so for as long as
   GitHub provably keeps the repo's CI history. Before, it said "unknown" after one
   day: 126 of 139 changes of ghostty in a month.
+- A list of several hundred pull requests or issues no longer takes twice as long
+  after GitHub stopped one slow page: later pages get their full size back.
 
 ## 0.1.1 - 2027-01-02
 
