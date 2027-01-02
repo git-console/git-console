@@ -12499,6 +12499,25 @@ mod xray_path {
         assert!(view.merged.rows.len() >= 750, "{}", view.merged.rows.len());
     }
 
+    /// GitHub answers the old name of a renamed repo with the repo. The
+    /// view of that name then shows what was read, not "not read".
+    #[tokio::test]
+    async fn a_path_is_found_by_the_repos_old_name() {
+        let (_server, gh) = busy().await;
+        let cache = scratch("old-name");
+        for name in ["old/gh-cli", "cli/cli"] {
+            let ask = Ask::new(name, "skills", Some("1d")).unwrap();
+            if name == "old/gh-cli" {
+                let read = gic_core::xray::path::read(&gh, &cache, &ask, clock);
+                assert!(read.await.unwrap().complete);
+            }
+            let view = cache.xray_path(ask, NOW).await.unwrap();
+            assert!(view.kind.is_some(), "{name}");
+            assert_eq!(view.merged.state, State::Complete, "{name}");
+            assert!(view.merged.rows.len() > 100, "{name}");
+        }
+    }
+
     /// A read stores the facts and the window's PRs; the view counts
     /// what changed with the path and names the CODEOWNERS rule. Then
     /// each failure path leaves the stored view as it was.

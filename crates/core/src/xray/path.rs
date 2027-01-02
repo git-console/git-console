@@ -960,6 +960,13 @@ pub async fn read<P: crate::provider::Provider>(
     cache
         .record_path_facts(ask.path.clone(), facts, started)
         .await?;
+    // A renamed repo: the host answers with its new name, and the view
+    // looks for the one asked for.
+    if !full_name.eq_ignore_ascii_case(&ask.repo) {
+        cache
+            .record_old_name(ask.repo.clone(), repo_id, started)
+            .await?;
+    }
     let Some(branch) = branch else {
         return Ok(Outcome {
             pages: 0,
