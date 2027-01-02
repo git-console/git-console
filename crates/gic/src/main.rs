@@ -799,12 +799,18 @@ fn block_on<F: std::future::Future>(work: F) -> Result<F::Output> {
     Ok(out)
 }
 
+/// The stack of each worker: the 8 MiB that the main thread has, where
+/// the commands run the same reads. The first read of a repo needs more
+/// than 2 MiB (a thread's default) in a debug build, under 0.4 MiB in a
+/// release. It is address space: a thread takes only the pages it uses.
+const WORKER_STACK: usize = 8 * 1024 * 1024;
+
 /// Multi-thread for the TUI, so workers never share the render thread;
 /// current-thread for one-shot commands, which start faster.
 fn runtime(tui: bool) -> Result<tokio::runtime::Runtime> {
     let mut builder = if tui {
         let mut b = tokio::runtime::Builder::new_multi_thread();
-        b.worker_threads(2);
+        b.worker_threads(2).thread_stack_size(WORKER_STACK);
         b
     } else {
         tokio::runtime::Builder::new_current_thread()
