@@ -17,6 +17,7 @@ tool copies the matching section into the GitHub release notes.
 ### Changed
 - The queue and the pull request say `changes requested, pushed since` once the
   branch moved after the review, and `asked again` once you asked the reviewer.
+- The queue at 80 columns says `main red since` and `main CI fails` whole.
 - A pull request with a failed check says `C opens the log` on its CHECKS line.
 - A comparison that starts at the version you reviewed, or at the first one,
   goes to the newest version: `T`, then `c`.

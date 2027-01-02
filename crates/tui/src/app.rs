@@ -5227,8 +5227,8 @@ impl App {
                 )));
             }
             // The demo shows the theme and keeps none: no failure.
-            Update::ThemeNotSaved { message } if self.demo => {
-                self.say(Message::info(format!("theme changed · {message}")));
+            Update::ThemeNotSaved { .. } if self.demo => {
+                self.say(Message::info("theme changed · the demo saves nothing"));
             }
             Update::ThemeNotSaved { message } | Update::NotSaved { message } => {
                 self.say(Message::failure(message.clone()));

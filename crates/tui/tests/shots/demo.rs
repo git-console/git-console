@@ -1131,7 +1131,9 @@ fn a_reader_sees_what_came_after_a_review_and_after_the_merge() {
     let slim = Live::starting(start, IconSet::Unicode, 80, 50)
         .h
         .screen(80, 50);
-    assert!(slim.contains("pushed since review"), "{slim}");
+    for why in ["pushed since review", "main red since ", "main CI fails "] {
+        assert!(slim.contains(why), "{why}: {slim}");
+    }
 
     let mut live = Live::new(IconSet::Unicode, 120, 35);
     let pr = live.run(&format!("pr {}/web-app#9935", world::ORG));
@@ -1150,13 +1152,15 @@ fn a_reader_sees_what_came_after_a_review_and_after_the_merge() {
 /// failure.
 #[test]
 fn a_reader_hears_what_a_key_did() {
-    let mut live = Live::new(IconSet::Unicode, 120, 35);
+    let mut live = Live::new(IconSet::Unicode, 80, 24);
     live.run("landed");
     let said = live.press(Char('*'));
     assert!(said.contains("first: * follows it there"), "{said}");
 
     live.run("theme light");
-    let said = live.h.screen(120, 35);
-    let calm = format!("theme changed · {}", demo::NOT_SAVED);
-    assert!(said.contains(&calm), "{said}");
+    let said = live.h.screen(80, 24);
+    assert!(
+        said.contains("theme changed · the demo saves nothing"),
+        "{said}"
+    );
 }

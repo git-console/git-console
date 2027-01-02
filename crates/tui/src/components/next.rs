@@ -1845,7 +1845,10 @@ impl NextView {
                     .replace(" wait on you", " wait")
                     .replace(" since your review", " since")
                     .replace("changes requested, pushed since", "pushed since review")
-                    .replace("changes requested, asked again", "review asked again");
+                    .replace("changes requested, asked again", "review asked again")
+                    // The short words of the standing (`follow::words`).
+                    .replace("main is red since it landed", "main red since")
+                    .replace("its CI on main fails", "main CI fails");
             }
         }
         parts
