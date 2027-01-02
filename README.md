@@ -98,6 +98,11 @@ check the archive's checksum, and mise its provenance too. The shell
 installer checks it where `sha256sum` is installed, and says so when it
 cannot. The PowerShell installer does not: it relies on HTTPS.
 
+**A browser download on macOS.** The binary has no Apple signature, so macOS
+blocks `gic` from an archive that you got with a browser. Homebrew, mise and the
+installer have no such block. Check the archive as above, then remove the mark:
+`xattr -d com.apple.quarantine gic`.
+
 **mise** waits 24 hours before it takes a new release. For one that is
 younger, add its version: `mise use -g github:git-console/git-console@0.1.1`.
 
