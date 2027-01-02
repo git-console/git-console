@@ -40,10 +40,13 @@ const HOUR_MS: i64 = crate::landed::HOUR_MS;
 /// How long a write waits for another gic that holds the file. The file
 /// is never on the render path: a short wait is no harm, and a longer
 /// one means the other gic is stuck.
-#[cfg(not(test))]
-const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
-#[cfg(test)]
-const BUSY_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
+pub(crate) const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// Tests hold the file to see what gic says then: they wait less.
+const OPEN_WAIT: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(200)
+} else {
+    BUSY_WAIT
+};
 
 /// The history file of `account` under `state_dir` (`Dirs::state`): keyed
 /// by the account's stable ID, never its login.
@@ -225,13 +228,22 @@ pub struct Newer {
 /// migrate it forward, and check that it is `account`'s. A file of a newer
 /// version is left as it is (`Err(Newer)` inside).
 pub fn open(path: &Path, account: &AccountId) -> Result<std::result::Result<Connection, Newer>> {
+    open_within(path, account, OPEN_WAIT)
+}
+
+/// `open`, with how long it waits for another gic.
+pub(crate) fn open_within(
+    path: &Path,
+    account: &AccountId,
+    wait: std::time::Duration,
+) -> Result<std::result::Result<Connection, Newer>> {
     let dir = path
         .parent()
         .ok_or_else(|| Error::Internal("the history file has no folder".into()))?;
     paths::ensure_private_dir(dir)?;
     crate::cache::create_private_file(path)?;
     let mut conn = Connection::open(path).map_err(|e| Error::cache("open the history file", e))?;
-    conn.busy_timeout(BUSY_WAIT)
+    conn.busy_timeout(wait)
         .map_err(|e| Error::cache("set the history file's busy wait", e))?;
     // Before any pragma: WAL mode alone changes a newer file's header.
     let at = user_version(&conn)?;
@@ -241,7 +253,7 @@ pub fn open(path: &Path, account: &AccountId) -> Result<std::result::Result<Conn
             known: VERSION,
         }));
     }
-    crate::cache::use_wal(&conn)
+    crate::cache::use_wal(&conn, wait)
         .map_err(|e| Error::cache("switch the history file to WAL mode", e))?;
     conn.execute_batch(
         "PRAGMA synchronous = NORMAL;

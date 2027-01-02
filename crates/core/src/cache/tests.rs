@@ -3262,7 +3262,10 @@ fn a_new_file_opens_many_times_at_once() {
             let owner = owner(1, "repo");
             start.wait();
             if which.is_multiple_of(2) {
-                let opened = crate::history_file::open(&history, &owner.account);
+                // The wait of the real program: a slow disk takes longer
+                // than the short one of tests.
+                let wait = crate::history_file::BUSY_WAIT;
+                let opened = crate::history_file::open_within(&history, &owner.account, wait);
                 return opened.map(|_| None);
             }
             open_file(&cache, &owner, Rebuild::Allowed).map(|(_, rebuilt)| rebuilt)

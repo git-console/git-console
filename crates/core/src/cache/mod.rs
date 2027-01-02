@@ -3197,15 +3197,16 @@ pub(super) fn wait_when_busy(conn: &mut Connection) -> rusqlite::Result<()> {
 /// Switch a file to WAL mode, which it then keeps. The first switch needs
 /// the whole file, and SQLite fails it at once when another process has the
 /// file open: it does not call the busy handler for it. Commands that start
-/// at the same time on a new computer all make the cache.
-pub(crate) fn use_wal(conn: &Connection) -> rusqlite::Result<()> {
+/// at the same time on a new computer all make the cache. It tries again for
+/// `wait`.
+pub(crate) fn use_wal(conn: &Connection, wait: std::time::Duration) -> rusqlite::Result<()> {
     let start = std::time::Instant::now();
     loop {
         let done = conn.execute_batch("PRAGMA journal_mode = WAL;");
         match &done {
             Err(e)
                 if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
-                    && start.elapsed() < BUSY_WAIT =>
+                    && start.elapsed() < wait =>
             {
                 std::thread::sleep(BUSY_LOOK);
             }
@@ -3228,7 +3229,7 @@ fn connect(path: &Path) -> Result<Connection> {
     create_private_file(path)?;
     let mut conn = Connection::open(path).map_err(|e| Error::cache("open", e))?;
     wait_when_busy(&mut conn).map_err(|e| Error::cache("set the busy wait", e))?;
-    use_wal(&conn).map_err(|e| Error::cache("switch to WAL mode", e))?;
+    use_wal(&conn, BUSY_WAIT).map_err(|e| Error::cache("switch to WAL mode", e))?;
     // `secure_delete`: a deleted row's text is overwritten, not left in
     // free pages; the cache holds private-repo text (NEX-83).
     conn.execute_batch(&format!(
