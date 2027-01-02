@@ -10,6 +10,12 @@ tool copies the matching section into the GitHub release notes.
 - Group names (`WAITING ON ME`, `CHECKS`, `Today`) have more contrast: 4.5:1 or
   better on every theme. Column heads stay as they were (#29).
 
+### Fixed
+- Landed links a commit to its pull request also where the project closes the
+  pull request and does not merge it, as curl, PyTorch, Apache Spark, Node.js,
+  OpenSSL, PHP and Go do. Every such change read as a direct push that skipped
+  review. Where the pull request is not certain, `pr` says `unknown`.
+
 ## 0.1.2 - 2027-01-02
 
 `gic sync` now also fills the queue, and a first sync of busy repos ends minutes

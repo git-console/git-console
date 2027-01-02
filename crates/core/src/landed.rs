@@ -3265,6 +3265,13 @@ pub const SEARCHED_AFTER: std::time::Duration = std::time::Duration::from_secs(2
 /// Commits that no event landed asked for in one sync: one query.
 pub const MISSED_PER_SYNC: usize = 24;
 
+/// How long a landing's PR is asked for again while it is not known (rule
+/// 121): the host closes a PR seconds after the push that lands it.
+pub const LINKS_AGAIN_FOR: Duration = Duration::from_secs(3600);
+
+/// Landings asked for again in one sync (rule 121): one request.
+pub const LINKS_PER_SYNC: usize = 24;
+
 /// Their PRs are asked for only after this time from the event above: an
 /// event can come late. And once more a day later: GitHub can link a PR to
 /// its merge commit hours after the merge (#506).
@@ -3409,6 +3416,9 @@ pub struct LandedWork {
     /// name and no count (rule 120), newest first, at most
     /// `ROLLUPS_PER_SYNC`.
     pub counts_due: Vec<String>,
+    /// Landings of the last `LINKS_AGAIN_FOR` whose PR is not known (rule
+    /// 121), newest first, at most `LINKS_PER_SYNC`.
+    pub links_due: Vec<String>,
 }
 
 /// Chain commits between two landings that no stored event landed (rule
@@ -3450,6 +3460,8 @@ pub struct RepoLanded {
     pub branch: Option<String>,
     pub commits: Vec<LandedCommit>,
     pub events: Vec<(String, EventState)>,
+    /// The PRs of stored landings that had none known (rule 121).
+    pub links: Vec<CommitPr>,
     /// What the host says of commits that no event landed (rule 119).
     pub missed: MissedRead,
     pub runs: Vec<WorkflowRun>,
@@ -3488,6 +3500,7 @@ impl RepoLanded {
             branch: None,
             commits: Vec::new(),
             events: Vec::new(),
+            links: Vec::new(),
             missed: MissedRead::default(),
             runs: Vec::new(),
             push: None,
@@ -5145,6 +5158,23 @@ async fn read_facts_steps<P: crate::provider::Provider>(
             ),
         }
         steps.mark("unread");
+    }
+    // Rule 121: the host may have closed the PR since.
+    if !work.links_due.is_empty()
+        && let Some(branch) = out.branch.as_deref()
+    {
+        match provider
+            .commit_prs(&work.node_id, branch, &work.links_due)
+            .await
+        {
+            Ok(links) => out.links = links,
+            Err(e) if e.stops_all() => return Err(e),
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "PRs of landings in repo {repo_db_id}: {}",
+                e.log_text()
+            ),
+        }
     }
     // The size of each merged PR, new landings first. The merged
     // lists do not carry it (up to 2 s more a page, NEX-162), and most
