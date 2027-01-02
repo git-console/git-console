@@ -753,7 +753,7 @@ const DEMO_HELP: &str = "The TUI on demo data: no token, no network, nothing sen
 
 Opens the TUI with a made-up organization and a made-up account (ana-oc), so you can try gic before you give it a token. The header says \"demo data\" on every screen.
 
-It needs no gh and no token, and it reads none. It opens no network connection and starts no other program. It does not read or write your config, cache, state, history or log, and it leaves no file behind. Every write key answers \"demo data: nothing is sent\". The update check is off. Only NO_COLOR and the terminal's own variables are read.
+It needs no gh and no token, and it reads none. It opens no network connection and starts no other program. It does not read or write your config, cache, state, history or log, and it leaves no file behind. A write opens its dialog and then answers \"demo data: nothing is sent\". The update check is off. Only NO_COLOR and the terminal's own variables are read.
 
 The demo holds one week of one organization: the review queue, `:next`, what landed, the CI board, activity, the issues with the PRs that fix them, and each open pull request with its diff and its history. api-gateway#4812 has threads, a failing check with its log, and a new version since your review. What the demo does not hold says \"this part is not in the demo\". `:search` finds only `lock`.
 

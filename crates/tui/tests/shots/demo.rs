@@ -703,12 +703,14 @@ fn the_demo_s_preview_keeps_a_time_on_one_row() {
     insta::assert_snapshot!("demo_list_120x35", screen);
 }
 
-/// A write key at 80x24: the mark stays beside the answer.
+/// A write's dialog at 80x24, and its `y`: the mark stays beside the
+/// answer.
 #[test]
-fn the_demo_s_refused_write_keeps_the_mark() {
+fn the_demo_s_write_asks_and_keeps_the_mark() {
     let mut live = Live::new(IconSet::Unicode, 80, 24);
     live.press(Enter);
-    insta::assert_snapshot!("demo_write_refused_80x24", live.press(Char('v')));
+    insta::assert_snapshot!("demo_write_asks_80x24", live.press(Char('c')));
+    insta::assert_snapshot!("demo_write_refused_80x24", live.press(Char('y')));
 }
 
 /// Every screen of the demo says "demo data" in its top line, at every
@@ -827,43 +829,66 @@ fn every_screen_of_the_demo_says_demo_data() {
     }
 }
 
-/// Read-only mode wins in the demo over everything: every write key
-/// says "demo data: nothing is sent", in the PR view, the diff and the
-/// bar, and the session is asked for no write, no prepare step and no
-/// editor, also after something turned read-only mode off.
+/// A write key opens its real dialog in the demo, so it can be learnt
+/// there, in the PR view, the diff and the bar. `y` says "demo data:
+/// nothing is sent", and the session is asked for no write and no
+/// editor, also after something turned read-only mode off. Esc leaves
+/// the dialog as everywhere.
 #[test]
-fn a_write_key_in_the_demo_sends_and_asks_nothing() {
+fn a_write_in_the_demo_asks_and_sends_nothing() {
     let mut live = Live::new(IconSet::Unicode, 120, 35);
     live.h.app.set_read_only(false);
     live.press(Enter);
-    let said = |screen: &str, key: &str| {
+    let asks = |screen: &str, what: &str| {
         assert!(
-            top_line(screen).contains(demo::NO_WRITE),
-            "{key} did not say it:\n{screen}"
+            screen.contains("confirm · demo data: nothing is sent"),
+            "no dialog:\n{screen}"
         );
+        assert!(screen.contains(what), "not {what:?}:\n{screen}");
     };
-    for key in ['v', 'c', 'm', 'x'] {
-        said(&live.press(Char(key)), &format!("{key} in the PR view"));
+    let said = |screen: &str| {
+        assert!(top_line(screen).contains(demo::NO_WRITE), "{screen}");
+        assert!(!screen.contains("confirm · "), "{screen}");
+    };
+    for (key, what) in [
+        ('v', "Approve "),
+        ('X', "Request changes on "),
+        ('c', "Comment on "),
+        ('x', "Close "),
+    ] {
+        asks(&live.press(Char(key)), what);
         assert!(live.h.app.take_edit().is_none(), "{key} opened an editor");
-        live.press(Esc);
-        live.press(Enter);
+        assert!(!live.press(Esc).contains("confirm · "));
+        asks(&live.press(Char(key)), what);
+        said(&live.press(Char('y')));
     }
+    // What GitHub refuses is refused here in the same words.
+    let blocked = live.press(Char('m'));
+    assert!(blocked.contains("nothing was sent"), "{blocked}");
+    assert!(blocked.contains("blocked: "), "{blocked}");
+    live.press(Esc);
     live.press(Char('d'));
-    said(&live.press(Char('v')), "v in the diff");
+    asks(&live.press(Char('v')), "Approve ");
+    live.press(Esc);
     // `a` on a thread offers reply and resolve: both are writes.
     live.press(Char('n'));
     live.press(Char('a'));
-    said(&live.press(Enter), "a reply in the diff");
+    asks(&live.press(Enter), demo::EXAMPLE_TEXT);
+    said(&live.press(Char('y')));
     let bar = live.run(&format!("pr approve {}/api-gateway#4812", world::ORG));
-    assert!(bar.contains(demo::NO_WRITE), "{bar}");
+    asks(&bar, "Approve ");
+    said(&live.press(Char('y')));
+    // My own PR that can merge.
+    let own = live.run(&format!("pr merge {}/billing#1212", world::ORG));
+    asks(&own, "quash");
+    said(&live.press(Char('y')));
     let writes: Vec<&Command> = live
         .asked
         .iter()
         .filter(|c| {
             matches!(
                 c,
-                Command::Prepare { .. }
-                    | Command::Write(_)
+                Command::Write(_)
                     | Command::PrepareViewed(_)
                     | Command::SendViewed(_)
                     | Command::PrepareRerun { .. }
@@ -877,6 +902,35 @@ fn a_write_key_in_the_demo_sends_and_asks_nothing() {
         .collect();
     assert!(writes.is_empty(), "{writes:?}");
     assert!(live.asked.iter().any(|c| matches!(c, Command::Open(_))));
+}
+
+/// Enter on a red branch of the CI board leads to the failing job's log,
+/// and the feed's own words lead to its branch events: a dead end in the
+/// demo reads as a dead end of the app.
+#[test]
+fn the_demo_s_feeds_answer_their_filters() {
+    let mut live = Live::new(IconSet::Unicode, 120, 35);
+    live.press(Char('M'));
+    let board = live.press(Char('j'));
+    assert!(board.contains("red since"), "{board}");
+    let landed = live.press(Enter);
+    assert!(landed.contains("Tighten CORS"), "{landed}");
+    assert!(!landed.contains(demo::NOT_HELD), "{landed}");
+    live.press(Char('C'));
+    let log = live.press(Enter);
+    assert!(top_line(&log).contains("› log"), "{log}");
+    assert!(!log.contains(demo::NOT_HELD), "{log}");
+    assert!(log.contains("FAILED"), "{log}");
+    let all = live.run(&format!("landed --repo {}/billing --since 7d", world::ORG));
+    assert!(
+        all.contains("billing") && !all.contains("api-gateway"),
+        "{all}"
+    );
+    let branches = live.run("activity --type branch");
+    assert!(branches.contains("branch"), "{branches}");
+    assert!(!branches.contains(demo::NOT_HELD), "{branches}");
+    let nowhere = live.run("landed --repo nobody/nothing");
+    assert!(nowhere.contains(demo::NOT_HELD), "{nowhere}");
 }
 
 /// #994: the demo reads its world again every 15 s, and nothing in it

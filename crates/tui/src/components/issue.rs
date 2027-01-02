@@ -901,7 +901,7 @@ impl IssueView {
         for (n, at) in self.fix_order().into_iter().enumerate() {
             let pr = &fixes.prs[at];
             let state = FixState::of(pr);
-            let (g, style) = fix_glyph(state, t);
+            let (g, style) = fix_glyph(state, pr, t);
             let reference = if pr.repo.db_id == r.repo.db_id {
                 format!("#{}", pr.number)
             } else {
@@ -2346,7 +2346,7 @@ impl Component for IssueView {
             .enumerate()
             .map(|(row, at)| {
                 let pr = &fixes.prs[*at];
-                let (g, style) = fix_glyph(FixState::of(pr), t);
+                let (g, style) = fix_glyph(FixState::of(pr), pr, t);
                 let title = pr.title.as_deref().map(clean).unwrap_or_default();
                 let words = fit(
                     &format!(" #{} {title}", pr.number),

@@ -346,6 +346,73 @@ pub fn is_boolean(query: &str) -> bool {
     query.contains('(') || query.split_whitespace().any(|w| w == "OR")
 }
 
+/// `query` as `ISSUE_ADVANCED` needs it. GitHub's basic search reads
+/// `repo:a repo:b` as either repo. The advanced search reads it as both,
+/// which nothing matches: 0 rows and no error, where the basic search
+/// finds 882 (tested 2027-01-02; the sum of 25 repos holds too). gh
+/// groups such terms with `OR`, and so does this. Only for what an item
+/// has one of, so that "both" can never be meant: its repo, its author,
+/// a PR's CI status. Terms in parentheses, in quotes, excluded (`-`,
+/// `NOT`) or joined by `OR` or `AND` stay as the user wrote them.
+pub fn advanced(query: &str) -> String {
+    let words = top_words(query);
+    if words.iter().any(|w| matches!(*w, "OR" | "AND")) {
+        return query.to_owned();
+    }
+    let is_pr = (words.iter())
+        .any(|w| w.eq_ignore_ascii_case("is:pr") || w.eq_ignore_ascii_case("type:pr"));
+    // The group of each word: words of one group go together.
+    let group = |i: usize| {
+        let (name, value) = words[i].split_once(':')?;
+        if value.is_empty() || (i > 0 && words[i - 1] == "NOT") {
+            return None;
+        }
+        match name.to_ascii_lowercase().as_str() {
+            "repo" | "org" | "user" => Some("place"),
+            "author" => Some("author"),
+            "status" if is_pr => Some("status"),
+            _ => None,
+        }
+    };
+    let mut out: Vec<String> = Vec::with_capacity(words.len());
+    for (i, word) in words.iter().enumerate() {
+        let Some(g) = group(i) else {
+            out.push((*word).to_owned());
+            continue;
+        };
+        let same: Vec<usize> = (0..words.len()).filter(|j| group(*j) == Some(g)).collect();
+        if same.len() == 1 {
+            out.push((*word).to_owned());
+        } else if same[0] == i {
+            let any: Vec<&str> = same.iter().map(|j| words[*j]).collect();
+            out.push(format!("({})", any.join(" OR ")));
+        }
+    }
+    out.join(" ")
+}
+
+/// The words of a query outside parentheses and quotes. A part in
+/// parentheses, or with a quoted value, is one word.
+fn top_words(query: &str) -> Vec<&str> {
+    let (mut words, mut start) = (Vec::new(), None);
+    let (mut depth, mut quoted) = (0_usize, false);
+    for (i, c) in query.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '(' if !quoted => depth += 1,
+            ')' if !quoted => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if c.is_whitespace() && depth == 0 && !quoted {
+            words.extend(start.take().map(|s| &query[s..i]));
+        } else {
+            start.get_or_insert(i);
+        }
+    }
+    words.extend(start.map(|s| &query[s..]));
+    words
+}
+
 /// Convert one search page. Nodes that are not pull requests are skipped.
 /// PRs by node ID with the list's fields (NEX-92). GitHub fails a whole
 /// batch when one PR is gone: such a batch is read in halves, and a PR it

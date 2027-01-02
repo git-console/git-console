@@ -1064,7 +1064,7 @@ impl ActivityView {
         if f.hidden > 0 {
             notes.push(Span::styled(
                 format!(
-                    "{} hidden (--type branch)",
+                    "{} hidden · :activity --type branch",
                     count(f.hidden, "branch event", "branch events")
                 ),
                 t.muted,
@@ -2815,7 +2815,7 @@ impl Component for ActivityView {
         }
         if self.rows.is_empty() {
             let query = self.query.as_ref().map_or("", FilterLine::text);
-            let line = form::no_match("event", query, "", &[], ctx.theme);
+            let line = form::no_match_here("event", query, "", &[], ctx.theme);
             form::draw(frame, body, vec![line]);
             return;
         }
