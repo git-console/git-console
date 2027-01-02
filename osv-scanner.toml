@@ -1,0 +1,8 @@
+# OSV-Scanner, which OpenSSF Scorecard runs for its "Vulnerabilities"
+# check. `deny.toml` is the gate in CI: keep this list equal to its
+# `ignore` list, with the same reasons.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2025-0141"
+effectiveUntil = 2027-03-27
+reason = "bincode is unmaintained, with no known fault. syntect reads only data built into the binary with it, never host data (ADR 0022)."
