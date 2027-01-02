@@ -36828,6 +36828,33 @@ async fn merged_slices_grow_one_window_and_old_reads_change_nothing() {
     let view = c.xray_path(ask, now + 1).await.unwrap();
     assert_eq!(view.kind, Some((PathKind::File, now)));
     assert_eq!(view.owners_at_ms, Some(now + 1));
+    // Two reads at the same time: the one that started first ends last.
+    // Its path keeps its kind, and the newer facts stay. A kind of another
+    // branch, or older than the stored one, does not count.
+    let folder = |branch: &str| Facts {
+        kind: PathKind::Folder,
+        ..facts(branch)
+    };
+    for (path, read) in [
+        ("c", folder("main")),
+        ("d", folder("dev")),
+        ("b.rs", folder("main")),
+    ] {
+        assert!(!c.record_path_facts(path.into(), read, now).await.unwrap());
+    }
+    for (path, want) in [
+        ("c", Some((PathKind::Folder, now))),
+        ("d", None),
+        ("b.rs", Some((PathKind::File, now + 1))),
+    ] {
+        let ask = crate::xray::path::Ask::new("o/r", path, None).unwrap();
+        let view = c.xray_path(ask, now + 1).await.unwrap();
+        assert_eq!(
+            (view.kind, view.owners_at_ms),
+            (want, Some(now + 1)),
+            "{path}"
+        );
+    }
     // A new default branch: the old branch's PRs and window go.
     assert!(
         c.record_path_facts("a.rs".into(), facts("trunk"), now + 2)
