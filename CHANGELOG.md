@@ -6,6 +6,16 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Fixed
+- A change that was taken back reads as reverted also when the revert names only
+  the pull request ("Reverts #12"), or nothing but its title. Before, the first
+  was not known, and the second showed the change as released.
+
+## 0.1.1 - 2027-01-02
+
+A section that names several repos is no longer empty. A list that was never
+read says so. An agent can be kept away from text by people outside a repo.
+
 ### Added
 - `gic mcp --trusted-only`: the agent gets no titles, descriptions, comments,
   commit messages or logs by people outside a repo. Each answer says what was
@@ -25,9 +35,10 @@ tool copies the matching section into the GitHub release notes.
   none. The title of the x-ray keeps its margin when it wraps.
 
 ### Fixed
-- A change that was taken back reads as reverted also when the revert names only
-  the pull request ("Reverts #12"), or nothing but its title. Before, the first
-  was not known, and the second showed the change as released.
+- `gic next`, `gic pr list`, `gic issue list` and `gic issue triage` exit with 4
+  and say what to run when GitHub was never read for that list. Before, they
+  printed no rows with exit 0, which a script or an agent reads as "nothing
+  waits".
 - A section or an issue tab that names several repos, organizations or authors
   (`repo:cli/cli repo:astral-sh/uv`) lists the items of all of them. Before, it
   was empty, also after `gic config import-gh-dash`.
