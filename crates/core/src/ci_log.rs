@@ -138,7 +138,12 @@ impl LogRows {
                 }
                 (Kind::Group, r)
             } else if rest.starts_with("##[endgroup]") {
-                shows_run = false;
+                // The script of the step is not its output.
+                if shows_run {
+                    errors.truncate(step);
+                    weights.truncate(step);
+                    shows_run = false;
+                }
                 continue;
             } else if let Some(r) = rest.strip_prefix("##[error]") {
                 (Kind::Error, r)
@@ -153,8 +158,7 @@ impl LogRows {
             let weight = match kind {
                 Kind::Error if text.starts_with(EXIT_CODE) => Some(Weight::ExitCode),
                 Kind::Error => Some(Weight::Error),
-                // The step's own script is not its output.
-                Kind::Plain if !shows_run => says_failed(&text),
+                Kind::Plain => says_failed(&text),
                 _ => None,
             };
             failed |= kind == Kind::Error;
@@ -353,7 +357,7 @@ fn test_failed(line: &str, t: &str) -> bool {
     }
     match numbered(t) {
         // Mocha: `2 failing`.
-        Some((' ', rest)) if rest == "failing" => return true,
+        Some((' ', "failing")) => return true,
         // ExUnit, and Playwright at the end.
         Some((')', rest)) => {
             return rest.starts_with(" test ") || (rest.starts_with(" [") && rest.contains(" › "));
