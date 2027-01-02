@@ -9,6 +9,9 @@ limit on big repos (HTTP 502 on zephyr; 6–9 s on pytorch and cli/cli);
 25 took about 5 s. A page of 25 costs 1 point, so 100 PRs cost 4 points
 instead of 2. A page that still times out is read again with half as
 many PRs (down to 6), never sent again unchanged.
+Amended 2027-01-02: the size grows back after four good pages (then
+eight, and so on, where full pages keep failing). Before, one slow page
+made all later pages small: 1,000 PRs of rust-lang/rust took 3 min 50 s.
 
 ## Context
 ADR 0007 used REST Search for the review queue and a GraphQL batch for

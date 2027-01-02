@@ -7100,7 +7100,8 @@ mod query_timeouts {
     }
 
     /// Pages of 25; a page that times out is read again from the same
-    /// cursor with half as many PRs, and later pages keep that size.
+    /// cursor with half as many PRs, and the next pages keep that size
+    /// (`page_size` has the rule of when it grows back).
     #[tokio::test]
     async fn a_page_that_times_out_is_read_again_smaller() {
         let (server, gh) = slow_setup().await;
@@ -7150,7 +7151,8 @@ mod query_timeouts {
     }
 
     /// NEX-169: a small first page that times out is read again at the
-    /// smallest size, from the same cursor, and later pages keep it.
+    /// smallest size, from the same cursor. Later pages halve from their
+    /// own size: 10 once made every page 6.
     #[tokio::test]
     async fn a_small_first_page_that_times_out_is_read_again_smaller() {
         let (server, gh) = slow_setup().await;
@@ -7172,7 +7174,8 @@ mod query_timeouts {
             .await;
         let mock3 = server
             .mock_async(|when, then| {
-                when.method("POST").json_body_includes(asked(6, Some("c1")));
+                when.method("POST")
+                    .json_body_includes(asked(12, Some("c1")));
                 then.status(200)
                     .json_body(page(2, vec![pr_node(2, json!({}))], None));
             })

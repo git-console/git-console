@@ -27,6 +27,7 @@ pub mod landed;
 pub mod links;
 mod notices;
 mod oid;
+mod page_size;
 pub mod paths;
 pub mod reverts;
 pub mod review_since;
@@ -1170,31 +1171,23 @@ impl Provider for GitHub {
         // PRs an organization kept from the token (NEX-63): the rest stay.
         let mut denied: Vec<access::Denied> = Vec::new();
         let mut hidden_rows = 0_u64;
-        // Enough pages for GitHub's cap at the smallest page size.
-        let max_pages = search::RESULT_CAP.div_ceil(search::MIN_PAGE_SIZE);
-        let mut size = search::PAGE_SIZE;
         let mut pages = 0_u64;
         // A smaller first page comes sooner (NEX-169); one more page at most.
-        let mut first_page = paging
-            .first
-            .map(|n| n.clamp(search::MIN_PAGE_SIZE, search::PAGE_SIZE));
-        for _ in 0..=max_pages {
-            let first = first_page.map_or(size, |n| n.min(size));
+        let mut size = page_size::PageSize::new(search::PAGE_SIZE, paging.first);
+        for _ in 0..page_size::MAX_REQUESTS {
             // A page GitHub stopped for asking too much: the same cursor,
-            // half as many PRs, and that size from then on (NEX-99).
-            let answer = match self.search_page(query, first, &after).await {
-                Err(e) if client::asked_too_much(&e) && first > search::MIN_PAGE_SIZE => {
-                    size = (first / 2).max(search::MIN_PAGE_SIZE);
-                    first_page = None;
+            // half as many PRs (NEX-99).
+            let answer = match self.search_page(query, size.ask(), &after).await {
+                Err(e) if client::asked_too_much(&e) && size.too_much() => {
                     tracing::warn!(
-                        first = size,
+                        first = size.ask(),
                         "search page asked too much; reading fewer PRs per page"
                     );
                     continue;
                 }
                 other => other?,
             };
-            first_page = None;
+            size.answered();
             denied.extend(answer.denied);
             let page = answer.data.search;
             hidden_rows =
