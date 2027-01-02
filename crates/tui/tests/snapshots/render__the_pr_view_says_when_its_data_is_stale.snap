@@ -25,4 +25,4 @@ expression: old
 "   ? deploy-preview  not known  CI  1m ago          (COMPLETED/SOMETHING_NEW)   "
 "                                                                                "
 " REVIEWS                                                                        "
-" j/k scroll · : command · r sync · d diff · Q queue · esc back · ? all keys     "
+" j/k scroll · : command · r sync · v approve · d diff · esc back · ? all keys   "

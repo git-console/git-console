@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
 " gic · #4812 > diff                                               synced 2m ago "
-" commit 1/3 aaaaaaa Hold the lock only for the swap · mkoenig · 3h ago · 1 file "
+" commit 1/3 aaaaaaa Hold the lock only for the swap · mkoenig · 3h ago · 1 file~"
 "- M src/session.rs  +1 -1 · file 1/1 -------------------------------------------"
 "       ~ 82 unchanged lines · lines 83-84 · impl Session {                      "
 "| 83 83       let token = cache.get();                                          "

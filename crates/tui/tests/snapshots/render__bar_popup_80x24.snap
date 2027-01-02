@@ -10,7 +10,7 @@ expression: screen
 " ✓│   open                                                             enter │h "
 " ✓│   sync                                                                 r │h "
 " !│   filter                                                               / │h "
-" -│   section                                                        tab/1-9 │d "
+" -│   tabs                                                           tab/1-4 │d "
 " ?│   open in browser                                                      o │w "
 "  │   checks                                                               C │  "
 "  │   diff                                                                 d │  "

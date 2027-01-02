@@ -130,10 +130,10 @@ const KEYS: &[Entry] = &[
             Key::char('9'),
         ],
         hint: "tab/1-9",
-        label: "section",
+        label: "tabs",
         priority: 4,
         group: Group::Navigate,
-        short: "section",
+        short: "tabs",
     },
     Entry {
         keys: &[Key::char('o')],
@@ -197,6 +197,9 @@ const KEYS: &[Entry] = &[
     crate::keys::SCROLL_PREVIEW,
     crate::keys::XRAY,
 ];
+
+/// `KEYS` for each number of tabs.
+static BY_TABS: crate::keys::ByTabs<{ KEYS.len() }> = crate::keys::by_tabs(KEYS, SECTION);
 
 const OPEN: usize = 0;
 const MOVE: usize = 1;
@@ -1746,7 +1749,7 @@ impl Component for PrListView {
     }
 
     fn keymap(&self) -> &'static [Entry] {
-        KEYS
+        crate::keys::for_tabs(&BY_TABS, self.sections.len())
     }
 
     fn available(&self, index: usize) -> bool {
@@ -2048,7 +2051,9 @@ impl Component for PrListView {
                 .map(|l| format!(" in scope {l}"))
                 .unwrap_or_default();
             let mut lines = vec![match query {
-                Some(q) => form::no_match("PR", q, &within, &[("f", "picks values that match")], t),
+                Some(q) => {
+                    form::no_match_here("PR", q, &within, &[("f", "picks values that match")], t)
+                }
                 None if within.is_empty() => form::says("No PR to show", &[], t),
                 None => form::says(&format!("No PR{within}"), &[], t),
             }];
