@@ -31,6 +31,8 @@ tool copies the matching section into the GitHub release notes.
   better on every theme. Column heads stay as they were (#29).
 
 ### Fixed
+- Commands that start at the same time on a new computer no longer fail with
+  "database is locked", as the first commands of an agent did.
 - An account with no pull request sees what it can do. Landed and the CI board
   said "not read yet", although there was no repository to read.
 - A debug build (`cargo run`) no longer ends with "overflowed its stack" at the

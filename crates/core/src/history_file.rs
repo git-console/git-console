@@ -241,9 +241,10 @@ pub fn open(path: &Path, account: &AccountId) -> Result<std::result::Result<Conn
             known: VERSION,
         }));
     }
+    crate::cache::use_wal(&conn)
+        .map_err(|e| Error::cache("switch the history file to WAL mode", e))?;
     conn.execute_batch(
-        "PRAGMA journal_mode = WAL;
-         PRAGMA synchronous = NORMAL;
+        "PRAGMA synchronous = NORMAL;
          PRAGMA secure_delete = ON;",
     )
     .map_err(|e| Error::cache("set the history file's pragmas", e))?;

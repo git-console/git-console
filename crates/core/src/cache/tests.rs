@@ -3246,6 +3246,41 @@ fn a_write_waits_out_another_processs_long_write() {
     }
 }
 
+/// Commands that start at the same time on a new computer, as an agent's
+/// do, all make the cache: each opens it, and none finds it locked. The
+/// history file opens in the same way.
+#[test]
+fn a_new_file_opens_many_times_at_once() {
+    let dir = Dir::new("new-at-once");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let mut failed = Vec::new();
+    for round in 0..8 {
+        let start = std::sync::Barrier::new(6);
+        let cache = dir.0.join(format!("{round}.db"));
+        let history = dir.0.join(format!("{round}-history.db"));
+        let open = |which: usize| {
+            let owner = owner(1, "repo");
+            start.wait();
+            if which.is_multiple_of(2) {
+                let opened = crate::history_file::open(&history, &owner.account);
+                return opened.map(|_| None);
+            }
+            open_file(&cache, &owner, Rebuild::Allowed).map(|(_, rebuilt)| rebuilt)
+        };
+        std::thread::scope(|s| {
+            let open = &open;
+            let all: Vec<_> = (0..6).map(|i| s.spawn(move || open(i))).collect();
+            for (i, opened) in all.into_iter().enumerate() {
+                match opened.join().unwrap() {
+                    Ok(None) => {}
+                    other => failed.push(format!("{i}: {other:?}")),
+                }
+            }
+        });
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// #781: a sync copies the WAL into the file before it truncates it, which
 /// takes the write lock: here while the truncation waits for this
 /// process's read that runs.
