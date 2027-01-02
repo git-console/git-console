@@ -28,6 +28,10 @@ tool copies the matching section into the GitHub release notes.
   open their real dialog, so you can learn them. `y` sends nothing, and says so.
 - `o` in the diff opens GitHub at the line on screen, not at the top of the
   page. `y` there also copies a link to that line.
+- `gic sync` also reads what `gic next` shows, so one command fills the cache for
+  a script or an agent. Its records have a new one, `queue`.
+- The first `gic sync` of very busy repos ends minutes sooner: the next sync
+  reads the older events, and the output says for how many repos.
 
 ### Fixed
 - Following and Shipped say `ready to merge` and since when, as the queue does.
