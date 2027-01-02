@@ -1,0 +1,57 @@
+{
+  "data": {
+    "node": {
+      "nameWithOwner": "jj-vcs/jj",
+      "defaultBranchRef": {
+        "name": "main"
+      },
+      "n0": {
+        "merged": true,
+        "mergedAt": "2027-01-01T02:33:17Z",
+        "baseRefName": "main",
+        "commits": {
+          "totalCount": 2
+        },
+        "mergeCommit": {
+          "oid": "88872fbbf8ab1c4e5f3b708a4684edd82326741c",
+          "messageHeadline": "templater: switch cache of tracking ahead/behind counts to async Once…",
+          "messageBody": "…Cell\n\nSince the CLI crate already depends on tokio, this patch reuses tokio's OnceCell\nrather than reimplementing it with an async Mutex and a sync OnceCell.",
+          "associatedPullRequests": {
+            "nodes": [
+              {
+                "number": 11042
+              }
+            ]
+          },
+          "parents": {
+            "totalCount": 1,
+            "nodes": [
+              {
+                "associatedPullRequests": {
+                  "nodes": [
+                    {
+                      "number": 11042
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "extensions": {
+    "warnings": [
+      {
+        "type": "DEPRECATION",
+        "message": "The id MDEwOlJlcG9zaXRvcnkzMjI0ODQ3MDA= is deprecated. Update your cache to use the next_global_id from the data payload.",
+        "data": {
+          "legacy_global_id": "MDEwOlJlcG9zaXRvcnkzMjI0ODQ3MDA=",
+          "next_global_id": "R_kgDOEzi53A"
+        },
+        "link": "https://docs.github.com"
+      }
+    ]
+  }
+}

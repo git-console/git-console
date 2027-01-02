@@ -1,0 +1,91 @@
+{
+  "data": {
+    "node": {
+      "nameWithOwner": "home-assistant/core",
+      "defaultBranchRef": {
+        "name": "dev"
+      },
+      "n0": {
+        "merged": true,
+        "mergedAt": "2026-12-19T11:59:56Z",
+        "baseRefName": "dev",
+        "commits": {
+          "totalCount": 2
+        },
+        "mergeCommit": {
+          "oid": "2e5207af66698fef6e741b95895eff2f04323808",
+          "messageHeadline": "Add unique_id and translation_key to the sun entity (#197523)",
+          "messageBody": "",
+          "associatedPullRequests": {
+            "nodes": [
+              {
+                "number": 197523
+              }
+            ]
+          },
+          "parents": {
+            "totalCount": 1,
+            "nodes": [
+              {
+                "associatedPullRequests": {
+                  "nodes": [
+                    {
+                      "number": 198890
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "n1": {
+        "merged": true,
+        "mergedAt": "2026-12-14T20:21:32Z",
+        "baseRefName": "dev",
+        "commits": {
+          "totalCount": 3
+        },
+        "mergeCommit": {
+          "oid": "9508b3f9975afda0b6b6932c98d4c77bfbc6bee9",
+          "messageHeadline": "Remove QR Code integration (#197618)",
+          "messageBody": "",
+          "associatedPullRequests": {
+            "nodes": [
+              {
+                "number": 197618
+              }
+            ]
+          },
+          "parents": {
+            "totalCount": 1,
+            "nodes": [
+              {
+                "associatedPullRequests": {
+                  "nodes": [
+                    {
+                      "number": 198186
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "extensions": {
+    "warnings": [
+      {
+        "type": "DEPRECATION",
+        "message": "The id MDEwOlJlcG9zaXRvcnkxMjg4ODk5Mw== is deprecated. Update your cache to use the next_global_id from the data payload.",
+        "data": {
+          "legacy_global_id": "MDEwOlJlcG9zaXRvcnkxMjg4ODk5Mw==",
+          "next_global_id": "R_kgDOAMSroQ"
+        },
+        "link": "https://docs.github.com"
+      }
+    ]
+  }
+}
