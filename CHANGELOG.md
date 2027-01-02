@@ -30,6 +30,8 @@ tool copies the matching section into the GitHub release notes.
   page. `y` there also copies a link to that line.
 
 ### Fixed
+- Following and Shipped say `ready to merge` and since when, as the queue does.
+  They said `approved, not merged yet` with `?` for the time.
 - The log shows the whole error when it is wider than the screen. At 80 columns
   the file and the line were cut off.
 - The queue at 80 columns says why a pull request waits, such as `3 commits

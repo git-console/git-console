@@ -32,6 +32,7 @@ use ratatui::widgets::Paragraph;
 use super::columns::{self, Col, Grid, Repos, TITLE_GOOD, TITLE_MIN};
 use super::facets;
 use super::filter_line::{self, FilterLine};
+use super::follow::ReadyPrs;
 use super::following::{self, Following};
 use super::form;
 use super::landed::TITLE_CAP;
@@ -754,6 +755,8 @@ pub struct NextView {
     followed: Option<Following>,
     /// My PRs of a window (NEX-440), shown with Following.
     shipped: Shipped,
+    /// My PRs that are ready to merge, for both of these tabs.
+    ready: Arc<ReadyPrs>,
     /// `:shipped` came before what is followed: its tab opens with it.
     shipped_wanted: bool,
     /// The local time zone (ADR 0020), for the Following tab (#669).
@@ -1159,6 +1162,7 @@ impl NextView {
             by_f: false,
             followed: None,
             shipped: Shipped::default(),
+            ready: Arc::default(),
             shipped_wanted: false,
             tz: jiff::tz::TimeZone::UTC,
             places: Places::default(),
@@ -3288,6 +3292,11 @@ impl Component for NextView {
                 .filter(|r| r.reasons.contains(&Reason::ReviewRequested));
             let known: Vec<i64> = asks.clone().filter_map(NextRow::asked_at_ms).collect();
             self.asks = (asks.count(), known.len(), known.into_iter().min());
+            self.ready = Arc::new(ReadyPrs::of(shown.queue.rows.iter().chain(&shown.snoozed)));
+            if let Some(f) = &mut self.followed {
+                f.set_ready(Arc::clone(&self.ready));
+            }
+            self.shipped.set_ready(Arc::clone(&self.ready));
             self.shown = Some(Arc::clone(shown));
             self.measured = None;
             self.syncing = *syncing;
@@ -3298,7 +3307,8 @@ impl Component for NextView {
             match &mut self.followed {
                 Some(f) => f.set(Arc::clone(view)),
                 None => {
-                    let f = Following::new(Arc::clone(view), &self.scope);
+                    let mut f = Following::new(Arc::clone(view), &self.scope);
+                    f.set_ready(Arc::clone(&self.ready));
                     self.followed = Some(f.with_zone(self.tz.clone()));
                 }
             }

@@ -598,7 +598,7 @@ fn the_demo_s_open_prs_stand_the_same_on_both_tabs() {
     let following = l.press(Char('F'));
     let shipped = l.press(Char('4'));
     for (pr, says) in [
-        ("billing#1212", "approved, not merged yet"),
+        ("billing#1212", "ready to merge"),
         ("api-gateway#4815", "in review"),
     ] {
         for screen in [&following, &shipped] {
@@ -625,7 +625,7 @@ fn the_demo_s_open_prs_stand_the_same_on_both_tabs() {
         ("web-app#9935", "3h"),
         ("api-gateway#4815", "1d"),
         ("infra#318", "4m"),
-        ("billing#1212", "?"),
+        ("billing#1212", "1h"),
     ];
     for (pr, time) in mine {
         assert_eq!(
@@ -931,6 +931,24 @@ fn the_demo_s_feeds_answer_their_filters() {
     assert!(!branches.contains(demo::NOT_HELD), "{branches}");
     let nowhere = live.run("landed --repo nobody/nothing");
     assert!(nowhere.contains(demo::NOT_HELD), "{nowhere}");
+}
+
+/// One PR that is ready to merge: the queue, Following and Shipped say it
+/// with the same words and the same time. Two of them said `?` and `open`.
+#[test]
+fn a_ready_pr_has_one_time_on_every_tab() {
+    let start = gic_core::config::Start::Queue;
+    let mut live = Live::starting(start, IconSet::Unicode, 120, 50);
+    let mut seen = vec![live.h.screen(120, 50)];
+    seen.extend(['3', '4'].map(|tab| live.press(Char(tab))));
+    for screen in seen {
+        let row = (screen.lines())
+            .find(|l| l.contains("billing#1212"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        let words: Vec<&str> = row.split_whitespace().collect();
+        let words = words.join(" ");
+        assert!(words.contains("ready to merge 1h"), "{screen}");
+    }
 }
 
 /// Two first-time readers could not get from a failing check to its

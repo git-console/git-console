@@ -20,7 +20,7 @@ use ratatui::widgets::Paragraph;
 
 use super::columns::{self, Repos};
 use super::filter_line::{self, FilterLine};
-use super::follow::{self, Approval, CELLS};
+use super::follow::{self, Approval, CELLS, ReadyPrs};
 use super::preview::{self, Below};
 use super::rows::{Gone, Kind, Rows};
 use super::status::ViewAge;
@@ -149,24 +149,25 @@ fn fix_name(row: &FollowedRow) -> Option<String> {
 /// its merge (NEX-449), from the PR's own stored row, which the standing
 /// rests on too. Never from the read of an issue's closing PRs: that one
 /// can be older, or newer, than the standing beside it. No detail is read
-/// here, so a row never says that GitHub can merge it.
-fn approval(row: &FollowedRow) -> Approval {
+/// here: that GitHub can merge it, and since when, comes from the queue.
+fn approval(row: &FollowedRow, ready: &ReadyPrs, now_ms: i64) -> (Approval, Option<i64>) {
     let pr = match &row.what {
         What::Pr(_, pr) => pr,
         What::Issue(..) => &row.fix_row,
     };
-    (pr.as_deref()).map_or(Approval::None, |pr| follow::approval(pr, None))
+    ready.approval(pr.as_deref(), now_ms)
 }
 
 /// Since when the row is where its words say. `None`: not known.
-fn since(row: &FollowedRow, now_ms: i64) -> Option<i64> {
-    follow::since(row.standing.as_ref(), approval(row), now_ms)
+fn since(row: &FollowedRow, ready: &ReadyPrs, now_ms: i64) -> Option<i64> {
+    follow::since(row.standing.as_ref(), approval(row, ready, now_ms), now_ms)
 }
 
 /// Where a row is now, in words that fit `cols`. An issue names its fix;
 /// with none, its own state, or why no fix is known.
-fn words(row: &FollowedRow, cols: usize, now_ms: i64, t: &Theme) -> String {
-    let of = |cols| follow::words(row.standing.as_ref(), approval(row), cols, now_ms, t);
+fn words(row: &FollowedRow, ready: &ReadyPrs, cols: usize, now_ms: i64, t: &Theme) -> String {
+    let (approval, _) = approval(row, ready, now_ms);
+    let of = |cols| follow::words(row.standing.as_ref(), approval, cols, now_ms, t);
     let What::Issue(_, issue) = &row.what else {
         return of(cols);
     };
@@ -410,6 +411,8 @@ pub struct Following {
     /// Rows that a read put off track, not chosen since.
     marks: HashSet<Key>,
     repos: Repos,
+    /// What the queue knows to be ready to merge.
+    ready: Arc<ReadyPrs>,
     /// The widest reference, words and title; measured at the first frame after a
     /// change.
     widest: Cell<Option<(usize, usize, usize)>>,
@@ -432,6 +435,7 @@ impl Following {
             list: Rows::default(),
             marks: HashSet::new(),
             repos: Repos::default(),
+            ready: Arc::default(),
             widest: Cell::new(None),
             tz: jiff::tz::TimeZone::UTC,
         };
@@ -464,6 +468,12 @@ impl Following {
         self.marks.retain(|k| new.contains(k));
         self.view = view;
         self.rebuild(Gone::Place);
+    }
+
+    /// A new queue: the words and the times of PRs that are ready.
+    pub fn set_ready(&mut self, ready: Arc<ReadyPrs>) {
+        self.ready = ready;
+        self.widest.set(None);
     }
 
     pub fn set_scope(&mut self, scope: &Active) {
@@ -754,7 +764,7 @@ impl Following {
         let mut lines = preview::padded(&name, w.whole);
         lines.push(Line::raw(""));
         let mut path = cells(row, ctx.now_ms, t).unwrap_or_default();
-        let said = words(row, usize::MAX, ctx.now_ms, t);
+        let said = words(row, &self.ready, usize::MAX, ctx.now_ms, t);
         if !path.is_empty() {
             path.push(Span::raw("  "));
         }
@@ -768,7 +778,10 @@ impl Following {
         // With no standing, an issue's row rests on its read of the
         // closing PRs (#900).
         let as_of = standing.map_or_else(|| row.fixes_as_of(), |s| s.as_of_ms);
-        let came = match since(row, ctx.now_ms) {
+        // An approved PR: its standing says when it came to review, and the
+        // queue since when it is ready.
+        let at = since(row, &self.ready, ctx.now_ms);
+        let came = match at {
             Some(_) => "since",
             None => "in review since",
         };
@@ -781,7 +794,7 @@ impl Following {
             Some(row_ms) => ViewAge::new(ctx.now_ms, row_ms).of(at),
             None => Some(format!("as of {}", ago(ctx.now_ms, at))),
         });
-        let since = standing.and_then(|s| s.since_ms);
+        let since = at.or_else(|| standing.and_then(|s| s.since_ms));
         let since = since.map(|at| format!("{came} {}", ago(ctx.now_ms, at)));
         let when: Vec<String> = since.into_iter().chain(as_of).collect();
         if !when.is_empty() {
@@ -805,7 +818,8 @@ impl Following {
         for r in rows {
             let reference = columns::cells(self.repos.shown(&r.repo)) + columns::number(r.number());
             w.0 = w.0.max(reference);
-            w.1 = w.1.max(width(&words(r, usize::MAX, now_ms, t)));
+            w.1 =
+                w.1.max(width(&words(r, &self.ready, usize::MAX, now_ms, t)));
             let title = r.title().map_or(0, columns::cells);
             w.2 = w.2.max(width(kind_mark(r)) + title);
         }
@@ -937,10 +951,10 @@ impl Following {
             spans.push(Span::raw(" ".repeat(GAP)));
         }
         spans.extend(cells(row, now_ms, t).unwrap_or_else(|| vec![Span::raw(" ".repeat(CELLS))]));
-        let said = words(row, c.words, now_ms, t);
+        let said = words(row, &self.ready, c.words, now_ms, t);
         // A time that no stored fact says is not known, never a blank.
         // A row with no path has no such time.
-        let since = match since(row, now_ms) {
+        let since = match since(row, &self.ready, now_ms) {
             Some(at) => ago(now_ms, at),
             None if row.has_path() => "?".to_owned(),
             None => String::new(),
@@ -1619,7 +1633,7 @@ mod tests {
     #[test]
     fn an_issue_says_its_fix() {
         let t = Theme::new(IconSet::Unicode, false);
-        let said = |row: &FollowedRow, cols| words(row, cols, NOW, &t);
+        let said = |row: &FollowedRow, cols| words(row, &ReadyPrs::default(), cols, NOW, &t);
         let queue = || at(Stage::Queue, Track::On, MIN);
         let one = || fix("org/api-gateway", 4812, PrState::Open);
         let row = issue(1, fixes(vec![one()], 1), None, queue());
@@ -1691,12 +1705,126 @@ mod tests {
         }
     }
 
+    /// The row of a PR with one approval, GitHub's `decision`, and as many
+    /// approvals by bots as `bots`.
+    fn details(decision: gic_proto::ReviewDecision, bots: u64) -> gic_core::cache::PrDetailsView {
+        use gic_core::review::{Bots, Opinions};
+        gic_core::cache::PrDetailsView {
+            review_decision: Some(decision),
+            review_known: true,
+            opinions: Some(Opinions {
+                approved: 1,
+                changes_requested: 0,
+                bots: Some(Bots {
+                    approved: bots,
+                    changes_requested: 0,
+                }),
+            }),
+            runs: None,
+            stack: None,
+            read_by_viewer: None,
+            base_ref: None,
+            head_ref: None,
+            my_review: None,
+            ci_state: None,
+            head_sha: None,
+            fetched_at_ms: NOW,
+            ci_known: true,
+            ci_at_ms: NOW,
+            waiting: None,
+            waiting_not_known: None,
+            asked_at_ms: None,
+            since: None,
+            links: None,
+            head_at_ms: None,
+            retention: Default::default(),
+            size: None,
+            mergeable: None,
+            areas: None,
+            auto_merge: None,
+        }
+    }
+
+    /// The queue knows a PR ready to merge: its words and its time, for
+    /// that head, while the queue's facts are fresh, and with no other
+    /// reason whose time it could be. Bots' approvals alone stay said.
+    #[test]
+    fn the_queue_says_since_when_a_pr_is_ready() {
+        use gic_core::next::{NextRow, Reason, STALE_MS};
+        use gic_proto::ReviewDecision::Approved;
+        let t = Theme::new(IconSet::Unicode, false);
+        let review = at(Stage::Review, Track::On, 5 * HOUR);
+        let mut row = pr(4801, "api-gateway", "Fix", review);
+        let What::Pr(_, Some(stored)) = &mut row.what else {
+            unreachable!("a stored PR")
+        };
+        stored.details = Some(gic_core::cache::PrDetailsView {
+            head_sha: Some("aaa".into()),
+            ..details(Approved, 0)
+        });
+        let stored = (**stored).clone();
+        let queue = || NextRow {
+            pr: stored.clone(),
+            reasons: vec![Reason::ReadyToMerge],
+            facts_at_ms: Some(NOW - MIN),
+            not_seen_since_ms: None,
+            gates: Vec::new(),
+            looked: None,
+            stale: false,
+            reply_mark: None,
+            ask_mark: None,
+            unsent_mark: None,
+            off_mark: None,
+            move_since_ms: Some(NOW - HOUR),
+            standing: None,
+            approvals: Default::default(),
+        };
+        let said = |queue: NextRow, row: &FollowedRow, now_ms| {
+            let ready = ReadyPrs::of(std::iter::once(&queue));
+            (
+                words(row, &ready, 60, now_ms, &t),
+                since(row, &ready, now_ms),
+            )
+        };
+        let ready = |at: Option<i64>| ("ready to merge".to_owned(), at);
+        let approved = ("approved, not merged yet".to_owned(), None);
+        assert_eq!(said(queue(), &row, NOW), ready(Some(NOW - HOUR)));
+
+        let mut other_head = queue();
+        other_head.pr.details.as_mut().unwrap().head_sha = Some("bbb".into());
+        assert_eq!(said(other_head, &row, NOW), approved);
+        let gone = NextRow {
+            not_seen_since_ms: Some(NOW - HOUR),
+            ..queue()
+        };
+        assert_eq!(said(gone, &row, NOW), approved);
+        let old = NextRow {
+            facts_at_ms: Some(NOW - STALE_MS - 1),
+            ..queue()
+        };
+        assert_eq!(said(old, &row, NOW), approved);
+        let also = NextRow {
+            reasons: vec![Reason::ReadyToMerge, Reason::CiFailedOnMine],
+            ..queue()
+        };
+        assert_eq!(said(also, &row, NOW), ready(None));
+
+        let What::Pr(_, Some(stored)) = &mut row.what else {
+            unreachable!("a stored PR")
+        };
+        stored.details = Some(gic_core::cache::PrDetailsView {
+            head_sha: Some("aaa".into()),
+            ..details(Approved, 1)
+        });
+        let bots = ("approved by bots only".to_owned(), None);
+        assert_eq!(said(queue(), &row, NOW), bots);
+    }
+
     /// Review of NEX-449: an issue says of its fix what the fix's own
     /// stored row says, which its standing rests on. The decision in the
     /// read of the closing PRs is from another time.
     #[test]
     fn an_issues_fix_is_approved_only_by_its_own_row() {
-        use gic_core::review::{Bots, Opinions};
         use gic_proto::ReviewDecision::{Approved, ReviewRequired};
         let t = Theme::new(IconSet::Unicode, false);
         let said = |listed, own: Option<(gic_proto::ReviewDecision, u64)>| {
@@ -1708,43 +1836,13 @@ mod tests {
                 let What::Pr(_, Some(mut pr)) = pr(4801, "api-gateway", "Fix", review).what else {
                     unreachable!("a stored PR")
                 };
-                pr.details = Some(gic_core::cache::PrDetailsView {
-                    review_decision: Some(decision),
-                    review_known: true,
-                    opinions: Some(Opinions {
-                        approved: 1,
-                        changes_requested: 0,
-                        bots: Some(Bots {
-                            approved: bots,
-                            changes_requested: 0,
-                        }),
-                    }),
-                    runs: None,
-                    stack: None,
-                    read_by_viewer: None,
-                    base_ref: None,
-                    head_ref: None,
-                    my_review: None,
-                    ci_state: None,
-                    head_sha: None,
-                    fetched_at_ms: NOW,
-                    ci_known: true,
-                    ci_at_ms: NOW,
-                    waiting: None,
-                    waiting_not_known: None,
-                    asked_at_ms: None,
-                    since: None,
-                    links: None,
-                    head_at_ms: None,
-                    retention: Default::default(),
-                    size: None,
-                    mergeable: None,
-                    areas: None,
-                    auto_merge: None,
-                });
+                pr.details = Some(details(decision, bots));
                 pr
             });
-            (words(&row, 60, NOW, &t), since(&row, NOW))
+            (
+                words(&row, &ReadyPrs::default(), 60, NOW, &t),
+                since(&row, &ReadyPrs::default(), NOW),
+            )
         };
         let review = ("fix #4801 · in review".to_owned(), Some(NOW - HOUR));
         assert_eq!(said(Approved, Some((ReviewRequired, 0))), review);
@@ -1766,7 +1864,7 @@ mod tests {
     #[test]
     fn an_old_read_of_an_issues_fixes_says_its_age() {
         let t = Theme::new(IconSet::Unicode, false);
-        let said = |row: &FollowedRow, cols| words(row, cols, NOW, &t);
+        let said = |row: &FollowedRow, cols| words(row, &ReadyPrs::default(), cols, NOW, &t);
         let read_at = |at: i64| {
             let mut row = issue(1, fixes(vec![], 0), None, None);
             if let What::Issue(_, Some(i)) = &mut row.what {
@@ -1820,7 +1918,7 @@ mod tests {
             let what = format!("{closed:?} {:?}", row.fix());
             assert_eq!(row.ended(), ended, "{what}");
             assert!(!(ended && row.not_known()), "{what}");
-            let said = words(&row, 60, NOW, &t);
+            let said = words(&row, &ReadyPrs::default(), 60, NOW, &t);
             assert!(said.starts_with(says), "{what}: {said}");
             let want = if ended {
                 Group::Arrived
@@ -1833,7 +1931,11 @@ mod tests {
         // ends it only when it is closed itself.
         let on = |closed, stage| {
             let row = issue(1, with(PrState::Closed), closed, at(stage, Track::On, 0));
-            (row.ended(), group(&row), words(&row, 60, NOW, &t))
+            (
+                row.ended(),
+                group(&row),
+                words(&row, &ReadyPrs::default(), 60, NOW, &t),
+            )
         };
         for closed in [None, done] {
             assert_eq!(on(closed, Stage::Unreleased).1, Group::OnTheWay);
@@ -1918,7 +2020,7 @@ mod tests {
             let line = f.line(*p, c, NOW, &t);
             let since = line.spans.last().unwrap().content.trim().to_owned();
             let row = &f.view.rows[i];
-            let at = super::since(row, NOW);
+            let at = super::since(row, &ReadyPrs::default(), NOW);
             assert_eq!(since == "?", at.is_none() && row.has_path(), "{line}");
             assert_eq!(since.is_empty(), !row.has_path(), "{line}");
             unsure += usize::from(since == "?");

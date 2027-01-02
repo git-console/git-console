@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use gic_core::cache::PrSummary;
 use gic_core::journey;
 use gic_core::merge::Verdict;
+use gic_core::next::NextRow;
 use gic_core::standing::{Follow, MainCi, Off, Stage, Standing, Track, Unknown, Via};
 use gic_proto::{IssueId, PrId, ReviewDecision};
 use ratatui::style::Style;
@@ -143,6 +144,54 @@ pub fn approval(row: &PrSummary, merge: Option<&Verdict>) -> Approval {
     }
 }
 
+/// My PRs that the queue says are ready to merge, and since when: the
+/// other tabs say it with the same words and the same time. Following and
+/// Shipped read no detail, and the queue has read it.
+#[derive(Debug, Default)]
+pub struct ReadyPrs(HashMap<PrId, Ready>);
+
+#[derive(Debug)]
+struct Ready {
+    /// The head that is ready.
+    head: Option<String>,
+    since_ms: Option<i64>,
+    /// When the facts behind it are too old to say it.
+    old_from_ms: Option<i64>,
+}
+
+impl ReadyPrs {
+    pub fn of<'a>(rows: impl Iterator<Item = &'a NextRow>) -> Self {
+        let head = |pr: &PrSummary| pr.details.as_ref().and_then(|d| d.head_sha.clone());
+        Self(
+            rows.filter_map(|r| {
+                let ready = Ready {
+                    head: head(&r.pr),
+                    since_ms: r.ready_since()?,
+                    old_from_ms: r.facts_old_at_ms(),
+                };
+                Some((r.pr.id.clone(), ready))
+            })
+            .collect(),
+        )
+    }
+
+    /// The approval of the open PR `row`, and since when it is ready to
+    /// merge, when the queue knows that of this head.
+    pub fn approval(&self, row: Option<&PrSummary>, now_ms: i64) -> (Approval, Option<i64>) {
+        let Some(row) = row else {
+            return (Approval::None, None);
+        };
+        let head = row.details.as_ref().and_then(|d| d.head_sha.as_ref());
+        let ready = (self.0.get(&row.id))
+            .filter(|r| head.is_some() && r.head.as_ref() == head)
+            .filter(|r| r.old_from_ms.is_none_or(|at| now_ms <= at));
+        match approval(row, ready.map(|_| &Verdict::Ready)) {
+            Approval::Ready => (Approval::Ready, ready.and_then(|r| r.since_ms)),
+            other => (other, None),
+        }
+    }
+}
+
 /// `approval`, where it changes what a view says at `now_ms`: a change in
 /// review that is on its path. `since_ms` is then when it came to review,
 /// not when it was approved. Old facts stay as they were read.
@@ -155,11 +204,17 @@ pub fn approved_now(standing: Option<&Standing>, approval: Approval, now_ms: i64
 
 /// Since when a change is where its words say: one rule for Following and
 /// Shipped, which say the same words. `None`: not known; an
-/// approved PR's standing says only when it came to review.
-pub fn since(standing: Option<&Standing>, approval: Approval, now_ms: i64) -> Option<i64> {
-    standing
-        .filter(|_| !approved_now(standing, approval, now_ms))
-        .and_then(|s| s.since_ms)
+/// approved PR's standing says only when it came to review, and the time of
+/// one that is ready to merge comes with its approval (`ReadyPrs`).
+pub fn since(
+    standing: Option<&Standing>,
+    (approval, ready_ms): (Approval, Option<i64>),
+    now_ms: i64,
+) -> Option<i64> {
+    match approved_now(standing, approval, now_ms) {
+        true => ready_ms,
+        false => standing?.since_ms,
+    }
 }
 
 /// The tone of a change's words.

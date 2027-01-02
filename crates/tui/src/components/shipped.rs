@@ -15,7 +15,7 @@ use ratatui::widgets::Paragraph;
 
 use super::columns::{self, Repos};
 use super::filter_line::{self, FilterLine};
-use super::follow::{self, CELLS};
+use super::follow::{self, CELLS, ReadyPrs};
 use super::rows::{Gone, Kind, Rows};
 use super::text::{clean, fit, right, width};
 use super::{Ctx, form};
@@ -117,9 +117,10 @@ impl Columns {
 }
 
 /// Whether an open PR is approved and waits for its merge, from its
-/// stored row, as Following says it: one PR, one word on both tabs.
-fn approval(r: &Row) -> follow::Approval {
-    (r.open_row.as_deref()).map_or(follow::Approval::None, |pr| follow::approval(pr, None))
+/// stored row, as Following says it: one PR, one word on both tabs. With
+/// it, since when the queue knows it ready.
+fn approval(r: &Row, ready: &ReadyPrs, now_ms: i64) -> (follow::Approval, Option<i64>) {
+    ready.approval(r.open_row.as_deref(), now_ms)
 }
 
 /// The tab, from the last census the session sent.
@@ -136,6 +137,8 @@ pub struct Shipped {
     layout: Vec<Place>,
     list: Rows<PrId>,
     repos: Repos,
+    /// What the queue knows to be ready to merge.
+    ready: Arc<ReadyPrs>,
     /// The widest reference, words and title; measured at the first frame after a
     /// change.
     widest: Cell<Option<(usize, usize, usize)>>,
@@ -166,6 +169,7 @@ impl Shipped {
             layout: Vec::new(),
             list: Rows::default(),
             repos: Repos::default(),
+            ready: Arc::default(),
             widest: Cell::new(None),
             head: None,
             tz: jiff::tz::TimeZone::UTC,
@@ -175,6 +179,12 @@ impl Shipped {
     pub fn with_zone(mut self, tz: jiff::tz::TimeZone) -> Self {
         self.tz = tz;
         self
+    }
+
+    /// A new queue: the words and the times of PRs that are ready.
+    pub fn set_ready(&mut self, ready: Arc<ReadyPrs>) {
+        self.ready = ready;
+        self.widest.set(None);
     }
 
     /// The window asked for, in days.
@@ -414,7 +424,8 @@ impl Shipped {
             let reference = columns::cells(self.repos.shown(&r.pr.repo.full_name))
                 + columns::number(r.pr.number);
             w.0 = w.0.max(reference);
-            let words = follow::words(r.standing.as_ref(), approval(r), usize::MAX, now_ms, t);
+            let (approval, _) = approval(r, &self.ready, now_ms);
+            let words = follow::words(r.standing.as_ref(), approval, usize::MAX, now_ms, t);
             w.1 = w.1.max(width(&words));
             let title = r.title.as_deref().map_or(0, columns::cells);
             w.2 = w.2.max(title);
@@ -537,8 +548,9 @@ impl Shipped {
         }
         let standing = r.standing.as_ref();
         spans.extend(follow::path(standing, now_ms, t));
-        let said = follow::words(standing, approval(r), c.words, now_ms, t);
-        let since = follow::since(standing, approval(r), now_ms);
+        let approval = approval(r, &self.ready, now_ms);
+        let said = follow::words(standing, approval.0, c.words, now_ms, t);
+        let since = follow::since(standing, approval, now_ms);
         let since = since.map_or_else(|| "?".to_owned(), |ms| ago(now_ms, ms));
         spans.extend([
             Span::raw(" ".repeat(GAP)),
