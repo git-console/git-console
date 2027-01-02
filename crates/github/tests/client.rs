@@ -4358,6 +4358,238 @@ mod landed {
         mock.assert_async().await;
     }
 
+    /// Rule 121, real answers (2027-01-02): a push of two commits landed
+    /// curl/curl#24664, and the second closed it (#24660 is an issue). One
+    /// of two landed nodejs/node#68672, which a person closed. GitHub links
+    /// no PR to these commits and says that the PRs did not merge.
+    #[tokio::test]
+    async fn the_commits_of_a_pr_that_did_not_merge_link_to_it() {
+        let json = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+        let curl = (
+            json(include_str!("fixtures/commit_prs_curl_closed.json")),
+            json(include_str!("fixtures/closed_prs_curl.json")),
+            json!({ "n0": 24660, "n1": 24664 }),
+            [
+                "826fa546f0ae33a8d52d8f0c56d0b26bba64a3c5",
+                "d7d2ddffbb78aa77baeda65e804f56e5f5292972",
+            ],
+            (
+                24664,
+                "openssl: retry SSL_shutdown when close_notify blocks",
+                "Wali05",
+            ),
+        );
+        let node = (
+            json(include_str!("fixtures/commit_prs_node_by_hand.json")),
+            json(include_str!("fixtures/closed_prs_node_by_hand.json")),
+            json!({ "n0": 68672 }),
+            [
+                "b251f4503fa9313bb37ac3e0f441edeaec716e69",
+                "d42beaf1b3e77ba7c8c303676b155a5db9cc4a6b",
+            ],
+            (
+                68672,
+                "lib: unflag node:bench and move to release candidate",
+                "jasnell",
+            ),
+        );
+        for (commits, prs, numbers, oids, (number, title, author)) in [curl, node] {
+            let (server, gh) = setup().await;
+            let first = server
+                .mock_async(|when, then| {
+                    when.method("POST").body_includes("associatedPullRequests");
+                    then.status(200).json_body(commits);
+                })
+                .await;
+            let second = server
+                .mock_async(|when, then| {
+                    when.method("POST")
+                        .body_includes("issueOrPullRequest")
+                        .json_body_includes(json!({ "variables": numbers }).to_string());
+                    then.status(200).json_body(prs);
+                })
+                .await;
+            let got = gh
+                .commit_prs("R_1", "main", &oids.map(str::to_owned))
+                .await
+                .unwrap();
+            for c in &got {
+                assert_eq!(c.link, PrLink::Pr(number));
+                assert_eq!(c.merge, None, "nobody merged it");
+                let facts = c.facts.as_ref().unwrap();
+                assert_eq!(facts.title, title);
+                assert_eq!(facts.author_login.as_deref(), Some(author));
+                assert_eq!(facts.person_reviewed, Some(true));
+            }
+            first.assert_async().await;
+            second.assert_async().await;
+        }
+    }
+
+    /// Rule 121: each of the two facts is enough alone. The commit that
+    /// closed the PR can have another headline than the PR's commits, and
+    /// the PR's title can be the headline of no commit. A PR that merged
+    /// elsewhere counts too (a release of nodejs/node: into its own branch,
+    /// then a copy of its last commit onto main). What closed a PR goes
+    /// first, in a message that names two.
+    #[tokio::test]
+    async fn a_closing_commit_or_the_prs_headline_links_it() {
+        let (server, gh) = setup().await;
+        let oids: Vec<String> = ["a", "b", "c"].iter().map(|c| c.repeat(40)).collect();
+        let commit = |headline: &str, body: &str| {
+            json!({ "message": format!("{headline}\n\n{body}"), "messageHeadline": headline,
+                    "associatedPullRequests": { "nodes": [] } })
+        };
+        let pr = |title: &str, closer: Value| {
+            json!({ "merged": title == "As titled", "title": title, "author": null, "authorAssociation": "NONE",
+                    "reviews": { "totalCount": 0, "nodes": [] },
+                    "commits": { "nodes": [] },
+                    "timelineItems": { "nodes": [{ "closer": null }, { "closer": closer }] } })
+        };
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("associatedPullRequests");
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "nameWithOwner": "php/php-src",
+                    "c0": commit("Reworded", "Close GH-1"),
+                    "c1": commit("As titled", "Close GH-2"),
+                    "c2": commit("As titled", "Close GH-2\nClose GH-3"),
+                } } }));
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("issueOrPullRequest");
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "p0": pr("x", json!({ "oid": oids[0] })),
+                    "p1": pr("As titled", json!({})),
+                    "p2": pr("y", json!({ "oid": oids[2] })),
+                } } }));
+            })
+            .await;
+        let got = gh.commit_prs("R_1", "master", &oids).await.unwrap();
+        let links: Vec<PrLink> = got.into_iter().map(|c| c.link).collect();
+        assert_eq!(links, [PrLink::Pr(1), PrLink::Pr(2), PrLink::Pr(3)]);
+    }
+
+    /// Rule 121: what a commit message says is no proof. A PR that is open
+    /// (GitHub closes it seconds after the push), or that a person closed,
+    /// leaves the commit unknown, never a direct push. A PR that merged by
+    /// itself, an issue, and a number GitHub does not have say nothing: that
+    /// number fails its batch, and the others are asked for alone.
+    #[tokio::test]
+    async fn a_pr_that_a_commit_only_names_is_no_link() {
+        let (server, gh) = setup().await;
+        let commit = |message: &str| {
+            json!({ "message": message, "messageHeadline": message.split('\n').next(),
+                    "associatedPullRequests": { "nodes": [] } })
+        };
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("associatedPullRequests");
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "nameWithOwner": "curl/curl",
+                    "c0": commit("a\n\nCloses #1"),
+                    "c1": commit("b\n\n(Merged from https://github.com/curl/curl/pull/2)"),
+                    "c2": commit("z\n\nFixes #3, a follow-up"),
+                    "c3": commit("d\n\nFixes #4"),
+                    "c4": commit("e\n\nFixes #999999"),
+                } } }));
+            })
+            .await;
+        let pr = |merged: bool, closer: Value| {
+            json!({ "merged": merged, "title": "t", "author": null, "authorAssociation": "NONE",
+                    "reviews": { "totalCount": 0, "nodes": [] },
+                    "commits": { "nodes": [{ "commit": { "messageHeadline": "c" } }] },
+                    "timelineItems": { "nodes": closer } })
+        };
+        let answers = [
+            (1, pr(false, json!([]))),
+            (
+                2,
+                pr(
+                    false,
+                    json!([{ "closer": null }, { "closer": {} },
+                                 { "closer": { "oid": "f".repeat(40) } }]),
+                ),
+            ),
+            (3, pr(true, json!([]))),
+            (4, json!({})),
+        ];
+        // A batch with 999999 fails whole.
+        for (batch, n0, n1) in [(5, 1, Some(2)), (3, 3, Some(4)), (2, 4, Some(999_999))] {
+            let last = format!("p{}:", batch - 1);
+            let over = format!("p{batch}:");
+            let mut vars = json!({ "n0": n0 });
+            if let Some(n1) = n1 {
+                vars["n1"] = n1.into();
+            }
+            server
+                .mock_async(|when, then| {
+                    when.method("POST")
+                        .body_includes("issueOrPullRequest")
+                        .body_includes(last)
+                        .body_excludes(over)
+                        .json_body_includes(json!({ "variables": vars }).to_string());
+                    then.status(200).json_body(json!({
+                        "data": { "node": null },
+                        "errors": [{ "type": "NOT_FOUND", "path": ["node", "p0"],
+                                     "message": "Could not resolve to an issue or pull request." }]
+                    }));
+                })
+                .await;
+        }
+        let mut nodes = Vec::new();
+        for (n, v) in answers {
+            nodes.push((n, v));
+        }
+        let pair = json!({ "p0": nodes[0].1, "p1": nodes[1].1 });
+        for (n0, n1, node) in [
+            (1, Some(2), pair),
+            (3, None, json!({ "p0": nodes[2].1 })),
+            (4, None, json!({ "p0": nodes[3].1 })),
+        ] {
+            let over = if n1.is_some() { "p2:" } else { "p1:" };
+            server
+                .mock_async(|when, then| {
+                    when.method("POST")
+                        .body_includes("issueOrPullRequest")
+                        .body_excludes(over)
+                        .json_body_includes(json!({ "variables": { "n0": n0 } }).to_string());
+                    then.status(200)
+                        .json_body(json!({ "data": { "node": node } }));
+                })
+                .await;
+        }
+        server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(json!({ "variables": { "n0": 999_999 } }).to_string());
+                then.status(200).json_body(json!({
+                    "data": { "node": null },
+                    "errors": [{ "type": "NOT_FOUND", "path": ["node", "p0"],
+                                 "message": "Could not resolve to an issue or pull request." }]
+                }));
+            })
+            .await;
+        let oids: Vec<String> = ["a", "b", "c", "d", "e"]
+            .iter()
+            .map(|c| c.repeat(40))
+            .collect();
+        let got = gh.commit_prs("R_1", "master", &oids).await.unwrap();
+        let links: Vec<PrLink> = got.into_iter().map(|c| c.link).collect();
+        assert_eq!(
+            links,
+            [
+                PrLink::Unknown,
+                PrLink::Unknown,
+                PrLink::None,
+                PrLink::None,
+                PrLink::None
+            ]
+        );
+    }
+
     /// Rule 119, a real answer (NixOS/nixpkgs and home-assistant/core,
     /// 2027-01-02): two merges that GitHub sent no event for. Each says who
     /// merged it and when, an app with the login its events have. Only a
@@ -5228,7 +5460,7 @@ mod landed {
         let numbers: Vec<u64> = (1..=per as u64 + 1).collect();
         let first: serde_json::Map<String, Value> = (0..per)
             .map(|i| {
-                let p = json!({"merged": true, "additions": 1, "deletions": 1, "changedFiles": 1});
+                let p = json!({"closed": true, "additions": 1, "deletions": 1, "changedFiles": 1});
                 (format!("p{i}"), p)
             })
             .collect();
@@ -5925,6 +6157,7 @@ mod landed {
                 })
             };
             let landed = RepoLanded {
+                links: Vec::new(),
                 missed: Default::default(),
                 repo_db_id: 212_613_049,
                 branch: Some("trunk".into()),

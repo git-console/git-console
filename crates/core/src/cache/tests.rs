@@ -2150,6 +2150,7 @@ async fn search_age_is_the_oldest_of_what_was_read() {
     assert_eq!(of(&["never"], &[]).await.oldest_ms, None);
     // The landings of repo 1, read before the sections.
     let landed = crate::landed::RepoLanded {
+        links: Vec::new(),
         missed: Default::default(),
         repo_db_id: 1,
         branch: Some("main".into()),
@@ -7375,6 +7376,56 @@ async fn landings_with_no_pr_are_mapped_again_after_the_step() {
     assert_eq!(rows, 3, "the rows stay until the next sync maps them");
 }
 
+/// Rule 121: before step 120 a PR that its own commit closed was stored as
+/// a direct push. The step maps such a landing again, as step 63 did.
+#[test]
+fn direct_pushes_are_mapped_again_after_step_120() {
+    let dir = Dir::new("closed-pr-landing-upgrade");
+    let path = Cache::open(&dir.0, &owner(1, "repo"))
+        .unwrap()
+        .path()
+        .to_owned();
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let o = |c: char| c.to_string().repeat(40);
+    conn.execute_batch(&format!(
+        "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+           VALUES (7, 'R_7', 'o/r', 0, 1);
+         INSERT INTO events (event_key, repo_db_id, kind, git_ref, after_oid, occurred_at,
+                             occurred_at_ms, fetched_at_ms, seq)
+           VALUES ('activity:1', 7, 'push', 'refs/heads/main', '{a}', 't', 1, 1, 1),
+                  ('activity:2', 7, 'push', 'refs/heads/main', '{b}', 't', 2, 2, 2),
+                  ('activity:3', 7, 'push', 'refs/heads/main', '{b}', 't', 3, 3, 3);
+         INSERT INTO landed_events (event_key, state)
+           VALUES ('activity:1', 'done'), ('activity:2', 'done'), ('activity:3', 'gone');
+         INSERT INTO landed_commits (repo_db_id, oid, event_key, position, headline, pr_state,
+                                     pr_number, mapped_seq)
+           VALUES (7, '{a}', 'activity:1', 0, 'Closes its PR', 'none', NULL, 1),
+                  (7, '{b}', 'activity:2', 0, 'a PR', 'pr', 2871, 2);
+         PRAGMA user_version = 119;",
+        a = o('a'),
+        b = o('b'),
+    ))
+    .unwrap();
+    drop(conn);
+    drop(Cache::open(&dir.0, &owner(1, "repo")).unwrap());
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let left: String = conn
+        .query_row(
+            "SELECT group_concat(event_key, ' ') FROM
+               (SELECT event_key FROM landed_events ORDER BY event_key)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, "activity:2 activity:3");
+    let rows: i64 = conn
+        .query_row("SELECT count(*) FROM landed_commits", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 2, "the rows stay until the next sync maps them");
+}
+
 /// NEX-319: a push to a stacked branch read before step 67 has no PR,
 /// and a push older than a day is not read again for it. After the step
 /// the next sync reads it again, by its branch's PRs too. A push read
@@ -7573,6 +7624,7 @@ async fn a_chain_read_below_goes_under_the_lowest_row() {
     ))
     .unwrap();
     let below = |bottom: char, rows: &[char], frontier: Frontier| RepoLanded {
+        links: Vec::new(),
         missed: Default::default(),
         repo_db_id: 7,
         branch: Some("main".into()),
@@ -12819,6 +12871,7 @@ async fn after_a_clock_step_a_rename_and_a_rerun_still_land() {
 
     // A re-run counts up the attempt (NEX-152).
     let landed = |status: &str, attempt: u32| RepoLanded {
+        links: Vec::new(),
         missed: Default::default(),
         repo_db_id: 1,
         branch: None,
@@ -12904,6 +12957,7 @@ fn one_run(status: &str, conclusion: Option<&str>, attempt: u32) -> crate::lande
 
 fn runs_landed(runs: Vec<crate::landed::WorkflowRun>, etag: &str) -> crate::landed::RepoLanded {
     crate::landed::RepoLanded {
+        links: Vec::new(),
         missed: Default::default(),
         repo_db_id: 1,
         branch: Some("main".into()),
@@ -14128,6 +14182,7 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
     cache
         .record_landed(
             RepoLanded {
+                links: Vec::new(),
                 missed: Default::default(),
                 repo_db_id: 1,
                 branch: Some("main".into()),
@@ -14615,6 +14670,7 @@ mod search_more {
             .await
             .unwrap();
         let landed = RepoLanded {
+            links: Vec::new(),
             missed: Default::default(),
             repo_db_id: 1,
             branch: None,
@@ -17848,6 +17904,7 @@ async fn an_old_busy_cache_reads_fast() {
         cache
             .record_landed(
                 RepoLanded {
+                    links: Vec::new(),
                     missed: Default::default(),
                     repo_db_id: repo,
                     branch: Some("main".into()),
@@ -19176,6 +19233,7 @@ mod flow_rows {
 
     fn landed(commits: Vec<LandedCommit>, events: &[u64], runs: Vec<WorkflowRun>) -> RepoLanded {
         RepoLanded {
+            links: Vec::new(),
             missed: Default::default(),
             rollups: actions_rollups(&commits, &runs),
             tip: Default::default(),
@@ -36774,6 +36832,7 @@ mod landed_new {
             .unwrap();
         let key = format!("activity:{id}");
         let landed = RepoLanded {
+            links: Vec::new(),
             missed: Default::default(),
             repo_db_id: repo,
             branch: None,

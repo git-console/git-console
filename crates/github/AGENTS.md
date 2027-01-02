@@ -119,6 +119,13 @@ actionable.
   first. Merge-queue runs sit on `gh-readonly-queue/<branch>/…` with the
   commit that lands. A query over several repos with history timed out
   (HTTP 502): one repo per query.
+- Not every landed PR is `merged` (2027-01-02, rule 121): pytorch, curl,
+  spark, openssl, node and php push the commits and close the PR.
+  `associatedPullRequests` is then empty. `ClosedEvent.closer` names the
+  commit whose message closed it, one commit of a push only; `null` where
+  a person closed it. The PR's commits keep their headlines. A message
+  holds many numbers: nodejs/node `54be7cd` closes 18 issues, with its
+  `PR-URL` between them.
 - GitHub notifications need the `repo` or `notifications` scope; fine-grained
   and App tokens cannot read them. Done or saved states are not in the API.
 - A private repo on the Free plan answers 403 for branch protection and
