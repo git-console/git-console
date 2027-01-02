@@ -211,6 +211,14 @@ or on a terminal's stderr for a command. A file in the state folder
 | `title` | The tab name. Required, not empty. |
 | `query` | A GitHub search query. Required. `is:pr` is added when the query has neither `is:pr` nor `type:pr`; without it the host's total would count issues too. `OR` and parentheses work (`is:pr (author:a OR author:b)`): Git Console uses GitHub's advanced search. Several `repo:`, `org:` or `user:` terms list the PRs of any of them (`repo:cli/cli repo:astral-sh/uv`), as in GitHub's plain search; so do several `author:` or `status:` terms. Any other term given twice must hold twice (`label:a label:b`, `involves:a involves:b`): write `(involves:a OR involves:b)` for either. A host without it (an older GitHub Enterprise Server) refuses such a query with an error, never 0 rows. |
 
+A `repo:` with a name from before a rename lists the repo's pull requests.
+GitHub's search follows no rename: it gives 0 rows and no error. So the
+first page of each search also asks for the repos its query names, in the
+same request, and searches by their names now. When GitHub knows none of
+them and finds no row, the sync fails with `not_found` and keeps the stored
+rows: a wrong name, or a repo this token cannot see. Issue tabs do the same.
+The first 50 repos of a query are checked.
+
 A query with `is:issue` or `type:issue` is a config error: a section lists
 pull requests. Two sections with the same title (in any case) are a config
 error, so `:pr list --section <title>` names one. Two sections with the same query (after whitespace is
@@ -504,7 +512,7 @@ repos = ["cli/cli", "org/service"]
 
 | Key | Meaning |
 |---|---|
-| `repos` | More repos, as `owner/name`. Anything else is a config error. |
+| `repos` | More repos, as `owner/name`. Anything else is a config error. A repo that was renamed is read, and Git Console says its new name: write it here. GitHub is asked about an old name once a day, since another repo can take it. |
 
 Events are checked every 15 seconds while the terminal is focused, also
 without keys. Without focus events, Git Console assumes it is focused. An

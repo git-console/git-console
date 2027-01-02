@@ -61,6 +61,9 @@ struct State {
     /// Lookups of a repo by name, and whether `down/` answers (#775).
     lookups: AtomicU32,
     up: AtomicBool,
+    /// What a lookup of a name gives instead of the rules of `Fake::repo`:
+    /// the ID and the name now, or an error.
+    names: Mutex<std::collections::HashMap<String, Result<(u64, String)>>>,
     answers: Mutex<VecDeque<Result<SearchResult>>>,
     /// `job_log` answers (NEX-31).
     job_logs: Mutex<VecDeque<Result<crate::ci::JobLog>>>,
@@ -96,6 +99,13 @@ struct State {
     /// asked.
     drift_bases: Mutex<VecDeque<Result<Option<crate::drift::MergeBase>>>>,
     drift_asked: Mutex<Vec<(String, String)>>,
+    /// `releases_from` answers (#42), and the times asked from.
+    old_releases: Mutex<VecDeque<Result<crate::landed::TagList>>>,
+    old_releases_asked: Mutex<Vec<i64>>,
+    /// What `holders` says of each tag, and of the default branch as `""`;
+    /// no entry: it does not hold the commit. And the tags asked.
+    held_by: Mutex<std::collections::HashMap<String, Option<bool>>>,
+    holders_asked: Mutex<Vec<Vec<String>>>,
     review_wait_pages: Mutex<VecDeque<Result<crate::review_wait::Page>>>,
     review_waits_asked: Mutex<Vec<(String, String)>>,
     /// Runs `rerun_failed` was sent for, and its answers.
@@ -537,6 +547,19 @@ impl Provider for Fake {
 
     async fn repo(&self, full_name: &str) -> Result<crate::cache::RepoRecord> {
         self.0.lookups.fetch_add(1, Ordering::SeqCst);
+        let set = self.0.names.lock().unwrap().remove(full_name);
+        match set {
+            Some(Ok((id, name))) => {
+                return Ok(RepoRecord {
+                    db_id: id,
+                    node_id: format!("R_{id}"),
+                    full_name: name,
+                    is_private: false,
+                });
+            }
+            Some(Err(e)) => return Err(e),
+            None => {}
+        }
         // Review of #795: `renamed/<id>` is `found/<id>` now.
         let now = full_name
             .strip_prefix("renamed/")
@@ -1179,6 +1202,32 @@ impl Provider for Fake {
             complete_from_ms: from_ms,
             whole: false,
         }))
+    }
+
+    async fn releases_from(
+        &self,
+        _repo_node_id: &str,
+        from_ms: i64,
+    ) -> Result<crate::landed::TagList> {
+        self.0.old_releases_asked.lock().unwrap().push(from_ms);
+        let next = self.0.old_releases.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no old releases answer".into())))
+    }
+
+    async fn holders(
+        &self,
+        _repo_node_id: &str,
+        oid: &str,
+        tags: &[String],
+    ) -> Result<crate::first_release::Holders> {
+        assert_eq!(oid, "c".repeat(40), "the merge commit");
+        self.0.holders_asked.lock().unwrap().push(tags.to_vec());
+        let held = self.0.held_by.lock().unwrap();
+        let holds = |name: &str| held.get(name).copied().unwrap_or(Some(false));
+        Ok(crate::first_release::Holders {
+            default_branch: holds(""),
+            tags: tags.iter().map(|t| holds(t)).collect(),
+        })
     }
 
     async fn branch_points(
@@ -12817,6 +12866,7 @@ mod events {
             };
             answer(state, repo, vec![Ok(page), Ok(ActivityPage::NotModified)]);
             state.history.lock().unwrap().push_back(Ok(MainHistory {
+                repo: None,
                 branch: "main".into(),
                 tip: oid.clone(),
                 commits: [('b', 'a'), ('a', '9')]
@@ -13206,6 +13256,85 @@ mod events {
         );
         let unread: Vec<&str> = w.config_unread().map(|c| c.name.as_str()).collect();
         assert_eq!(unread, ["denied/a", "denied/b", "refused/a"]);
+    }
+
+    /// A config repo that was renamed is read, and every sync says its new
+    /// name. GitHub is asked about the old name once a day, not at each
+    /// sync: another repo can take it. A lookup that fails changes
+    /// nothing; a name that GitHub no longer knows is not found.
+    #[tokio::test(start_paused = true)]
+    async fn an_old_name_in_the_config_is_looked_up_once_a_day() {
+        fresh_clock();
+        let dir = Dir::new("events-config-old-name");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        let config = ["renamed/9".to_owned()];
+        let day = Duration::from_secs(24 * 3600);
+        let sync = async || {
+            let (fake, none) = (Fake(state.clone()), crate::follows::Choices::new());
+            for id in [9, 10] {
+                answer(&state, id, vec![page_of(id, id * 10, MIN, None)]);
+            }
+            let w = crate::events::sync_world(&fake, &cache, &config, &none, clock);
+            let w = w.await.unwrap();
+            let asked = state.lookups.swap(0, Ordering::SeqCst);
+            let id = cache.repo_id("renamed/9".into()).await.unwrap();
+            (asked, id, w.config_problem())
+        };
+        let says = Some("[changes] repos renamed: renamed/9 is now found/9; write its new name");
+        let says = says.map(str::to_owned);
+        assert_eq!(sync().await, (1, Some(9), says.clone()), "the first sync");
+        tokio::time::advance(day - MIN).await;
+        assert_eq!(sync().await, (0, Some(9), says.clone()), "within a day");
+        tokio::time::advance(MIN).await;
+        assert_eq!(sync().await, (1, Some(9), says.clone()), "a day later");
+        assert_eq!(sync().await, (0, Some(9), says.clone()), "and not again");
+
+        let set = |answer: Result<(u64, String)>| {
+            (state.names.lock().unwrap()).insert("renamed/9".into(), answer);
+        };
+        tokio::time::advance(day).await;
+        set(Err(Error::Network {
+            host: "github.com".into(),
+            message: "connection reset".into(),
+        }));
+        assert_eq!(sync().await, (1, Some(9), says), "a failed lookup");
+        set(Err(Error::NotFound {
+            what: "renamed/9".into(),
+        }));
+        let gone = "[changes] repos not found or not visible: renamed/9".to_owned();
+        assert_eq!(sync().await, (1, Some(9), Some(gone)), "a name of no repo");
+        set(Ok((10, "renamed/9".into())));
+        assert_eq!(sync().await, (1, Some(10), None), "another repo took it");
+        assert_eq!(sync().await, (0, Some(10), None), "its own name");
+    }
+
+    /// A PR asked for by its repo's old name is stored, and found by it:
+    /// `pr show --sync` said that the PR it had just read did not exist.
+    #[tokio::test(start_paused = true)]
+    async fn a_pr_read_by_an_old_name_is_found_by_it() {
+        fresh_clock();
+        for by in ["shell", "view"] {
+            let dir = Dir::new(&format!("pr-old-name-{by}"));
+            let cache = Cache::open(&dir.0, &owner()).unwrap();
+            let state = Arc::new(State::default());
+            let fake = Fake(state.clone());
+            (state.by_number.lock().unwrap()).push_back(Ok(detail_of(1, "SUCCESS")));
+            let now_named = pr(1).repo.full_name;
+            if by == "shell" {
+                crate::agent::read_pr(&fake, &cache, "org/old", 1, clock)
+                    .await
+                    .unwrap();
+            } else {
+                fetch_by_number(&fake, &cache, clock, "org/old", 1)
+                    .await
+                    .unwrap();
+            }
+            for name in ["org/old", now_named.as_str()] {
+                let found = cache.find_pr(name.into(), 1).await.unwrap();
+                assert_eq!(found, Some(pr_id(1)), "{by}: {name}");
+            }
+        }
     }
 
     /// #775: a feed calls a config repo not found only when GitHub said
@@ -14575,6 +14704,7 @@ mod landed {
                 etag: Some("E".into()),
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('c'),
             commits: vec![
@@ -15356,6 +15486,7 @@ mod landed {
         };
         state.activity.lock().unwrap().push_back(Ok(page));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('c'),
             commits: vec![commit('c', 'b'), commit('b', 'a')],
@@ -15381,6 +15512,63 @@ mod landed {
             })
             .unwrap();
         assert_eq!(stored, (Some("main".into()), None, None));
+    }
+
+    /// gic reads a repo by its ID, so a rename fails nothing: each read of
+    /// the default branch stores the repo's name and visibility now. The
+    /// search of the same sync, by name, already takes the new one.
+    #[tokio::test(start_paused = true)]
+    async fn a_landed_sync_learns_the_name_of_a_renamed_repo() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-renamed").await;
+        let fake = Fake(state.clone());
+        let now_is = |name: &str| {
+            Some(crate::landed::RepoNow {
+                full_name: name.into(),
+                is_private: true,
+            })
+        };
+        let stored = async || {
+            let r = cache.repo_record(7).await.unwrap().unwrap();
+            (r.full_name, r.is_private, r.node_id)
+        };
+        let id = "R_7".to_owned();
+        assert_eq!(stored().await, ("org/app".into(), false, id.clone()));
+        let tip = crate::landed::DefaultTip {
+            repo: now_is("org/quiet"),
+            branch: "main".into(),
+            committed_at_ms: clock() - 40 * 24 * 60 * 60 * 1_000,
+        };
+        state.default_tips.lock().unwrap().push_back(Ok(Some(tip)));
+        crate::landed::sync_repo(&fake, &cache, 7, clock())
+            .await
+            .unwrap();
+        assert_eq!(stored().await, ("org/quiet".into(), true, id.clone()));
+        assert_eq!(cache.repo_id("org/app".into()).await.unwrap(), Some(7));
+
+        // A walk of the default branch learns it too.
+        first_sync(&state);
+        if let Some(Ok(page)) = state.history.lock().unwrap().front_mut() {
+            page.repo = now_is("org/busy");
+        }
+        // Landings older than a day take their PRs from the search.
+        if let Some(Ok(ActivityPage::Page { events, .. })) =
+            state.activity.lock().unwrap().front_mut()
+        {
+            for e in events {
+                e.occurred_at_ms -= 2 * 24 * 60 * 60 * 1_000;
+            }
+        }
+        let merged = state.merged.lock().unwrap().pop_front().unwrap();
+        state.between.lock().unwrap().push_back(merged);
+        let none = crate::follows::Choices::new();
+        let w = crate::events::sync_world(&fake, &cache, &[], &none, clock);
+        let w = w.await.unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        assert_eq!(stored().await, ("org/busy".into(), true, id));
+        let searched = state.between_calls.lock().unwrap();
+        let names: Vec<&str> = searched.iter().map(|c| c.0.as_str()).collect();
+        assert_eq!(names, ["org/busy"]);
     }
 
     /// #908: a quiet repo (no landing event in reach, no branch stored)
@@ -15416,6 +15604,7 @@ mod landed {
         };
         let tip = |branch: &str, at: i64| {
             let tip = crate::landed::DefaultTip {
+                repo: None,
                 branch: branch.into(),
                 committed_at_ms: at,
             };
@@ -18121,6 +18310,7 @@ mod landed {
         late.occurred_at_ms = at(31 * MIN);
         quiet(vec![late]);
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('h'),
             commits: vec![
@@ -19023,6 +19213,7 @@ mod landed {
             .unwrap()
             .extend(chain.windows(2).map(|w| {
                 Ok(MainHistory {
+                    repo: None,
                     branch: "main".into(),
                     tip: o('f'),
                     commits: vec![commit(w[0], w[1])],
@@ -19150,6 +19341,7 @@ mod landed {
         quiet_runs(&state);
         // Releases are read again: from the tip, which meets the chain.
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('f'),
             commits: vec![commit('f', 'e')],
@@ -19235,6 +19427,7 @@ mod landed {
                 etag: Some("E".into()),
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('f'),
             commits: vec![commit('f', 'e'), commit('e', 'd')],
@@ -19322,6 +19515,7 @@ mod landed {
             .push_back(Ok(vec![(o('b'), PrLink::None)]));
         quiet_runs(&state);
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('f'),
             commits: vec![commit('f', 'e')],
@@ -19362,6 +19556,7 @@ mod landed {
             }));
         let page = || {
             Ok(MainHistory {
+                repo: None,
                 branch: "main".into(),
                 tip: o('f'),
                 commits: vec![
@@ -19456,6 +19651,7 @@ mod landed {
                 etag: Some("F".into()),
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('g'),
             commits: vec![
@@ -19667,6 +19863,7 @@ mod landed {
         // The releases read fails: `b` waits, the frontier stays.
         again();
         tip(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('f'),
             commits: vec![commit('f', 'e')],
@@ -19693,6 +19890,7 @@ mod landed {
         // The tip no longer meets the chain: a force push replaced it.
         again();
         tip(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('2'),
             commits: vec![
@@ -19742,6 +19940,7 @@ mod landed {
                 etag: Some("E2".into()),
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('g'),
             commits: chain_page(&['g', 'f', 'e']),
@@ -19905,6 +20104,7 @@ mod landed {
             }));
         // The new branch: `2` on `1`, a root. It meets no stored commit.
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('2'),
             commits: vec![
@@ -20009,6 +20209,7 @@ mod landed {
                 etag: Some("E".into()),
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('f'),
             commits: chain_page(&['f', 'e', 'd', 'c', 'b', 'a', '9']),
@@ -20046,6 +20247,7 @@ mod landed {
             .unwrap()
             .extend(chain.windows(2).map(|w| {
                 Ok(MainHistory {
+                    repo: None,
                     branch: "main".into(),
                     tip: o('q'),
                     commits: vec![commit(w[0], w[1])],
@@ -20164,6 +20366,7 @@ mod landed {
             .push_back(Ok(links.to_vec()));
         // Its finds are checked against the tip.
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('q'),
             commits: vec![commit('q', 'p')],
@@ -20227,6 +20430,7 @@ mod landed {
             }));
         // The first sync learns the default branch; nothing landed on it.
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('m'),
             commits: vec![commit('m', 'l')],
@@ -20288,12 +20492,14 @@ mod landed {
             }));
         state.history.lock().unwrap().extend([
             Ok(MainHistory {
+                repo: None,
                 branch: "main".into(),
                 tip: o('c'),
                 commits: vec![commit('c', 'b')],
                 next: Some("p2".into()),
             }),
             Ok(MainHistory {
+                repo: None,
                 branch: "main".into(),
                 tip: o('c'),
                 commits: vec![commit('b', 'a'), commit('a', '9')],
@@ -20394,6 +20600,7 @@ mod landed {
             .unwrap()
             .push_back(Ok(ActivityPage::NotModified));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('e'),
             commits: vec![commit('e', 'c'), commit('c', 'b')],
@@ -20503,6 +20710,7 @@ mod landed {
             .unwrap()
             .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o(tip),
             commits,
@@ -20968,6 +21176,7 @@ mod landed {
             etag: Some("F".into()),
         }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('e'),
             commits: vec![commit('e', 'c'), commit('c', 'b'), commit('b', 'a')],
@@ -21061,6 +21270,7 @@ mod landed {
                 e.reverts = RevertRead::Commit(o('c'));
             }
             state.history.lock().unwrap().push_back(Ok(MainHistory {
+                repo: None,
                 branch: "main".into(),
                 tip: o('e'),
                 commits: vec![e, commit('c', 'b'), commit('b', 'a')],
@@ -21383,6 +21593,7 @@ mod landed {
                 etag: Some("E2".into()),
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('e'),
             commits: vec![commit('e', 'c'), commit('c', 'b')],
@@ -21470,6 +21681,7 @@ mod landed {
                 etag: Some("E3".into()),
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('x'),
             commits: vec![commit('x', 'b'), commit('b', 'a')],
@@ -21536,6 +21748,7 @@ mod landed {
                 etag: Some("E3".into()),
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o(to),
             commits,
@@ -21607,6 +21820,7 @@ mod landed {
         let runs = [Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)];
         state.runs.lock().unwrap().extend(runs);
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('x'),
             commits: vec![commit('x', 'c'), commit('c', 'b'), commit('b', 'a')],
@@ -21971,6 +22185,7 @@ mod landed {
                 etag: None,
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('e'),
             commits: vec![
@@ -32365,6 +32580,306 @@ async fn an_open_pr_reads_its_base_drift_after_the_detail() {
     );
     assert_eq!(m.commits, 4, "the facts read before stay");
     assert_eq!(asked().len(), 2);
+}
+
+/// When PR 1 of the tests below merged: long before what Landed holds.
+fn old_merge_ms() -> i64 {
+    clock() - 400 * 86_400_000
+}
+
+/// PR 1 as the host reads it, merged as `cccc…` long ago.
+fn old_merged() -> Result<PrDetailRecord> {
+    let mut d = detail_of(1, "SUCCESS");
+    d.pr.state = PrState::Merged;
+    d.pr.created_at_ms = 1;
+    d.merge_oid = Some("c".repeat(40));
+    d.life = Some(crate::life::Life {
+        merged_at_ms: Some(old_merge_ms()),
+        journey: Some(crate::life::JourneyFacts::default()),
+        ..Default::default()
+    });
+    Ok(d)
+}
+
+/// Releases by name and days after PR 1 merged, read back to before it.
+fn released(tags: &[(&str, i64)]) -> crate::landed::TagList {
+    let day = 86_400_000;
+    let at = |days: i64| old_merge_ms() + days * day;
+    crate::landed::TagList {
+        source: crate::landed::TagSource::Releases,
+        tags: (tags.iter())
+            .map(|&(name, days)| crate::landed::Tag {
+                name: name.into(),
+                commit_oid: "e".repeat(40),
+                at_ms: at(days),
+                prerelease: false,
+                latest: false,
+            })
+            .collect(),
+        complete_from_ms: at(-30),
+        whole: false,
+        bare: None,
+    }
+}
+
+/// #42: what `pr status --sync` says of the release of a PR that Landed
+/// does not hold, as `(release, prerelease, journey state, stage)`, and
+/// how many queries it took.
+async fn first_release_of(
+    dir: &str,
+    lists: Vec<crate::landed::TagList>,
+    held: &[(&str, Option<bool>)],
+) -> (
+    (Option<String>, Option<String>, &'static str, &'static str),
+    usize,
+) {
+    use crate::journey::Kind;
+    let dir = Dir::new(dir);
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    state.by_number.lock().unwrap().push_back(old_merged());
+    (state.old_releases.lock().unwrap()).extend(lists.into_iter().map(Ok));
+    (state.held_by.lock().unwrap()).extend(held.iter().map(|&(n, h)| (n.to_owned(), h)));
+    let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+    crate::agent::fetch_pr_status(&Fake(state.clone()), &cache, &target, clock)
+        .await
+        .unwrap();
+    assert!(
+        state.old_releases.lock().unwrap().is_empty(),
+        "each list read"
+    );
+    let pr = cache.get_pr(pr_id(1)).await.unwrap().unwrap();
+    let j = crate::journey::of_view(&pr, clock());
+    let s = crate::standing::of_view(&pr, clock());
+    assert!(j.reverted_by_unknown, "a later revert is not read");
+    assert_eq!(s.release, j.release.as_ref().map(|(name, _)| name.clone()));
+    let asked = state.holders_asked.lock().unwrap().len();
+    let said = (
+        j.release
+            .as_ref()
+            .map(|(name, pre)| format!("{name} {pre}")),
+        j.prerelease.as_ref().map(|p| p.name.clone()),
+        j.stage(Kind::Release).state.as_str(),
+        s.stage.as_str(),
+    );
+    (said, asked)
+}
+
+/// #42: the first release is the oldest that holds the merge commit, by
+/// ancestry: a later release of an older branch does not hold it, and a
+/// prerelease is a stop on the way. A release from before the merge, and a
+/// name that moves, are not asked.
+#[tokio::test(start_paused = true)]
+async fn an_old_pr_names_the_first_release_that_holds_it() {
+    fresh_clock();
+    let list = released(&[
+        ("v2.1.0", 40),
+        ("v2.0.0", 20),
+        ("nightly", 15),
+        ("v2.0.0-rc.1", 10),
+        ("v1.9.9", 5),
+        ("v1.9.8", -20),
+    ]);
+    let yes = Some(true);
+    let held = [
+        ("v2.1.0", yes),
+        ("v2.0.0", yes),
+        ("nightly", yes),
+        ("v2.0.0-rc.1", yes),
+        ("v1.9.8", yes),
+        ("", yes),
+    ];
+    let (said, asked) = first_release_of("first-release", vec![list], &held).await;
+    let release = Some("v2.0.0 false".to_owned());
+    let pre = Some("v2.0.0-rc.1".to_owned());
+    assert_eq!(said, (release, pre, "done", "released"));
+    assert_eq!(asked, 1);
+    // More than one query: it stops at the one with the release.
+    let names: Vec<String> = (0..90).map(|i| format!("v1.{i}.0")).collect();
+    let list = released(
+        &(names.iter().zip(1..))
+            .map(|(n, d)| (n.as_str(), d))
+            .collect::<Vec<_>>(),
+    );
+    let (said, asked) = first_release_of("first-release-2", vec![list], &[("v1.30.0", yes)]).await;
+    assert_eq!(said.0, Some("v1.30.0 false".to_owned()));
+    assert_eq!(asked, 2);
+}
+
+/// #42: "no release yet" needs a complete answer: every release after the
+/// merge, and a default branch that holds the merge commit. Else gic says
+/// that it does not know.
+#[tokio::test(start_paused = true)]
+async fn an_old_pr_is_unreleased_only_by_a_complete_answer() {
+    use crate::landed::{Tag, TagSource};
+    fresh_clock();
+    let yes = Some(true);
+    let two = || released(&[("v1.1.0", 20), ("v1.0.1", 10)]);
+    let none = |state: &'static str| (None, None, state, "main_ci");
+    let (said, _) = first_release_of("unreleased", vec![two()], &[("", yes)]).await;
+    assert_eq!(said, none("none"));
+    // No release after the merge: one query for the branch.
+    let old = released(&[("v1.0.0", -10)]);
+    let (said, asked) = first_release_of("unreleased-old", vec![old], &[("", yes)]).await;
+    assert_eq!((said, asked), (none("none"), 1));
+    // Merged into another branch: its change can ship as another commit.
+    let (said, _) = first_release_of("unreleased-away", vec![two()], &[]).await;
+    assert_eq!(said, none("unknown"));
+    // A tag that went away can have held it.
+    let held = [("", yes), ("v1.0.1", None)];
+    let (said, _) = first_release_of("unreleased-gone", vec![two()], &held).await;
+    assert_eq!(said, none("unknown"));
+    // The list ends after the merge: an older release can hold it too.
+    let mut cut = two();
+    cut.complete_from_ms = old_merge_ms() + 1;
+    let held = [("", yes), ("v1.1.0", yes)];
+    let (said, asked) = first_release_of("unreleased-cut", vec![cut], &held).await;
+    assert_eq!((said, asked), (none("unknown"), 0));
+    // The repo ships by plain tags now (#1016).
+    let mut bare = two();
+    let at_ms = bare.tags[0].at_ms;
+    bare.bare = Some(Tag {
+        name: "v1.2.0".into(),
+        at_ms,
+        ..bare.tags[0].clone()
+    });
+    let (said, _) = first_release_of("unreleased-bare", vec![bare], &[("", yes)]).await;
+    assert_eq!(said, none("unknown"));
+    // More releases than it may ask.
+    let names: Vec<String> = (0..101).map(|i| format!("v1.{i}.0")).collect();
+    let many = released(
+        &(names.iter().zip(1..))
+            .map(|(n, d)| (n.as_str(), d))
+            .collect::<Vec<_>>(),
+    );
+    let (said, asked) = first_release_of("unreleased-many", vec![many], &[("", yes)]).await;
+    assert_eq!((said, asked), (none("unknown"), 4));
+    // No release and no tag.
+    let mut empty = released(&[]);
+    empty.source = TagSource::None;
+    let (said, asked) = first_release_of("no-releases", vec![empty], &[]).await;
+    assert_eq!((said, asked), (none("no_releases"), 0));
+}
+
+/// #42, #904: in a prerelease only, the change waits for a stable release.
+/// In a repo that has only ever published prereleases, which only the
+/// whole list says, the prerelease is its release. A git tag has no
+/// publish time.
+#[tokio::test(start_paused = true)]
+async fn an_old_pr_in_a_prerelease_waits_unless_the_repo_has_no_other() {
+    fresh_clock();
+    let held = [("v2.0.0-rc.1", Some(true))];
+    let rc = ("v2.0.0-rc.1", 10);
+    let pre = Some("v2.0.0-rc.1".to_owned());
+    let mixed = released(&[rc, ("v1.0.0", -10)]);
+    let (said, _) = first_release_of("pre-mixed", vec![mixed], &held).await;
+    assert_eq!(said, (None, pre.clone(), "none", "prereleased"));
+    // No stable release on the pages read: the whole list decides.
+    let mut all = released(&[rc, ("v1.0.0", -200)]);
+    all.whole = true;
+    let (said, _) = first_release_of("pre-older", vec![released(&[rc]), all], &held).await;
+    assert_eq!(said, (None, pre, "none", "prereleased"));
+    let mut only = released(&[rc, ("v1.0.0-beta.1", -200)]);
+    only.whole = true;
+    only.source = crate::landed::TagSource::Tags;
+    let (said, _) = first_release_of("pre-only", vec![only], &held).await;
+    let release = Some("v2.0.0-rc.1 true".to_owned());
+    assert_eq!(said, (release, None, "done", "released"));
+}
+
+/// #42: an answer with no release is asked again after `FRESH_MS`, and a
+/// read that fails keeps it. One that names a release is final. A rate
+/// limit is stored for the account, and nothing is asked while it holds.
+#[tokio::test(start_paused = true)]
+async fn the_first_release_of_an_old_pr_is_kept() {
+    use crate::journey::Kind;
+    fresh_clock();
+    let dir = Dir::new("first-release-kept");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+    let sync = || async {
+        state.by_number.lock().unwrap().push_back(old_merged());
+        let _ = crate::agent::fetch_pr_status(&Fake(state.clone()), &cache, &target, clock).await;
+        let pr = cache.get_pr(pr_id(1)).await.unwrap().unwrap();
+        let stage = crate::journey::of_view(&pr, clock())
+            .stage(Kind::Release)
+            .state;
+        let asked = state.old_releases_asked.lock().unwrap().len();
+        (stage.as_str(), asked)
+    };
+    let answer = |a| state.old_releases.lock().unwrap().push_back(a);
+    let later = || tokio::time::sleep(Duration::from_millis(crate::first_release::FRESH_MS as u64));
+    (state.held_by.lock().unwrap()).extend([(String::new(), Some(true))]);
+    // The first read fails: not known, and the command still ends well.
+    answer(Err(Error::Internal("no".into())));
+    assert_eq!(sync().await, ("unknown", 1));
+    answer(Ok(released(&[("v1.0.1", 10)])));
+    assert_eq!(sync().await, ("none", 2));
+    assert_eq!(sync().await, ("none", 2), "fresh");
+    later().await;
+    answer(Err(Error::Internal("no".into())));
+    assert_eq!(sync().await, ("none", 3), "a failed read keeps the answer");
+    (state.held_by.lock().unwrap()).extend([("v1.1.0".to_owned(), Some(true))]);
+    answer(Ok(released(&[("v1.1.0", 390), ("v1.0.1", 10)])));
+    assert_eq!(sync().await, ("done", 4));
+    later().await;
+    assert_eq!(sync().await, ("done", 4), "final");
+    // Another PR state of the same commit, read before: it does not win.
+    let older = crate::first_release::FirstRelease {
+        answer: crate::first_release::Answer::NotKnown,
+        prerelease: None,
+        read_at_ms: clock() + 1,
+    };
+    (cache.record_first_release(pr_id(1), "c".repeat(40), older))
+        .await
+        .unwrap();
+    assert_eq!(sync().await.0, "done");
+
+    let dir = Dir::new("first-release-held");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    state.by_number.lock().unwrap().push_back(old_merged());
+    answer(Err(Error::RateLimited {
+        host: "github.com".into(),
+        retry_after_secs: 600,
+    }));
+    crate::agent::fetch_pr_status(&Fake(state.clone()), &cache, &target, clock)
+        .await
+        .unwrap();
+    assert!((cache.world_hold().await.unwrap()).is_some_and(|t| t > clock() + 500_000));
+    crate::first_release::read_for_command(&Fake(state.clone()), &cache, pr_id(1), clock)
+        .await
+        .unwrap();
+    assert_eq!(state.old_releases_asked.lock().unwrap().len(), 5, "held");
+}
+
+/// #42: opening an old merged PR reads its first release after the detail,
+/// in the background, and shows the PR again with it. Opened again, it
+/// asks nothing.
+#[tokio::test(start_paused = true)]
+async fn an_open_old_pr_reads_its_first_release() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("first-release-open").await;
+    for _ in 0..4 {
+        state.details.lock().unwrap().push_back(old_merged());
+    }
+    (state.old_releases.lock().unwrap()).push_back(Ok(released(&[("v2.0.0", 20)])));
+    (state.held_by.lock().unwrap()).extend([("v2.0.0".to_owned(), Some(true))]);
+    run.send(Command::Open(pr_id(1))).await;
+    let read = run
+        .until(|u| {
+            matches!(u, Update::Pr(p) if (p.standing.as_ref())
+                .is_some_and(|s| s.release.as_deref() == Some("v2.0.0")))
+        })
+        .await;
+    let Update::Pr(p) = read else { unreachable!() };
+    let s = p.standing.as_ref().unwrap();
+    assert_eq!(s.stage, crate::standing::Stage::Released);
+    assert_eq!(s.old_at(clock() + 90 * 86_400_000), None, "it stays true");
+    run.send(Command::Refresh).await;
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(state.old_releases_asked.lock().unwrap().len(), 1);
+    assert!(state.drift_asked.lock().unwrap().is_empty());
 }
 
 /// Review of #580: a rate limit met by the drift read binds the account,

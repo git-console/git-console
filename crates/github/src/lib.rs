@@ -251,6 +251,9 @@ pub struct GitHub {
     queries: &'static Queries,
     /// The host has no `ISSUE_ADVANCED` search (NEX-76), learned once.
     basic_search: std::sync::atomic::AtomicBool,
+    /// The name now of each repo that a search named by an old one (#54),
+    /// by the old name in lower case.
+    renames: std::sync::Mutex<std::collections::HashMap<String, String>>,
     /// A GitHub Enterprise Server's version (#614).
     server_version: tokio::sync::Mutex<Version>,
     /// How long after a failed read of `/meta` gic asks again.
@@ -277,6 +280,7 @@ impl GitHub {
             client,
             detail_singles: std::sync::atomic::AtomicBool::new(false),
             basic_search: std::sync::atomic::AtomicBool::new(false),
+            renames: std::sync::Mutex::default(),
             server_version: tokio::sync::Mutex::new(Version::NotRead),
             meta_retry: META_RETRY,
             fields_refused: std::sync::atomic::AtomicBool::new(false),
@@ -391,8 +395,84 @@ impl GitHub {
     }
 
     /// `search_page` for any search document: the PR list's or the
-    /// issue tabs' (NEX-421).
-    async fn search_page_of<T: serde::de::DeserializeOwned>(
+    /// issue tabs' (NEX-421). The first page also asks for the repos that
+    /// the query names (#54): one that was renamed is searched for by its
+    /// name now. A search that finds nothing, since GitHub knows none of
+    /// its repos, is an error.
+    async fn search_page_of<T: serde::de::DeserializeOwned + search::Found>(
+        &self,
+        document: &str,
+        query: &str,
+        first: u64,
+        after: &Option<String>,
+    ) -> Result<client::Answer<T>> {
+        let mut now = self.now_named(query);
+        let named = match after {
+            None => search::repos_named(query),
+            Some(_) => Vec::new(),
+        };
+        if named.is_empty() {
+            return self.search_once(document, &now, first, after).await;
+        }
+        let document = search::with_repos(document, &named);
+        let mut again = false;
+        loop {
+            let answer = self
+                .search_once::<search::WithRepos<T>>(&document, &now, first, after)
+                .await?;
+            self.learn_names(&named, &answer.data);
+            let renamed = self.now_named(query);
+            if !again && renamed != now {
+                tracing::info!("a search names a renamed repo: searching by its new name");
+                (now, again) = (renamed, true);
+                continue;
+            }
+            let gone = |i: usize| answer.gone.contains(&i);
+            let wanted: Vec<usize> = (0..named.len()).filter(|i| named[*i].1).collect();
+            if answer.data.page.found() == 0
+                && !wanted.is_empty()
+                && wanted.iter().all(|i| gone(*i))
+            {
+                let names: Vec<&str> = wanted.iter().map(|i| named[*i].0.as_str()).collect();
+                return Err(Error::NotFound {
+                    what: format!("{}, which the query names", names.join(", ")),
+                });
+            }
+            return Ok(client::Answer {
+                data: answer.data.page,
+                scopes: answer.scopes,
+                denied: answer.denied,
+                denied_paths: answer.denied_paths,
+                gone: Vec::new(),
+            });
+        }
+    }
+
+    /// `query` with the names now of the repos known to be renamed.
+    fn now_named(&self, query: &str) -> String {
+        let renames = self.renames.lock().unwrap_or_else(|e| e.into_inner());
+        search::renamed(query, |n| renames.get(&n.to_ascii_lowercase()).cloned())
+    }
+
+    /// Keep what a search said of the repos it named: another repo can
+    /// take an old name.
+    fn learn_names<T>(&self, named: &[(String, bool)], answer: &search::WithRepos<T>) {
+        let mut renames = self.renames.lock().unwrap_or_else(|e| e.into_inner());
+        for (i, (asked, _)) in named.iter().enumerate() {
+            let Some(now) = answer.name(i) else {
+                continue;
+            };
+            let old = asked.to_ascii_lowercase();
+            if now.eq_ignore_ascii_case(asked) || files::checked_name(now).is_err() {
+                renames.remove(&old);
+            } else {
+                renames.insert(old, now.to_owned());
+            }
+        }
+    }
+
+    /// One request of `search_page_of`.
+    async fn search_once<T: serde::de::DeserializeOwned>(
         &self,
         document: &str,
         query: &str,
@@ -969,6 +1049,23 @@ impl Provider for GitHub {
         moved: &std::collections::HashSet<String>,
     ) -> Result<gic_core::landed::TagList> {
         landed::tags(&self.client, repo_node_id, from_ms, moved).await
+    }
+
+    async fn releases_from(
+        &self,
+        repo_node_id: &str,
+        from_ms: i64,
+    ) -> Result<gic_core::landed::TagList> {
+        landed::releases_from(&self.client, repo_node_id, from_ms).await
+    }
+
+    async fn holders(
+        &self,
+        repo_node_id: &str,
+        oid: &str,
+        tags: &[String],
+    ) -> Result<gic_core::first_release::Holders> {
+        landed::holders(&self.client, repo_node_id, oid, tags).await
     }
 
     async fn branch_points(

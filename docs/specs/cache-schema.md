@@ -277,12 +277,13 @@ CREATE TABLE meta (
 CREATE TABLE repos (
   repo_db_id    INTEGER PRIMARY KEY,  -- unique within one host; one host per file
   node_id       TEXT NOT NULL UNIQUE,
-  full_name     TEXT NOT NULL,        -- mutable
+  full_name     TEXT NOT NULL,        -- mutable; each read of the default branch stores it
   is_private    INTEGER NOT NULL CHECK (is_private IN (0, 1)),
   fetched_at_ms INTEGER NOT NULL
 ) STRICT;
 
-CREATE TABLE repo_names (             -- resolves old owner/repo refs (ADR 0006)
+CREATE TABLE repo_names (             -- resolves old owner/repo refs (ADR 0006): each
+                                      -- name the host gave, or answered with the repo
   full_name     TEXT NOT NULL COLLATE NOCASE,
   repo_db_id    INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
   first_seen_ms INTEGER NOT NULL,
@@ -4329,6 +4330,31 @@ No CLI or MCP command starts this optional work.
     - The PR itself stays `closed`: GitHub did not merge it.
     - The step deletes the `done` mark of each event with a `none`
       commit, as step 63 did. The next landed sync maps it again, once.
+122. The first release of a merged PR that Landed does not hold (schema
+    step 121).
+    - Landed holds 30 days of the repos in your world. For an older PR,
+      or one of another repo, nothing said which release has it.
+    - GitHub has no field for it. `first_release` reads the releases
+      back to a day before the merge (at most 500, or 1,000 tags of a repo
+      without releases) and asks for 25 of them in one query whether each
+      holds the merge commit (`compare`, 1 point), oldest first, at most
+      100. Ancestry decides, never a date or a version.
+    - `pr_first_release` holds one row per PR, for its merge commit: a row
+      for another merge commit is not read. `released` names the release,
+      and `pre_tag` the prerelease before it. `tag_is_pre`: the repo has
+      only ever published prereleases, by the whole list (#904).
+    - `not_yet` needs the whole answer: each release after the merge asked,
+      no tag gone, no newer plain tag (#1016), and the default branch or a
+      prerelease holds the commit. Else `not_known`. A merge into another
+      branch can ship as another commit.
+    - A release keeps the commits it holds, so `released` is final. The
+      other answers are asked again after 15 minutes
+      (`first_release::FRESH_MS`). A read that fails stores nothing.
+    - Read when the PR opens in the TUI, in the background, and by
+      `pr status --sync`. A landing in the cache comes first: then it is
+      neither asked nor read.
+    - It says nothing of CI on the default branch or of a later revert:
+      the standing is `released`, unknown `revert_not_known`.
 
 ## Tests the implementation must have
 

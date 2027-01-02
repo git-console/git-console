@@ -13,6 +13,8 @@ tool copies the matching section into the GitHub release notes.
 - `gic pr comment --path FILE --line N` (or `N-M`, and `--side old` for removed
   lines) does the same in a shell, with the dry run of every write, and
   `pr_write_plan` over MCP takes `path`, `line` and `side`.
+- A pull request that merged long ago says which release had it first. Open it,
+  or run `gic pr status <PR> --sync`. Before, only the last 30 days had one.
 
 ### Changed
 - Group names (`WAITING ON ME`, `CHECKS`, `Today`) have more contrast: 4.5:1 or
@@ -23,6 +25,11 @@ tool copies the matching section into the GitHub release notes.
   pull request and does not merge it, as curl, PyTorch, Apache Spark, Node.js,
   OpenSSL, PHP and Go do. Every such change read as a direct push that skipped
   review. Where the pull request is not certain, `pr` says `unknown`.
+- A renamed repository is found by its old name, as in `--repo facebook/react`,
+  `:pr show facebook/react#1`, `[changes] repos` or the query of a section. They
+  said "has not synced yet" or "not found", and a section listed 0 pull requests.
+- A section or an issue tab that names only repositories GitHub does not know
+  says so. It listed 0 rows.
 - A pull request that a push landed and GitHub calls closed goes on to its CI on
   main and its release, in Follow, Shipped and its own view. It read as "closed
   without a merge", and following it ended there.

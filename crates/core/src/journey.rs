@@ -35,7 +35,8 @@
 //!   "released in" bots). A prerelease is a stop on the way (#904, #945,
 //!   `Journey::prerelease`), as the standing says: in a repo that has
 //!   only ever published prereleases, the first prerelease is the
-//!   release (`Standing::ended`).
+//!   release (`Standing::ended`). For a PR that Landed does not hold, the
+//!   host's answer for this one PR (#42, `first_release`).
 
 use gic_proto::PrState;
 
@@ -575,7 +576,28 @@ pub fn of(input: &Input<'_>) -> Journey {
                 } else {
                     (State::Unknown(Why::NotLanded), None)
                 };
-                (not, not)
+                // What the host said when gic asked for this PR (#42).
+                // A release can hold a merge into another branch too.
+                use crate::first_release::{Answer, Named};
+                let pre = |p: &Named| crate::standing::Prerelease {
+                    name: p.name.clone(),
+                    at_ms: p.at_ms,
+                    only: false,
+                };
+                let first = l.first_release.as_ref();
+                let released = match first.map(|f| &f.answer) {
+                    Some(Answer::Released { release: r, pre }) => {
+                        release = Some((r.name.clone(), *pre));
+                        done(r.at_ms)
+                    }
+                    Some(Answer::NotYet) if !away => NONE,
+                    Some(Answer::NoReleases) if !away => (State::NoReleases, None),
+                    _ => not,
+                };
+                if released.0 != not.0 {
+                    prerelease = first.and_then(|f| f.prerelease.as_ref()).map(pre);
+                }
+                (not, released)
             }
             Some(tip) if tip.rewritten => {
                 let not = (State::Unknown(Why::Rewritten), None);

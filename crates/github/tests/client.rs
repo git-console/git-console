@@ -929,6 +929,138 @@ mod search_type {
         basic.assert_async().await;
     }
 
+    /// #54: GitHub's search follows no rename. It gives 0 rows and no error
+    /// for a repo's old name, as for a repo that does not exist. So the
+    /// first page asks for the repos it names too: a renamed one is
+    /// searched for by its name now, from the next search on in one
+    /// request. Another repo that takes the old name is found at once.
+    /// What GitHub says of a repo never makes a row look denied.
+    #[tokio::test]
+    async fn a_renamed_repo_is_searched_for_by_its_name_now() {
+        let (server, gh) = setup().await;
+        let query = "is:pr (repo:facebook/rocksdb OR repo:Cli/cli) -repo:a/gone";
+        let ask = |q: &str| json!({ "variables": { "q": q } }).to_string();
+        let old = query.to_owned();
+        let new = query.replace("facebook/rocksdb", "meta/rocksdb");
+        let answer = |rocks: &str, rows: Value| {
+            let mut a = rows;
+            a["data"]["named0"] = json!({ "nameWithOwner": rocks });
+            a["data"]["named1"] = json!({ "nameWithOwner": "cli/cli" });
+            a["data"]["named2"] = Value::Null;
+            a["errors"] = json!([
+                { "type": "NOT_FOUND", "path": ["named2"],
+                  "message": "Could not resolve to a Repository with the name 'a/gone'." },
+            ]);
+            a
+        };
+        let cli = || page(1, vec![pr_node(1, json!({}))], None);
+        let both = || {
+            let rows = vec![pr_node(1, json!({})), pr_node(2, json!({}))];
+            page(2, rows, Some("C"))
+        };
+        let by_old = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes(r#"named0: repository(owner: \"facebook\", name: \"rocksdb\")"#)
+                    .body_includes(r#"named2: repository(owner: \"a\", name: \"gone\")"#)
+                    .json_body_includes(ask(&old));
+                then.status(200).json_body(answer("meta/rocksdb", cli()));
+            })
+            .await;
+        // The second page asks for no repo again.
+        let more = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_excludes("named0")
+                    .json_body_includes(
+                        json!({ "variables": { "q": new, "after": "C" } }).to_string(),
+                    );
+                then.status(200).json_body(page(2, vec![], None));
+            })
+            .await;
+        let by_new = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes(r#"named0: repository(owner: \"facebook\", name: \"rocksdb\")"#)
+                    .json_body_includes(ask(&new));
+                then.status(200).json_body(answer("meta/rocksdb", both()));
+            })
+            .await;
+        for times in 1..=2 {
+            let r = gh.search_prs(query).await.unwrap();
+            assert_eq!((r.prs.len(), r.total, r.complete), (2, 2, true));
+            by_old.assert_calls_async(1).await;
+            by_new.assert_calls_async(times).await;
+            more.assert_calls_async(times).await;
+        }
+        by_old.delete_async().await;
+        by_new.delete_async().await;
+        let none = page(0, vec![], None);
+        let stale = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(ask(&new));
+                then.status(200).json_body(answer("facebook/rocksdb", none));
+            })
+            .await;
+        let taken = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(ask(&old));
+                then.status(200)
+                    .json_body(answer("facebook/rocksdb", cli()));
+            })
+            .await;
+        assert_eq!(gh.search_prs(query).await.unwrap().prs.len(), 1);
+        stale.assert_async().await;
+        taken.assert_async().await;
+    }
+
+    /// #54: a query whose repos GitHub does not know is an error, not 0
+    /// rows: a wrong name, or a repo this token cannot see. A repo that
+    /// GitHub knows with no row is 0 rows.
+    #[tokio::test]
+    async fn a_search_in_no_known_repo_is_not_found() {
+        for (query, known, rows, want) in [
+            (
+                "is:pr repo:a/gone repo:b/gone",
+                None,
+                0,
+                Some("a/gone, b/gone"),
+            ),
+            ("is:pr repo:a/gone repo:b/gone", Some(1), 0, None),
+            ("is:pr (repo:a/gone OR author:me)", None, 1, None),
+            ("is:pr -repo:a/gone", None, 0, None),
+        ] {
+            let (server, gh) = setup().await;
+            let nodes = (0..rows).map(|n| pr_node(n + 1, json!({}))).collect();
+            let mut answer = page(rows, nodes, None);
+            let mut errors = Vec::new();
+            for i in 0..2 {
+                answer["data"][format!("named{i}")] = if known == Some(i) {
+                    json!({ "nameWithOwner": "b/gone" })
+                } else {
+                    errors.push(json!({ "type": "NOT_FOUND", "path": [format!("named{i}")],
+                                        "message": "Could not resolve to a Repository" }));
+                    Value::Null
+                };
+            }
+            answer["errors"] = json!(errors);
+            server
+                .mock_async(|when, then| {
+                    when.method("POST");
+                    then.status(200).json_body(answer);
+                })
+                .await;
+            match (gh.search_prs(query).await, want) {
+                (Ok(r), None) => assert_eq!(r.total, rows, "{query}"),
+                (Err(e), Some(names)) => {
+                    assert_eq!(e.code(), ErrorCode::NotFound);
+                    assert!(e.to_string().contains(names), "{e}");
+                }
+                (got, _) => panic!("{query}: {got:?}"),
+            }
+        }
+    }
+
     #[test]
     fn only_terms_that_cannot_both_hold_are_grouped() {
         use gic_github::search::advanced;
@@ -3538,6 +3670,7 @@ mod landed {
                 when.method("POST");
                 then.status(200).json_body(json!({ "data": { "node": {
                     "__typename": "Repository",
+                    "nameWithOwner": "cli/cli", "isPrivate": true,
                     "defaultBranchRef": { "name": "trunk", "target": { "oid": TIP, "history": {
                         "pageInfo": { "hasNextPage": true, "endCursor": format!("{TIP} 1") },
                         "nodes": [
@@ -3553,6 +3686,9 @@ mod landed {
             .await;
         let h = gh.main_history("R_1", None).await.unwrap();
         assert_eq!((h.branch.as_str(), h.tip.as_str()), ("trunk", TIP));
+        // The repo's name now: gic asked by its ID.
+        let now = h.repo.unwrap();
+        assert_eq!((now.full_name.as_str(), now.is_private), ("cli/cli", true));
         assert_eq!(h.next.as_deref(), Some(format!("{TIP} 1").as_str()));
         assert_eq!(
             h.commits[1],
@@ -4001,6 +4137,10 @@ mod landed {
         assert_eq!(
             gh.default_tip("R_1").await.unwrap(),
             Some(gic_core::landed::DefaultTip {
+                repo: Some(gic_core::landed::RepoNow {
+                    full_name: "cli/cli".into(),
+                    is_private: false,
+                }),
                 branch: "trunk".into(),
                 committed_at_ms: 1_796_410_736_000,
             })
@@ -6889,6 +7029,57 @@ mod landed {
                 .await
                 .is_err()
         );
+    }
+
+    /// #42: which releases hold a merge commit. cli/cli#15001's merge
+    /// commit is behind the release that holds it and behind `trunk`, and
+    /// ahead of the release before it (2027-01-02). The names of the tags
+    /// are variables, never part of the query.
+    #[tokio::test]
+    async fn holders_say_which_releases_hold_a_commit() {
+        let (server, gh) = setup().await;
+        let compare = |status: &str| json!({ "compare": { "status": status } });
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("defaultBranchRef { compare(headRef: $oid) { status } }")
+                    .json_body_includes(
+                        json!({ "variables": { "id": "R_1", "oid": TIP,
+                            "t0": "refs/tags/v2.103.0", "t4": "refs/tags/gone" } })
+                        .to_string(),
+                    );
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "__typename": "Repository",
+                    "branch": compare("BEHIND"),
+                    "r0": compare("AHEAD"), "r1": compare("BEHIND"),
+                    "r2": compare("IDENTICAL"), "r3": compare("DIVERGED"), "r4": null
+                } } }));
+            })
+            .await;
+        let tags = ["v2.103.0", "v2.104.0", "v2.104.1", "v1.0.1", "gone"].map(String::from);
+        let got = gh.holders("R_1", TIP, &tags).await.unwrap();
+        assert_eq!(got.default_branch, Some(true));
+        let held = [Some(false), Some(true), Some(true), Some(false), None];
+        assert_eq!(got.tags, held);
+        mock.assert_async().await;
+
+        // A status gic does not know, and a tag with no answer: an error,
+        // never "does not hold it".
+        for answer in [
+            json!({ "__typename": "Repository", "branch": compare("BEHIND"), "r0": compare("NEW") }),
+            json!({ "__typename": "Repository", "branch": compare("BEHIND") }),
+        ] {
+            let (server, gh) = setup().await;
+            server
+                .mock_async(|when, then| {
+                    when.method("POST");
+                    then.status(200)
+                        .json_body(json!({ "data": { "node": answer } }));
+                })
+                .await;
+            let tags = ["v1.0.0".to_owned()];
+            assert!(gh.holders("R_1", TIP, &tags).await.is_err());
+        }
     }
 
     /// A repo without a published release gives its tags: the commit of a

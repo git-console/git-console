@@ -2845,7 +2845,13 @@ pub(crate) async fn fetch_by_number<P: Provider>(
         repo_db_id: detail.pr.repo.db_id,
         number: detail.pr.number,
     };
+    let now_named = detail.pr.repo.full_name.clone();
     cache.record_pr_detail(started, detail).await?;
+    if !now_named.eq_ignore_ascii_case(full_name) {
+        cache
+            .record_old_name(full_name.to_owned(), id.repo_db_id, started)
+            .await?;
+    }
     Ok(id)
 }
 
@@ -3031,6 +3037,8 @@ enum Done<P> {
     RepoPaths(String, PathBuf, Result<Option<(Vec<String>, bool)>>),
     /// The open PR's base drift read (NEX-387), and the cache it wrote.
     DriftRead(PrId, PathBuf, Result<crate::drift::Outcome>),
+    /// The open PR's first release (#42), and the cache it wrote.
+    FirstReleaseRead(PrId, PathBuf, Result<()>),
     /// The review wait read of the open PR's repo (#891), and the cache
     /// it wrote.
     ReviewWaitRead(PrId, PathBuf, Result<crate::review_wait::Outcome>),
@@ -7795,7 +7803,8 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// after a detail read the user asked for (open, `r`), or when the
     /// stored drift is not for the PR's head and base and no read of it
     /// failed in the last `DRIFT_RETRY`. Not while a rate limit holds:
-    /// this process's backoff, or one any process stored (NEX-417).
+    /// this process's backoff, or one any process stored (NEX-417). A
+    /// merged PR has no drift: its first release then (#42).
     async fn read_open_drift<'a>(&self, user: bool) -> Option<Pending<'a, P>>
     where
         P: 'a,
@@ -7823,6 +7832,9 @@ impl<P: Provider + Send + Sync> Session<P> {
                 return None;
             }
         };
+        if summary.state == gic_proto::PrState::Merged {
+            return self.read_open_first_release(cache, provider, id, now).await;
+        }
         let target = crate::drift::Target::of(&summary)?;
         let wanted = match &drift {
             Some(crate::cache::DriftKind::NotRead { failed }) => {
@@ -7840,6 +7852,38 @@ impl<P: Provider + Send + Sync> Session<P> {
         Some(Box::pin(async move {
             let result = crate::drift::read(&*provider, &cache, &target, clock, None).await;
             Done::DriftRead(id, cache.path().to_owned(), result)
+        }))
+    }
+
+    /// The first release of the open PR (#42), a merged one that Landed
+    /// does not hold, when the stored answer is due
+    /// (`first_release::Target::due`). Not when the GraphQL budget is low.
+    async fn read_open_first_release<'a>(
+        &self,
+        cache: Cache,
+        provider: Arc<P>,
+        id: PrId,
+        now: i64,
+    ) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        if (provider.graphql_budget()).is_some_and(|b| !b.allows_background(now)) {
+            return None;
+        }
+        let warn = |e: Error| {
+            tracing::warn!("cannot look up the PR's first release: {}", e.log_text());
+        };
+        let target = (cache.first_release_target(id.clone()).await)
+            .map_err(warn)
+            .ok()??;
+        if !target.due(now) {
+            return None;
+        }
+        let clock = self.clock;
+        Some(Box::pin(async move {
+            let result = crate::first_release::read(&*provider, &cache, &target, clock).await;
+            Done::FirstReleaseRead(id, cache.path().to_owned(), result)
         }))
     }
 
@@ -8001,6 +8045,32 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.show_open_pr().await
         } else {
             true
+        }
+    }
+
+    /// The open PR's first release was read (#42): show the PR again. A
+    /// read that failed stored nothing, and the view keeps what it says.
+    async fn first_release_read(&mut self, id: PrId, cache: PathBuf, result: Result<()>) -> bool {
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return true; // for an account no longer on screen
+        }
+        if let Err(e) = result {
+            tracing::warn!(
+                code = e.code().as_str(),
+                "first release not read: {}",
+                e.log_text()
+            );
+            if let Error::RateLimited {
+                retry_after_secs, ..
+            } = e
+            {
+                self.account_limited(retry_after_secs).await;
+            }
+            return true;
+        }
+        match self.open_pr.as_ref().is_some_and(|(o, _)| *o == id) {
+            true => self.show_open_pr().await,
+            false => true,
         }
     }
 
@@ -9575,8 +9645,9 @@ async fn run_loop<P, C, F>(
     // The Viewed marks of the diff on screen; a newer read replaces one
     // still running (NEX-156).
     let mut viewed_pending: Option<Pending<'_, P>> = None;
-    // The open PR's base drift (NEX-387): one read at a time, for the PR
-    // it names; an open of another PR replaces it.
+    // The open PR's base drift (NEX-387), or the first release of a merged
+    // one (#42): one read at a time, for the PR it names; an open of
+    // another PR replaces it.
     let mut drift_pending: Option<Pending<'_, P>> = None;
     let mut drift_for: Option<PrId> = None;
     // The review wait of the open PR's repo (#891): one read at a time.
@@ -10807,6 +10878,7 @@ async fn run_loop<P, C, F>(
                     | Done::Searched(..)
                     | Done::RepoPaths(..)
                     | Done::DriftRead(..)
+                    | Done::FirstReleaseRead(..)
                     | Done::ReviewWaitRead(..)
                     | Done::DiffSearched(..)
                     | Done::NextSynced(..)
@@ -11311,7 +11383,10 @@ async fn run_loop<P, C, F>(
                 drift_for = None;
                 match done {
                     Done::DriftRead(id, cache, result) => s.drift_read(id, cache, result).await,
-                    _ => unreachable!("only drift reads run here"),
+                    Done::FirstReleaseRead(id, cache, result) => {
+                        s.first_release_read(id, cache, result).await
+                    }
+                    _ => unreachable!("only drift and first release reads run here"),
                 }
             },
             done = async { review_wait_pending.as_mut().expect("guarded").await }, if review_wait_pending.is_some() => {
@@ -11375,7 +11450,8 @@ async fn run_loop<P, C, F>(
                         if viewed_pending.is_none() {
                             viewed_pending = s.read_open_files().await;
                         }
-                        // And what landed on its base (NEX-387).
+                        // And what landed on its base (NEX-387), or the
+                        // first release that holds it (#42).
                         if read && open && drift_for.as_ref() != Some(&id) {
                             drift_pending = s.read_open_drift(detail_for_user).await;
                             drift_for = drift_pending.as_ref().map(|_| id.clone());

@@ -18,7 +18,8 @@ use std::collections::HashMap;
 use gic_core::events::{PrRead, PushPr, PushPrs, PushToRead};
 use gic_core::landed::{
     BranchPoints, ClosesRead, CommitPr, HistoryPage, MainCommit, MainHistory, Merge, MergedPr,
-    MergedPrs, PrCloses, PrFacts, PrLink, PrSize, RunsPage, Tag, TagList, TagSource, WorkflowRun,
+    MergedPrs, PrCloses, PrFacts, PrLink, PrSize, RepoNow, RunsPage, Tag, TagList, TagSource,
+    WorkflowRun,
 };
 use gic_core::{Error, Result};
 use serde::Deserialize;
@@ -34,6 +35,7 @@ pub const HISTORY: &str = "query ($id: ID!, $after: String) {
   node(id: $id) {
     __typename
     ... on Repository {
+      nameWithOwner isPrivate
       defaultBranchRef {
         name
         target {
@@ -60,6 +62,7 @@ pub const DEFAULT_TIP: &str = "query ($id: ID!) {
   node(id: $id) {
     __typename
     ... on Repository {
+      nameWithOwner isPrivate
       defaultBranchRef {
         name
         target { __typename ... on Commit { oid committedDate } }
@@ -216,6 +219,29 @@ pub const TAGS: &str = "query ($id: ID!, $after: String) {
 
 /// Release and tag pages read at most.
 const TAG_PAGES: usize = 4;
+/// The same for the first release of one old PR (#42): 500 releases, or
+/// 1,000 tags.
+const OLD_PAGES: usize = 10;
+
+/// The query that asks whether each of `tags` releases, and the default
+/// branch, holds the commit `$oid` (#42, `holders`): GitHub's status of a
+/// compare with it. A tag's name is a variable, as in `points_query`. 1
+/// point; 1 to 3 s for 25 releases (2027-01-02).
+pub(crate) fn holders_query(tags: usize) -> String {
+    let mut vars = vec!["$id: ID!".to_owned(), "$oid: String!".to_owned()];
+    let mut fields =
+        String::from("branch: defaultBranchRef { compare(headRef: $oid) { status } }\n");
+    for i in 0..tags {
+        vars.push(format!("$t{i}: String!"));
+        fields.push_str(&format!(
+            "r{i}: ref(qualifiedName: $t{i}) {{ compare(headRef: $oid) {{ status }} }}\n"
+        ));
+    }
+    format!(
+        "query ({}) {{ node(id: $id) {{ __typename ... on Repository {{\n{fields}}} }} }}",
+        vars.join(", ")
+    )
+}
 
 /// The query that reads the branch points of `tags` releases (#879,
 /// `branch_points`): how many commits the branch tip `$tip` has, and how
@@ -285,6 +311,8 @@ struct PageInfo {
 struct HistoryRepo {
     #[serde(rename = "__typename")]
     typename: String,
+    name_with_owner: Option<String>,
+    is_private: Option<bool>,
     default_branch_ref: Option<BranchRef>,
 }
 
@@ -305,6 +333,8 @@ struct Tip {
 struct TipRepo {
     #[serde(rename = "__typename")]
     typename: String,
+    name_with_owner: Option<String>,
+    is_private: Option<bool>,
     default_branch_ref: Option<TipRef>,
 }
 
@@ -505,6 +535,14 @@ fn gone() -> Error {
     }
 }
 
+/// The repo's name and visibility, when the answer has both.
+fn repo_now(name: Option<String>, private: Option<bool>) -> Option<RepoNow> {
+    Some(RepoNow {
+        full_name: name?,
+        is_private: private?,
+    })
+}
+
 pub async fn history(
     client: &Client,
     repo_node_id: &str,
@@ -530,6 +568,7 @@ pub async fn history(
     let (mut page, open) = page(client, history)?;
     crate::reverts::settle(client, repo_node_id, reverts, &mut page.commits, open).await?;
     Ok(MainHistory {
+        repo: repo_now(repo.name_with_owner, repo.is_private),
         branch: branch.name,
         tip: oid,
         commits: page.commits,
@@ -564,6 +603,7 @@ pub async fn default_tip(
         .and_then(parse_ms)
         .ok_or_else(|| bad(client, "commit time"))?;
     Ok(Some(gic_core::landed::DefaultTip {
+        repo: repo_now(repo.name_with_owner, repo.is_private),
         branch: branch.name,
         committed_at_ms: at,
     }))
@@ -2226,6 +2266,25 @@ pub async fn tags(
     moved: &std::collections::HashSet<String>,
 ) -> Result<TagList> {
     use gic_core::release_rhythm::read_enough;
+    let enough = |out: &[Tag], last: &Tag| read_enough(out, last, moved);
+    release_list(client, repo_node_id, from_ms, TAG_PAGES, enough).await
+}
+
+/// `tags` for the first release of one old PR (#42): it stops at the first
+/// release created before `from_ms`, and reads up to `OLD_PAGES` pages.
+pub async fn releases_from(client: &Client, repo_node_id: &str, from_ms: i64) -> Result<TagList> {
+    release_list(client, repo_node_id, from_ms, OLD_PAGES, |_, _| true).await
+}
+
+/// The pages of `tags`: at most `pages`, until a release created before
+/// `from_ms` came and `enough` says so of the list and its last release.
+async fn release_list(
+    client: &Client,
+    repo_node_id: &str,
+    from_ms: i64,
+    pages: usize,
+    enough: impl Fn(&[Tag], &Tag) -> bool,
+) -> Result<TagList> {
     let mut out = Vec::new();
     let mut after: Option<String> = None;
     let mut tag_count = 0;
@@ -2236,7 +2295,7 @@ pub async fn tags(
     let mut reached = false;
     // The pages ended: the list holds every release ever published.
     let mut whole = false;
-    'pages: for _ in 0..TAG_PAGES {
+    'pages: for _ in 0..pages {
         let answer = client
             .graphql::<NodeData<ReleasesRepo>>(
                 RELEASES,
@@ -2275,11 +2334,7 @@ pub async fn tags(
                 prerelease: r.is_prerelease,
                 latest: r.is_latest,
             });
-            if reached
-                && out
-                    .last()
-                    .is_some_and(|last| read_enough(&out, last, moved))
-            {
+            if reached && out.last().is_some_and(|last| enough(&out, last)) {
                 break 'pages;
             }
         }
@@ -2326,7 +2381,7 @@ pub async fn tags(
     }
     let mut after: Option<String> = None;
     let mut oldest = i64::MAX;
-    for _ in 0..TAG_PAGES {
+    for _ in 0..pages {
         let answer = client
             .graphql::<NodeData<TagsRepo>>(
                 TAGS,
@@ -2369,6 +2424,54 @@ pub async fn tags(
         tags: out,
         complete_from_ms: oldest,
         whole: false,
+    })
+}
+
+/// Which of `tags`, and whether the default branch, hold the commit `oid`
+/// (#42), in one query (`holders_query`). A ref holds the commit when the
+/// commit is behind it or the same. GitHub cannot compare with a commit it
+/// does not have: it then sends a `NOT_FOUND` error, which fails the read.
+pub async fn holders(
+    client: &Client,
+    repo_node_id: &str,
+    oid: &str,
+    tags: &[String],
+) -> Result<gic_core::first_release::Holders> {
+    use serde_json::Value;
+    let mut values = serde_json::Map::new();
+    values.insert("id".into(), repo_node_id.into());
+    values.insert("oid".into(), oid.into());
+    for (i, t) in tags.iter().enumerate() {
+        values.insert(format!("t{i}"), format!("refs/tags/{t}").into());
+    }
+    let answer = client
+        .graphql::<NodeData<serde_json::Map<String, Value>>>(
+            &holders_query(tags.len()),
+            Value::Object(values),
+        )
+        .await?;
+    let repo = answer.data.node.ok_or_else(gone)?;
+    if repo.get("__typename").and_then(Value::as_str) != Some("Repository") {
+        return Err(bad(client, "type"));
+    }
+    let holds = |name: &str| match repo.get(name) {
+        // Not asked: the answer is not this query's.
+        None => Err(bad(client, "release compare")),
+        Some(Value::Null) => Ok(None),
+        Some(r) => match (r.get("compare"))
+            .and_then(|c| c.get("status"))
+            .and_then(Value::as_str)
+        {
+            Some("BEHIND" | "IDENTICAL") => Ok(Some(true)),
+            Some("AHEAD" | "DIVERGED") => Ok(Some(false)),
+            _ => Err(bad(client, "release compare")),
+        },
+    };
+    Ok(gic_core::first_release::Holders {
+        default_branch: holds("branch")?,
+        tags: (0..tags.len())
+            .map(|i| holds(&format!("r{i}")))
+            .collect::<Result<_>>()?,
     })
 }
 

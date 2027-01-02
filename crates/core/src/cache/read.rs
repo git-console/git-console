@@ -3971,6 +3971,111 @@ pub(super) fn pr_drift_kind(
     })
 }
 
+/// A merged PR with no landing, as the read of its first release asks for
+/// it (#42), by the facts its standing rests on.
+pub(super) fn first_release_target(
+    conn: &Connection,
+    host: &Host,
+    id: &PrId,
+) -> Result<Option<crate::first_release::Target>> {
+    let found = with_summary(conn, host, id, "first_release", |conn, summary, pk| {
+        let facts = &mut RowFacts::default();
+        let (detail, landing) = standing_facts(conn, id, summary, pk, Words::Standing, facts)?;
+        let (Some(detail), Some(landing)) = (detail, landing) else {
+            return Ok(None);
+        };
+        let merged_at_ms = detail.life.as_ref().and_then(|l| l.merged_at_ms);
+        let (Some(Some(merge_oid)), Some(merged_at_ms)) = (detail.merge_oid, merged_at_ms) else {
+            return Ok(None);
+        };
+        if !landing.commits.is_empty() {
+            return Ok(None);
+        }
+        let repo = to_i64(id.repo_db_id, "repo ID")?;
+        let repo_node_id = conn
+            .prepare_cached("SELECT node_id FROM repos WHERE repo_db_id = ?1")
+            .and_then(|mut s| s.query_row([repo], |r| r.get(0)))
+            .map_err(|e| Error::cache("read a repo", e))?;
+        Ok(Some(crate::first_release::Target {
+            id: id.clone(),
+            repo_node_id,
+            merge_oid,
+            merged_at_ms,
+            stored: landing.first_release,
+        }))
+    })?;
+    Ok(found.and_then(|(_, target)| target))
+}
+
+/// The stored first releases of merged PRs (#42): `?1` is a JSON list of
+/// `[repo ID, number, merge commit]`. A row for another merge commit is
+/// not this PR's.
+const FIRST_RELEASES_SQL: &str = "
+SELECT p.repo_db_id, p.number, f.answer, f.tag, f.tag_at_ms, f.tag_is_pre, f.pre_tag,
+       f.pre_at_ms, f.read_at_ms
+FROM json_each(?1) j
+CROSS JOIN pull_requests p ON p.repo_db_id = j.value ->> 0 AND p.number = j.value ->> 1
+CROSS JOIN pr_first_release f ON f.pr_pk = p.pk AND f.merge_oid = j.value ->> 2";
+
+/// `FIRST_RELEASES_SQL` by repo and number.
+fn first_releases(
+    conn: &Connection,
+    wanted: &[(&PrId, &str)],
+) -> Result<std::collections::HashMap<(u64, u64), crate::first_release::FirstRelease>> {
+    use crate::first_release::{Answer, FirstRelease, Named};
+    let mut out = std::collections::HashMap::new();
+    if wanted.is_empty() {
+        return Ok(out);
+    }
+    let keys = (wanted.iter())
+        .map(|(id, merge)| {
+            let (repo, number) = (id.repo_db_id, id.number);
+            Ok((
+                to_i64(repo, "repo ID")?,
+                to_i64(number, "PR number")?,
+                *merge,
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let keys = serde_json::to_string(&keys).map_err(|e| Error::Internal(e.to_string()))?;
+    let named = |r: &rusqlite::Row<'_>, at: usize| -> rusqlite::Result<Option<Named>> {
+        let name: Option<String> = r.get(at)?;
+        let at_ms = r.get(at + 1)?;
+        Ok(name.map(|name| Named { name, at_ms }))
+    };
+    let rows = conn
+        .prepare_cached(FIRST_RELEASES_SQL)
+        .and_then(|mut s| {
+            s.query_map([keys], |r| {
+                Ok((
+                    (r.get::<_, i64>(0)?, r.get::<_, i64>(1)?),
+                    (r.get::<_, String>(2)?, named(r, 3)?, r.get::<_, bool>(5)?),
+                    (named(r, 6)?, r.get::<_, i64>(8)?),
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read first releases", e))?;
+    for ((repo, number), (answer, tag, pre), (prerelease, read_at_ms)) in rows {
+        let answer = match (answer.as_str(), tag) {
+            ("released", Some(release)) => Answer::Released { release, pre },
+            ("not_yet", None) => Answer::NotYet,
+            ("no_releases", None) => Answer::NoReleases,
+            ("not_known", None) => Answer::NotKnown,
+            _ => return Err(corrupt("first release", &answer)),
+        };
+        out.insert(
+            (positive(repo, "repo ID")?, positive(number, "PR number")?),
+            FirstRelease {
+                answer,
+                prerelease,
+                read_at_ms,
+            },
+        );
+    }
+    Ok(out)
+}
+
 /// A PR's summary and whether it waits for a review (#932): whether
 /// `get_pr` fills `PrView::review_wait`. Its standing comes from the
 /// facts a standing rests on (`Words::Standing`), as Following reads
@@ -5632,7 +5737,12 @@ pub(super) fn pr_landing_in(
             .map(|(read, state)| crate::landed::Rollup::of(read, state.as_deref()))?,
         None => crate::landed::Rollup::NotRead,
     };
+    let first_release = match merge.filter(|_| commits.is_empty()) {
+        Some(merge) => first_releases(conn, &[(id, merge)])?.into_values().next(),
+        None => None,
+    };
     Ok(crate::landed::PrLanding {
+        first_release,
         commits,
         branch: sync.branch,
         synced: sync.read_ms.is_some(),
@@ -5813,8 +5923,15 @@ pub(super) fn pr_landings_in(
             rollups.insert((repo, oid), Rollup::of(read, state.as_deref()));
         }
     }
+    let firsts = {
+        let asked: Vec<(&PrId, &str)> = (wanted.iter().zip(&commits))
+            .filter(|(_, commits)| commits.is_empty())
+            .filter_map(|(&(id, merge), _)| Some((id, merge?)))
+            .collect();
+        first_releases(conn, &asked)?
+    };
     let mut out = Vec::with_capacity(wanted.len());
-    for (&(id, _), commits) in wanted.iter().zip(commits) {
+    for (&(id, merge), commits) in wanted.iter().zip(commits) {
         let repo = to_i64(id.repo_db_id, "repo ID")?;
         let sync = syncs.get(&repo).cloned().unwrap_or_default();
         let rollup = match commits.first() {
@@ -5822,7 +5939,11 @@ pub(super) fn pr_landings_in(
                 .ok_or_else(|| Error::Internal("a landing's tip has no landed row".into()))?,
             None => Rollup::NotRead,
         };
+        let first_release = merge
+            .filter(|_| commits.is_empty())
+            .and_then(|_| firsts.get(&(id.repo_db_id, id.number)).cloned());
         out.push(PrLanding {
+            first_release,
             commits,
             branch: sync.branch,
             synced: sync.read_ms.is_some(),
@@ -6525,19 +6646,63 @@ pub(super) fn last_event_attempt(conn: &Connection) -> Result<Option<i64>> {
 /// A cached repo's ID by `owner/repo` (any case), fetched last if two
 /// repos carried the name.
 pub(super) fn repo_id(conn: &Connection, full_name: &str) -> Result<Option<u64>> {
-    let id: Option<i64> = conn
+    Ok(named_repo(conn, full_name)?.map(|r| r.db_id))
+}
+
+/// A cached repo found by a name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedRepo {
+    pub db_id: u64,
+    /// Its name now.
+    pub full_name: String,
+    /// When the host last gave the repo for the name asked.
+    pub seen_at_ms: i64,
+}
+
+impl NamedRepo {
+    /// It was found by a name it no longer has.
+    pub fn renamed(&self, asked: &str) -> bool {
+        !self.full_name.eq_ignore_ascii_case(asked)
+    }
+}
+
+/// See [`super::Cache::named_repo`]. A repo that has the name now wins
+/// over one that had it.
+pub(super) fn named_repo(conn: &Connection, full_name: &str) -> Result<Option<NamedRepo>> {
+    let found: Option<(i64, String, i64)> = conn
         .query_row(
-            "SELECT r.repo_db_id FROM repos r
+            "SELECT r.repo_db_id, r.full_name, n.last_seen_ms FROM repos r
              JOIN repo_names n ON n.repo_db_id = r.repo_db_id
              WHERE n.full_name = ?1 COLLATE NOCASE
              ORDER BY r.full_name = ?1 COLLATE NOCASE DESC, n.last_seen_ms DESC
              LIMIT 1",
             [full_name],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
         .map_err(|e| Error::cache("find repo", e))?;
-    id.map(|id| positive(id, "repo ID")).transpose()
+    found
+        .map(|(id, full_name, seen_at_ms)| {
+            Ok(NamedRepo {
+                db_id: positive(id, "repo ID")?,
+                full_name,
+                seen_at_ms,
+            })
+        })
+        .transpose()
+}
+
+/// The name that the rows of the repo asked for hold: its name now, also
+/// when it was asked for by an old one. A repo gic does not know keeps the
+/// name asked for.
+fn name_now(conn: &Connection, asked: Option<&str>) -> Result<Option<String>> {
+    let Some(asked) = asked else {
+        return Ok(None);
+    };
+    let found = named_repo(conn, asked)?;
+    Ok(Some(
+        found.map_or_else(|| asked.to_owned(), |r| r.full_name),
+    ))
 }
 
 /// Which part of the store a feed reads.
@@ -6717,6 +6882,11 @@ pub(super) fn event_feed(
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
+    let asked = f;
+    let f = &crate::events::Filter {
+        repo: name_now(&tx, f.repo.as_deref())?,
+        ..f.clone()
+    };
     let json = |v: &dyn erased::Json| v.json().map_err(|e| Error::Internal(e.to_string()));
     let kinds = json(&f.kinds)?;
     let hidden = json(&HIDDEN_KINDS)?;
@@ -6900,7 +7070,7 @@ pub(super) fn event_feed(
         events_outside: out_of_scope.max(0) as u64,
         held,
         asked: crate::events::RepoAsked::Read,
-        filter: f.clone(),
+        filter: asked.clone(),
         rows: out,
         total,
         hidden: hidden_n,
@@ -7235,6 +7405,10 @@ pub(super) fn event_page(
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
+    let f = &crate::events::Filter {
+        repo: name_now(&tx, f.repo.as_deref())?,
+        ..f.clone()
+    };
     let world_ids: Vec<i64> = world
         .iter()
         .map(|id| to_i64(*id, "repo ID"))
@@ -12957,6 +13131,11 @@ pub(super) fn landed_feed(
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
+    let asked = f;
+    let f = &crate::landed::Filter {
+        repo: name_now(&tx, f.repo.as_deref())?,
+        ..f.clone()
+    };
     let world_ids: Vec<i64> = world
         .iter()
         .map(|id| to_i64(*id, "repo ID"))
@@ -13349,7 +13528,7 @@ pub(super) fn landed_feed(
         cursor,
         cache_id,
         look_lost: false,
-        filter: f.clone(),
+        filter: asked.clone(),
         rows,
         total: n(total),
         failed: n(failed),

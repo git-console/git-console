@@ -2,6 +2,8 @@
  "data": {
   "node": {
    "__typename": "Repository",
+   "nameWithOwner": "cli/cli",
+   "isPrivate": false,
    "defaultBranchRef": {
     "name": "trunk",
     "target": {

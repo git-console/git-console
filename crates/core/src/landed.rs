@@ -783,10 +783,20 @@ impl Placement {
     }
 }
 
+/// A repo's name and visibility, as the host says them now. gic reads a
+/// repo by its ID, so a rename fails no read: nothing else says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoNow {
+    pub full_name: String,
+    pub is_private: bool,
+}
+
 /// One page of the default branch's history, newest first. It holds
 /// every ancestor, not only first parents.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MainHistory {
+    /// The repo's name and visibility now. `None`: the host did not say.
+    pub repo: Option<RepoNow>,
     /// The branch name, for example `main`.
     pub branch: String,
     pub tip: String,
@@ -2941,6 +2951,10 @@ pub struct PrLanding {
     /// view and only while the change itself waits (`waits_for_release`).
     /// `None`: not read.
     pub unreleased: Option<BranchUnreleased>,
+    /// The first release of its merge commit, as the host said when gic
+    /// asked for this PR (#42). Only with no landed commit: Landed's own
+    /// answer comes first. `None`: not asked.
+    pub first_release: Option<crate::first_release::FirstRelease>,
 }
 
 impl PrLanding {
@@ -3532,6 +3546,8 @@ pub(crate) enum Part {
 /// now (#908).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefaultTip {
+    /// The repo's name and visibility now. `None`: the host did not say.
+    pub repo: Option<RepoNow>,
     /// The branch name, for example `main`.
     pub branch: String,
     /// The tip commit's commit time.
@@ -4604,8 +4620,25 @@ pub fn utc_day(ms: i64) -> (String, i64) {
     (format!("{y:04}-{m:02}-{d:02}"), days * 86_400_000)
 }
 
+/// Store the name and the visibility that the host gives a repo now, and
+/// search for it by that name from here on.
+async fn learn_name(
+    cache: &crate::cache::Cache,
+    repo_db_id: u64,
+    work: &mut LandedWork,
+    now: Option<RepoNow>,
+    started_ms: i64,
+) -> crate::Result<()> {
+    let Some(now) = now else {
+        return Ok(());
+    };
+    work.full_name.clone_from(&now.full_name);
+    cache.record_repo_now(repo_db_id, now, started_ms).await
+}
+
 /// The default branch's history, read page by page from its tip.
 struct Reader {
+    repo: Option<RepoNow>,
     branch: String,
     tip: String,
     history: Vec<MainCommit>,
@@ -4620,6 +4653,7 @@ impl Reader {
     ) -> crate::Result<Self> {
         let page = provider.main_history(node_id, None).await?;
         Ok(Self {
+            repo: page.repo,
             branch: page.branch,
             tip: page.tip,
             history: page.commits,
@@ -4770,7 +4804,7 @@ pub(crate) async fn read_landings<P: crate::provider::Provider>(
     let mut steps = Steps::default();
     steps.start();
     let from = now_ms - REACH.as_millis() as i64;
-    let work = cache.landed_work(repo_db_id, from, now_ms).await?;
+    let mut work = cache.landed_work(repo_db_id, from, now_ms).await?;
     steps.mark("work");
     let host = cache.account().host.to_string();
     let on = |branch: &str| {
@@ -4813,6 +4847,7 @@ pub(crate) async fn read_landings<P: crate::provider::Provider>(
         if work.tip_read_ms.is_none_or(|at| now_ms - at >= refresh) {
             out.tip = match provider.default_tip(&work.node_id).await? {
                 Some(tip) => {
+                    learn_name(cache, repo_db_id, &mut work, tip.repo, now_ms).await?;
                     out.branch = Some(tip.branch);
                     TipRead::Quiet(tip.committed_at_ms)
                 }
@@ -4839,6 +4874,7 @@ pub(crate) async fn read_landings<P: crate::provider::Provider>(
     if needs_history {
         let mut r = Reader::start(provider, &work.node_id).await?;
         let events = on(&r.branch);
+        learn_name(cache, repo_db_id, &mut work, r.repo.take(), now_ms).await?;
         let (m, chain) = loop {
             let chain = r.chain();
             let m = landings(&chain, &events, r.next.is_none());

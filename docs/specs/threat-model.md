@@ -1348,16 +1348,26 @@ Controls:
   (`dist-workspace.toml`), so `cargo audit bin` can check a shipped
   binary. The toolchain is pinned (`rust-toolchain.toml`).
 
-Limits, and work at open-sourcing (ADR 0009):
+On in the public repository (read from GitHub's API, 2027-01-02):
+- Releases are immutable: nobody can change a file of a published release.
+  `gh release verify-asset` checks any file of one, the installers too.
+- `release.yml` starts on any version tag, on any commit. Only an
+  administrator can create a tag, and nobody can move or delete one.
+- `main` takes only squash-merged pull requests that pass `ci-ok` and
+  `gitleaks, workflow audit`, with no exception for administrators. It
+  needs no approval by a second person: the project has one maintainer.
+- Secret scanning with push protection, private vulnerability reporting,
+  CodeQL and Scorecard (`security.yml`).
+- A workflow's token can only read unless the workflow asks for more, and
+  GitHub runs only listed actions, pinned by commit. In a release only
+  the job `host` can write to the repository.
+
+Limits (ADR 0009):
 - Release archives have a build attestation (`github-attestations` in
   `dist-workspace.toml`). It proves which workflow run built a file, not
   that each dependency is clean: build scripts run in the same job. The
-  installers, the formula and the source archive have none: immutable
-  releases cover every file. Turn them on before the first tag.
-- Add a tag ruleset (`release.yml` starts on any version tag, on any
-  commit), a ruleset on `main`, secret scanning, push protection and
-  private vulnerability reporting. CodeQL and Scorecard
-  (`security.yml`) start once the repository is public.
+  installers, the formula and the source archive have none: the
+  immutable release covers them.
 - `release.yml` installs dist with `curl … | sh`, pinned by version, not
   by hash; the releases of dist are immutable.
 - The shell installer and the Homebrew formula check the sha-256 of the

@@ -802,3 +802,10 @@ actionable.
   merges: about 1 in 400 on busy repos (January 2027). The next event's
   `before` is then a commit that no event has as `after`. Never read
   "no event" as "not merged" (rule 119).
+- GitHub's search follows no rename (live 2027-01-02): `repo:facebook/rocksdb`
+  gives 0 rows and no error since the repo is `meta/rocksdb`, as a name that
+  does not exist does. `repository(owner:, name:)` follows one, and
+  `/repos/{name}` redirects. `GitHub::search_page_of` asks for the named
+  repos beside the rows (`search::with_repos`, alias `named0`): the same
+  point, no time more. A new search by name needs a name read now:
+  `landed::RepoNow` comes with each read of the default branch.

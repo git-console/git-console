@@ -929,6 +929,28 @@ pub trait Provider {
         moved: &std::collections::HashSet<String>,
     ) -> impl Future<Output = Result<crate::landed::TagList>> + Send;
 
+    /// A repo's published releases back to `from_ms`, or its tags, as
+    /// `tags` gives them and with a higher page cap (#42): for the first
+    /// release of one old PR.
+    fn releases_from(
+        &self,
+        _repo_node_id: &str,
+        _from_ms: i64,
+    ) -> impl Future<Output = Result<crate::landed::TagList>> + Send {
+        async { Err(crate::Error::NotImplemented("releases after a merge")) }
+    }
+
+    /// Which of `tags`, and whether the default branch, hold the commit
+    /// `oid` (#42), by a compare of each with it.
+    fn holders(
+        &self,
+        _repo_node_id: &str,
+        _oid: &str,
+        _tags: &[String],
+    ) -> impl Future<Output = Result<crate::first_release::Holders>> + Send {
+        async { Err(crate::Error::NotImplemented("releases that hold a commit")) }
+    }
+
     /// Where releases left the default branch (#879): for each tag in
     /// `tags`, the commits of the branch it holds, by a compare with the
     /// branch at `tip` (a commit oid, never a branch name), and how many
@@ -1501,6 +1523,23 @@ impl<P: Provider> Provider for Guarded<P> {
         moved: &std::collections::HashSet<String>,
     ) -> impl Future<Output = Result<crate::landed::TagList>> + Send {
         self.inner.tags(repo_node_id, from_ms, moved)
+    }
+
+    fn releases_from(
+        &self,
+        repo_node_id: &str,
+        from_ms: i64,
+    ) -> impl Future<Output = Result<crate::landed::TagList>> + Send {
+        self.inner.releases_from(repo_node_id, from_ms)
+    }
+
+    fn holders(
+        &self,
+        repo_node_id: &str,
+        oid: &str,
+        tags: &[String],
+    ) -> impl Future<Output = Result<crate::first_release::Holders>> + Send {
+        self.inner.holders(repo_node_id, oid, tags)
     }
 
     fn branch_points(

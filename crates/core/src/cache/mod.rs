@@ -26,12 +26,12 @@ pub use issues::{
     StoredIssueDetail, StoredRelated,
 };
 pub use issues::{SaidNow, StateRead};
-pub use read::Window;
 pub use read::{
     CheckMedian, DriftKind, MEDIAN_FROM, PrDetailView, PrDetailsView, PrHandle, PrPreview,
     PrSummary, PrView, PrefetchPlan, PrefetchRead, PrefetchWant, ScheduleState, SectionSize,
     SectionView, SyncError, SyncStatus, WithSummary,
 };
+pub use read::{NamedRepo, Window};
 pub use read::{bodies_code, threads_code};
 pub use triage::{Looked, QueueAsk, repo_key as triage_key};
 pub use write::{
@@ -1302,7 +1302,12 @@ impl Cache {
         self.read(move |conn| read::repo_id(conn, &full_name)).await
     }
 
-    /// Store a repo seen outside a PR.
+    /// A cached repo by a name it has or had (ADR 0006).
+    pub async fn named_repo(&self, full_name: String) -> Result<Option<read::NamedRepo>> {
+        self.read(move |conn| read::named_repo(conn, &full_name))
+            .await
+    }
+
     /// Replace one repo's events and landings with the ones in the cache
     /// file `fresh`, in one transaction (NEX-92). Returns the events and
     /// landed commits now stored for the repo.
@@ -1398,14 +1403,39 @@ impl Cache {
     }
 
     /// Store a `[changes] repos` entry a lookup found, already in my
-    /// world (NEX-353): the prune keeps it.
+    /// world (NEX-353): the prune keeps it. And the name it was `asked`
+    /// for by, which still finds it after a rename.
     pub async fn record_config_repo(
         &self,
+        asked: String,
         repo: RepoRecord,
         started_ms: i64,
         now_ms: i64,
     ) -> Result<()> {
-        self.call(move |conn| write::record_config_repo(conn, &repo, started_ms, now_ms))
+        self.call(move |conn| write::record_config_repo(conn, &asked, &repo, started_ms, now_ms))
+            .await
+    }
+
+    /// Store a repo's name and visibility as the host says them now.
+    pub async fn record_repo_now(
+        &self,
+        repo_db_id: u64,
+        now: crate::landed::RepoNow,
+        started_ms: i64,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_repo_now(conn, repo_db_id, now, started_ms))
+            .await
+    }
+
+    /// Store that the host answers `asked` with this repo, which has
+    /// another name now.
+    pub async fn record_old_name(
+        &self,
+        asked: String,
+        repo_db_id: u64,
+        started_ms: i64,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_name(conn, &asked, repo_db_id, started_ms))
             .await
     }
 
@@ -1949,6 +1979,30 @@ impl Cache {
     /// never.
     pub async fn review_wait_read_ms(&self, repo_db_id: u64) -> Result<Option<i64>> {
         self.read(move |conn| read::review_wait_read_ms(conn, repo_db_id))
+            .await
+    }
+
+    /// A merged PR that Landed does not hold, as the read of its first
+    /// release asks for it (#42). `None`: Landed holds it, it did not
+    /// merge, or its merge commit or time is not known.
+    pub async fn first_release_target(
+        &self,
+        id: PrId,
+    ) -> Result<Option<crate::first_release::Target>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| read::first_release_target(conn, &host, &id))
+            .await
+    }
+
+    /// The first release of a merged PR (#42). See
+    /// [`write::record_first_release`].
+    pub async fn record_first_release(
+        &self,
+        id: PrId,
+        merge_oid: String,
+        first: crate::first_release::FirstRelease,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_first_release(conn, &id, &merge_oid, &first))
             .await
     }
 

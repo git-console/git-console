@@ -983,8 +983,9 @@ pub async fn fetch_pr<P: crate::provider::Provider>(
     }
 }
 
-/// `pr status --sync`: `fetch_pr`, then the PR's base drift (NEX-387).
-/// Only this command reads drift in the shell: `:next`'s sync, writes
+/// `pr status --sync`: `fetch_pr`, then an open PR's base drift (NEX-387)
+/// or the first release of a merged one that Landed does not hold (#42).
+/// Only this command reads them in the shell: `:next`'s sync, writes
 /// and `ci rerun` read PRs through `fetch_pr` alone (NEX-410).
 pub async fn fetch_pr_status<P: crate::provider::Provider>(
     provider: &P,
@@ -995,8 +996,9 @@ pub async fn fetch_pr_status<P: crate::provider::Provider>(
     crate::events::not_held(cache, clock).await?;
     fetch_pr(provider, cache, target, clock).await?;
     let id = find_pr(cache, target).await?.ok_or_else(not_stored)?;
-    let pr = cache.get_pr(id).await?.ok_or_else(not_stored)?;
-    read_drift(provider, cache, &pr, clock).await
+    let pr = cache.get_pr(id.clone()).await?.ok_or_else(not_stored)?;
+    read_drift(provider, cache, &pr, clock).await?;
+    crate::first_release::read_for_command(provider, cache, id, clock).await
 }
 
 /// A command starts no new slice of the PRs merged since the merge base
@@ -1123,7 +1125,13 @@ pub async fn read_pr<P: crate::provider::Provider>(
         repo_db_id: detail.pr.repo.db_id,
         number: detail.pr.number,
     };
+    let now_named = detail.pr.repo.full_name.clone();
     cache.record_pr_detail(started, detail).await?;
+    if !now_named.eq_ignore_ascii_case(full_name) {
+        cache
+            .record_old_name(full_name.to_owned(), id.repo_db_id, started)
+            .await?;
+    }
     cache.get_pr(id).await?.ok_or_else(not_stored)
 }
 
