@@ -5372,16 +5372,26 @@ async fn next_shows_the_snooze_problem_of_its_place_in_the_queue() {
     let state_dir = Dir::new("next-snooze-problem-state");
     STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
     let (mut run, state, _dir) = open_session("next-snooze-problem").await;
-    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    // Mine, with red CI: it waits on me after each of the searches. Time
+    // runs on while this test waits, and the searches with it.
+    let mut red = waiting_pr(1);
+    red.author_login = Some("me".into());
+    red.details.as_mut().unwrap().ci_state = Some(CiState::Failure);
+    *state.fallback.lock().unwrap() = Some(vec![red]);
     let file = crate::next::snooze::file(&state_dir.0, &owner().account);
-    // The queue once, for the row's fingerprint.
+    // The queue once all of it is read, for the row's fingerprint.
     run.send(Command::Next { sync: false }).await;
     let row = loop {
-        let Update::Next { shown, .. } = run.until(|u| matches!(u, Update::Next { .. })).await
+        let Update::Next { shown, syncing, .. } =
+            run.until(|u| matches!(u, Update::Next { .. })).await
         else {
             unreachable!()
         };
-        if let Some(r) = shown.queue.rows.first() {
+        let read = shown.queue.sources.iter().all(|(_, s)| s.is_some());
+        if !syncing
+            && read
+            && let Some(r) = shown.queue.rows.first()
+        {
             break r.pr.clone();
         }
     };
@@ -5404,14 +5414,9 @@ async fn next_shows_the_snooze_problem_of_its_place_in_the_queue() {
     })
     .await;
     run.send(Command::Next { sync: false }).await;
-    // A's save ran: it made the lock file, and has let go of the lock
-    // once this test can take it. Only then the folder goes, and snooze
-    // B is saved before those answers are sent.
-    let mut lock_file = file.as_os_str().to_owned();
-    lock_file.push(".lock");
-    let lock_file = std::path::PathBuf::from(lock_file);
-    saved(|| lock_file.exists()).await;
-    drop(hold_saves(&file));
+    // A's save ran. Only then the folder goes, and snooze B is saved
+    // before those answers are sent.
+    saved(|| crate::paths::EDITED.lock().unwrap().contains(&file)).await;
     std::fs::remove_dir_all(&file).unwrap();
     run.send(Command::Snooze {
         id: row.id.clone(),

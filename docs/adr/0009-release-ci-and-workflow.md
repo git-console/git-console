@@ -31,15 +31,14 @@ older run, never a run on `main`):
   OpenSSF Scorecard (`main`, weekly). Both jobs skip while the repository
   is private (code scanning is paid there), so they cost nothing until
   open-sourcing day.
-- `scheduled.yml`: advisories daily; on Mondays the whole test suite on
-  Windows (`--no-fail-fast`, NEX-165: Windows minutes cost 2x, so weekly,
-  not per PR) and the fixture contract (NEX-92), which opens a Linear issue when
+- `platforms.yml`: the whole test suite on macOS and Windows
+  (`--no-fail-fast`), daily when `main` changed and each Monday.
+- `scheduled.yml`: advisories daily; on Mondays the fixture contract (NEX-92), which opens a Linear issue when
   GitHub's answers no longer match `crates/github/tests/fixtures`.
-- Before a build-dependency change is merged, the same workflow can run
-  with `portability=true` on its branch: Windows tests and native builds
+- Before a build-dependency change is merged, `platforms.yml` can run
+  with `portability=true` on its branch: the tests above and native builds
   of both musl targets with the `dist` profile, followed by a static-link
-  check and a `--version` smoke test. This mode skips advisories and the
-  fixture contract. It adds no scheduled or per-PR jobs and publishes
+  check and a `--version` smoke test. It adds no scheduled or per-PR jobs and publishes
   nothing. Use it when a change affects the release toolchain, as the
   switch to aws-lc-rs does (ADR 0008).
   Manual Windows runs cache their build for follow-up checks. A separate
@@ -47,6 +46,10 @@ older run, never a run on `main`):
   since dispatch jobs do not appear in the PR check rollup. Only this
   reporting job has `statuses: write`; it checks out no repository code.
 Dependabot for actions, cargo and the toolchain.
+
+CI minutes since the repository is public (2027-01-01): standard runners
+are free, macOS and Windows too. So both run daily. They do not run per PR:
+macOS takes about 15 minutes, Windows 25. The rest of this part is from the private time.
 
 CI minutes (NEX-54): GitHub bills each job by the started minute, and the
 Free plan gives 2,000 Linux minutes a month on private repos. So jobs that

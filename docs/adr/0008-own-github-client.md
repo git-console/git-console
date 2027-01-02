@@ -208,7 +208,7 @@ Costs (measured 2026-10-26, release, Apple M3 Pro, 12 cores):
   Homebrew's OpenSSL 4), so it builds and links AWS-LC statically unless
   a build machine has a real AWS-LC install. `AWS_LC_SYS_USE_SYSTEM=0`
   turns the search off.
-- Windows and both musl targets must pass the Scheduled workflow's
+- Windows and both musl targets must pass the Platforms workflow's
   manual `portability=true` mode before merge (ADR 0009). It runs the
   Windows tests and builds both musl binaries with the release profile
   on native runners. Ordinary PR CI covers Linux x86_64 with glibc.

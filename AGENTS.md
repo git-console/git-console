@@ -232,7 +232,8 @@ nearest one.
   parallel, and two tests on one directory corrupt each other.
 - When you break code on purpose to prove a test, restore the saved text.
   Never `git checkout` the file: it also drops your uncommitted fix.
-- CI minutes: each job bills by the started minute (budget in ADR 0009).
+- CI minutes: standard runners are free since the repository is public.
+  The queue and the GitHub API budget are not: the rules here still hold.
   Add steps to an existing job; add a job only with a reason.
   Every CI job has `timeout-minutes`: a stalled apt mirror once held the
   speed gates 6 h (NEX-267). A new job or a network step gets one too.
@@ -345,10 +346,10 @@ nearest one.
   a test. A command of 4 letters or more changes the header layout (doc
   29). In Markdown, put a command in backticks: the script reads the name
   outside them as the product. Write "two gic windows", not "two gic".
-- Windows (NEX-165): the tests run only in the `Scheduled` workflow
-  (weekly, or `gh workflow run Scheduled --ref <branch>`; about 35 min,
-  2x minutes). Read its result: it failed or stopped at its limit all of
-  December 2026, and no PR shows that. `/home/u` is not absolute there (no drive): path tests
+- macOS and Windows: the tests run only in the `Platforms` workflow
+  (daily, or `gh workflow run Platforms --ref <branch>`; 15 to 25 min).
+  Read its result: no PR shows it. "The job was not acquired by Runner"
+  means that GitHub had no free Mac: run it again. On Windows, `/home/u` is not absolute there (no drive): path tests
   build absolute paths per system. Build shown paths with `Path::join`;
   doctor snapshots replace `MAIN_SEPARATOR` with `/`. Windows cannot
   delete an open file, and a dropped `Cache` closes its file later, on
