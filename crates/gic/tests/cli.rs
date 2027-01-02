@@ -3956,10 +3956,10 @@ mod agent {
         assert_eq!(rows[2]["more"], true);
         let keys: Vec<&String> = rows[1].as_object().unwrap().keys().collect();
         assert_eq!(keys, ["ci", "number", "trust", "type"]);
-        // The review queue was never synced: no rows, and no sync time.
-        let rows = records(&sb.run(&["pr", "list", "--needs-review", "--ndjson"], &[]));
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0]["synced_at_ms"], serde_json::Value::Null);
+        // The review queue was never synced: that is not an empty queue.
+        let out = sb.run(&["pr", "list", "--needs-review", "--ndjson"], &[]);
+        assert_eq!(out.status.code(), Some(4), "{out:?}");
+        assert_eq!(json_error(&out)["error"]["code"], "not_found");
         let status = |args: &[&str]| sb.run(args, &[]).status.code();
         assert_eq!(
             status(&["pr", "list", "--section", "nope", "--json"]),
@@ -8911,7 +8911,9 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
         assert_eq!(out.status.code(), Some(0), "{out:?}");
         assert!(rows(&list(&[], &[])) > 0, "the config's own tab stays");
         config(mine);
-        assert_eq!(rows(&list(&[], &[])), 0, "the removed tab is forgotten");
+        let out = list(&[], &[]);
+        assert_eq!(out.status.code(), Some(4), "forgotten: {out:?}");
+        assert_eq!(json_error(&out)["error"]["code"], "not_found");
     }
 
     /// NEX-424: `issue triage --sync` reads the repos the config names,
@@ -9157,7 +9159,7 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
         assert!(gh.issue_mutations().is_empty(), "a dry run sent");
 
         // `issue list` names no issue: the folder never narrows the tab.
-        let out = sb.run_in(&deep, &["issue", "list", "--json"], &gh_repo);
+        let out = sb.run_in(&deep, &["issue", "list", "--sync", "--json"], &write_env);
         assert_eq!(out.status.code(), Some(0), "{out:?}");
         let list = json(&out);
         assert!(list["meta"]["repo"].is_null(), "{list}");
