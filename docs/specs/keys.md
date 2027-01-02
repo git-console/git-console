@@ -123,8 +123,8 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | `M` | the CI board, `:ci` (as you left it; it reads again). The last of the places in the grid and the footer |
 | `F` | Following, tab 3 of `:next`, on the row of the issue or the PR under the cursor, or the issue's fix, when it is followed. A place of its own, as `L` and `M`: `Q` still opens the tab that you chose last by a digit or Tab. Only once the session sent what is followed (then the tabs' hint is `tab/1-4`: Shipped is tab 4); after `M` the last key in the grid and footer |
 | `*` | follow or mute the change of the row; once the whole set is read, its label says what it will do there: `follow`, `unfollow`, `mute` or `unmute`, by core's rule (`follows::after_toggle`), each in the same cells: on a Following row its own change, also when it is not stored; elsewhere the issue under the cursor, else its stored PR, in every view. Mine are followed by themselves: `*` mutes one, and again follows it again. Another's: `*` follows it, and again no longer. The session decides it against the follow file, so a second press always undoes the first, and the header says what it did (`#4812 muted`). Kept per account in the follow file (`docs/specs/follow.md`, section 2); `gic demo` keeps it for the run. Only once the session sent what is followed; while the follow file cannot be read, `*` says so and changes nothing. In the grid's act column, after the view's own keys |
-| `y` `Y` | copy menu, copy the ref (views with `o`). On a PR the menu's last row is `agent context`: the command `gic agent-context '<the PR's URL>'`, never host text; with `--account login@host` when a second account of the host has a cache on this machine |
-| `o` | open in the browser (views with a page on GitHub). In activity's By PR: the PR's page; on a ref whose PR is not known, its newest event's page |
+| `y` `Y` | copy menu, copy the ref (views with `o`). On a PR the menu's last row is `agent context`: the command `gic agent-context '<the PR's URL>'`, never host text; with `--account login@host` when a second account of the host has a cache on this machine. In the diff, `this line` after it is the link that `o` opens |
+| `o` | open in the browser (views with a page on GitHub). In the diff: GitHub's page of that diff at the place on screen, where a new line comment is written: the line of the chosen thread, else the first line on screen, else the file. In activity's By PR: the PR's page; on a ref whose PR is not known, its newest event's page |
 | `j` `k`, arrows | move or scroll |
 | PgDn PgUp, Space | page |
 | `g` `G`, Home End | first, last |
@@ -310,7 +310,7 @@ the folded files under the cursor, else the first fold: the files that
 only moved with the new base, and the files only the new base changed. That diff takes the diff's
 keys, but offers no writes (`v`, `c`, `a`) and no Viewed marks (`u`);
 `r` reads it again from the file in view and `o` opens GitHub's compare
-of the two versions.
+of the two versions, at the line on screen.
 A patch of patches has no lines around its hunks to show (`e`, `E` are
 not offered).
 

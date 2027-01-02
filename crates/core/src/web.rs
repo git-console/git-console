@@ -3,7 +3,8 @@
 //!
 //! A URL is built only from checked parts: the host, `owner/name`, a
 //! number, object IDs. Never from host text, with one exception: a file's
-//! path, percent-encoded (`Page::Blob`, NEX-301). The browser starts as gh
+//! path, percent-encoded (`Page::Blob`, NEX-301) or as its SHA-256
+//! (`Page::InDiff`). The browser starts as gh
 //! starts it: `GH_BROWSER`, then `BROWSER`, then the system's opener; no
 //! shell, the URL as the last argument, and no terminal (streams go to
 //! null), so a launcher cannot write over the screen.
@@ -78,6 +79,31 @@ pub enum Page {
         number: u64,
         comment: u64,
     },
+    /// A file in a page that shows a diff (a PR's files, a commit or a
+    /// range), at a line of it when one is known. GitHub names the file by
+    /// the SHA-256 of its path, the new one of a renamed file (read from
+    /// its pages, 2027-01-02). The path is host text; only its hash goes
+    /// into the URL.
+    InDiff {
+        page: Box<Page>,
+        path: String,
+        line: Option<DiffLine>,
+    },
+}
+
+/// A line of a diff on GitHub's page, by its number on one side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffLine {
+    Old(u32),
+    New(u32),
+}
+
+/// Before the SHA-256 in `Page::InDiff`'s URL.
+const PLACE: &str = "#diff-";
+
+/// `url` without the place in a diff that `Page::InDiff` adds.
+pub fn without_place(url: &str) -> &str {
+    url.split_once(PLACE).map_or(url, |(page, _)| page)
 }
 
 /// A longer encoded path has no link: terminals leave out a link of more
@@ -211,6 +237,23 @@ pub fn url(page: &Page, host: &Host) -> Option<String> {
                 base(repo)?
             ))
         }
+        Page::InDiff { page, path, line } => {
+            matches!(
+                **page,
+                Page::Pr { files: true, .. } | Page::Commit { .. } | Page::Range { .. }
+            )
+            .then_some(())?;
+            // GitHub's text for bytes that are not UTF-8: another path.
+            (!path.is_empty() && !path.contains('\u{fffd}')).then_some(())?;
+            let line = match line {
+                None => String::new(),
+                Some(DiffLine::Old(0) | DiffLine::New(0)) => return None,
+                Some(DiffLine::Old(n)) => format!("L{n}"),
+                Some(DiffLine::New(n)) => format!("R{n}"),
+            };
+            let file = crate::sha256::hex(path);
+            Some(format!("{}{PLACE}{file}{line}", url(page, host)?))
+        }
     }
 }
 
@@ -240,6 +283,7 @@ pub fn label(page: &Page) -> Option<String> {
             short(from)?,
             short(to)?
         )),
+        Page::InDiff { page, .. } => label(page),
         // Only a link of the terminal: nothing copies it.
         Page::Blob { .. } => None,
     }
@@ -255,6 +299,7 @@ fn pr_of(page: &Page) -> Option<(&str, u64)> {
         {
             Some((checked_repo(repo)?, *number))
         }
+        Page::InDiff { page, .. } => pr_of(page),
         _ => None,
     }
 }
@@ -277,7 +322,11 @@ fn checked_account(account: &str) -> Option<&str> {
 /// pass its check, the page names no PR, or the URL has no host.
 pub fn copy_text(page: &Page, what: &CopyWhat, host: Option<&Host>) -> Option<String> {
     match what {
-        CopyWhat::Url => url(page, host?),
+        CopyWhat::Url => url(page, host?).map(|u| without_place(&u).to_owned()),
+        CopyWhat::Place => match page {
+            Page::InDiff { .. } => url(page, host?),
+            _ => None,
+        },
         CopyWhat::Label => label(page),
         CopyWhat::Number => pr_of(page).map(|(_, n)| format!("#{n}")),
         CopyWhat::Checkout => {
@@ -372,12 +421,19 @@ impl Os {
 
 /// Whether `url` has the shape `url` builds: https, then only letters,
 /// digits, `-_./:` and, for a file's path, `%` and two hex digits; at its
-/// end `#` and lines of a file or a comment. Checked again where it
+/// end `#` and lines of a file, a comment or a place in a diff. Checked again where it
 /// leaves gic (a command line, a terminal link), so no escape, quote or
 /// space can reach it.
 pub fn is_built(url: &str) -> bool {
     let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let line = |s: &str| s.strip_prefix('L').is_some_and(number);
+    let place = |s: &str| {
+        let hex = |b: &u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+        s.is_ascii()
+            && s.len() >= 64
+            && s.as_bytes()[..64].iter().all(hex)
+            && (s.len() == 64 || s[64..].strip_prefix(['L', 'R']).is_some_and(number))
+    };
     let (page, at) = match url.split_once('#') {
         Some((page, at)) => (page, Some(at)),
         None => (url, None),
@@ -394,6 +450,7 @@ pub fn is_built(url: &str) -> bool {
             p.len() >= 2 && p.as_bytes()[..2].iter().all(hex) && plain(p)
         })
         && at.is_none_or(|at| match at.split_once('-') {
+            Some(("diff", at)) => place(at),
             Some((a, b)) => line(a) && line(b),
             None => line(at) || at.strip_prefix("discussion_r").is_some_and(number),
         })
@@ -614,6 +671,85 @@ mod tests {
         let opens = |path: &str| command(&at(path).unwrap(), &env, Os::Windows, &|_| true);
         assert!(opens("src/a.rs").is_ok());
         assert!(opens("%PATH%").is_err());
+    }
+
+    /// A place in a diff as GitHub's own page links it (cli/cli#14796,
+    /// 2027-01-02). The path is host text: only its hash is in the URL.
+    /// It opens, and the copy menu has the page's URL and the place's.
+    #[test]
+    fn a_line_of_a_diff_links_as_githubs_page_does() {
+        const FILE: &str = "e96522c432194385a40054017f7cd2a8be967546c871fc9c8632dc25e54bdfd6";
+        let gh = Host::github_com();
+        let pr = || Page::Pr {
+            repo: "cli/cli".into(),
+            number: 14796,
+            files: true,
+        };
+        let at = |page: Page, path: &str, line| Page::InDiff {
+            page: Box::new(page),
+            path: path.into(),
+            line,
+        };
+        let doc = "docs/install_linux.md";
+        let files = "https://github.com/cli/cli/pull/14796/files";
+        let range = Page::Range {
+            repo: "cli/cli".into(),
+            from: OID.into(),
+            to: OID.into(),
+        };
+        let compare = format!("https://github.com/cli/cli/compare/{OID}..{OID}");
+        let commit = Page::Commit {
+            repo: "cli/cli".into(),
+            oid: OID.into(),
+        };
+        let env = Env {
+            gh_browser: Some("log-it".into()),
+            ..Env::default()
+        };
+        for (page, line, base, end) in [
+            (pr(), Some(DiffLine::New(254)), files, "R254"),
+            (pr(), Some(DiffLine::Old(251)), files, "L251"),
+            (pr(), None, files, ""),
+            (range, Some(DiffLine::New(7)), &*compare, "R7"),
+            (
+                commit,
+                None,
+                &*format!("https://github.com/cli/cli/commit/{OID}"),
+                "",
+            ),
+        ] {
+            let place = at(page, doc, line);
+            let u = url(&place, &gh).unwrap();
+            assert_eq!(u, format!("{base}#diff-{FILE}{end}"));
+            assert_eq!(without_place(&u), base);
+            assert!(command(&u, &env, Os::Windows, &|_| true).is_ok(), "{u}");
+            let copied = |what| copy_text(&place, &what, Some(&gh));
+            assert_eq!(copied(CopyWhat::Url).as_deref(), Some(base));
+            assert_eq!(copied(CopyWhat::Place), Some(u));
+        }
+        let line = Some(DiffLine::New(1));
+        let hostile = url(&at(pr(), "a b/%PATH%\u{1b};.rs", line), &gh).unwrap();
+        assert!(is_built(&hostile) && !hostile.contains('%'), "{hostile}");
+        assert_eq!(
+            label(&at(pr(), doc, line)).as_deref(),
+            Some("cli/cli#14796")
+        );
+        assert_eq!(copy_text(&pr(), &CopyWhat::Place, Some(&gh)), None);
+
+        assert_eq!(url(&at(pr(), "", line), &gh), None);
+        assert_eq!(url(&at(pr(), "caf\u{fffd}.rs", line), &gh), None);
+        assert_eq!(url(&at(pr(), doc, Some(DiffLine::New(0))), &gh), None);
+        let talk = Page::Pr {
+            repo: "cli/cli".into(),
+            number: 14796,
+            files: false,
+        };
+        assert_eq!(url(&at(talk, doc, line), &gh), None, "shows no diff");
+        for bad in ["", "R1", "x", "-R1", "M1", "R1-R2"] {
+            let cut = if bad.is_empty() { &FILE[1..] } else { FILE };
+            let u = format!("{files}#diff-{cut}{bad}");
+            assert_eq!(is_built(&u), bad == "R1", "{u}");
+        }
     }
 
     /// NEX-233: two versions compare with two dots, from checked parts.

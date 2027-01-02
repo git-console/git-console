@@ -12,6 +12,8 @@ tool copies the matching section into the GitHub release notes.
   left out. Rows also carry GitHub's `author_association`.
 
 ### Changed
+- `o` in the diff opens GitHub at the line on screen, not at the top of the
+  page. `y` there also copies a link to that line.
 - `gic mcp`: a call to a tool that does not exist is now a JSON-RPC error
   (`-32602`), not a tool result. For clients of MCP revision 2026-07-28, each
   result names its server.
