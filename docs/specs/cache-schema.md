@@ -4277,6 +4277,37 @@ No CLI or MCP command starts this optional work.
     - When GitHub's own event comes later, it takes the landings, and the
       event from the PR is removed.
 
+120. A failed rollup whose checks are not read by name (schema step 119).
+    - GitHub counts a cancelled check as failed, so a failed rollup alone
+      does not say that CI failed. The names tell it, and a sync reads
+      them for 20 commits per repo (rule 65). In a busy repo that left
+      most failed landings "not known": 391 of 502 in
+      home-assistant/core, 174 of 304 in microsoft/playwright (January
+      2027).
+    - GitHub also counts the checks by state, for 100 commits in one
+      request of 1 point. `landed_commits.rollup_counted` holds what the
+      counts say: `failed` (a check failed, none was cancelled),
+      `cancelled` (the reverse) or `unclear` (both, or neither). GitHub
+      counts an older run of a check too, so with both only the names
+      tell which run is the newest.
+    - It counts only while no names are stored: the schema refuses it
+      next to `rollup_failed`. `failed` makes the CI of the landing
+      `fail`, but not while an Actions run on it goes on, which can be
+      the re-run of what failed. `cancelled` reads as a list of cancelled
+      checks. `unclear` stays "not known" (`Checks::of`, `ci_with`, and
+      `failed_ci` in SQL).
+    - Read for each failed rollup of a sync whose names the sync did not
+      read, then for stored ones with neither, at most 300 in a sync
+      (`LandedWork::counts_due`), also while the GraphQL budget is low.
+    - As the names, a count holds for the read it came with. A later read
+      with no count keeps `failed` with its state and its time, and drops
+      the other two.
+    - The names of the newest 10 `unclear` landings are due before the
+      others.
+    - A failure with no name says nothing of the branch later: no red
+      streak, and a followed PR reads "main CI failed" and is not off
+      track (`LandedRow::names_not_read`).
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

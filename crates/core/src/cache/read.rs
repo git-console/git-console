@@ -9605,7 +9605,8 @@ pub(super) fn landed_work(
     // or whose failed push workflows are not, as stored before step 66.
     // #900: or a list stored before #900, which counts a cancelled check
     // as failed (`RollupCheck::known`): read once again, so that a
-    // cancelled check is told from a failed one.
+    // cancelled check is told from a failed one. The newest 10 whose
+    // counts cannot tell it (rule 120) come first: only the names can.
     let checks_due = tx
         .prepare(
             "SELECT c.oid FROM landed_commits c JOIN events e ON e.event_key = c.event_key
@@ -9616,7 +9617,10 @@ pub(super) fn landed_work(
                                WHERE json_type(j.value, '$.cancelled') IS NULL)
                     OR EXISTS (SELECT 1 FROM json_each(c.rollup_failed_push) j
                                WHERE json_type(j.value, '$.cancelled') IS NULL))
-             ORDER BY e.occurred_at_ms DESC, c.position ASC
+             ORDER BY c.rollup_counted IS 'unclear'
+                        AND row_number() OVER (PARTITION BY c.rollup_counted
+                              ORDER BY e.occurred_at_ms DESC, c.position ASC) <= ?3 / 2 DESC,
+                      e.occurred_at_ms DESC, c.position ASC
              LIMIT ?3",
         )
         .and_then(|mut s| {
@@ -9627,6 +9631,24 @@ pub(super) fn landed_work(
             .collect::<rusqlite::Result<Vec<_>>>()
         })
         .map_err(|e| Error::cache("read failed rollups to name", e))?;
+    // Rule 120: failed rollups with neither names nor counts.
+    let counts_due = tx
+        .prepare(
+            "SELECT c.oid FROM landed_commits c JOIN events e ON e.event_key = c.event_key
+             WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2
+               AND c.rollup_state IN ('FAILURE', 'ERROR')
+               AND c.rollup_failed IS NULL AND c.rollup_counted IS NULL
+             ORDER BY e.occurred_at_ms DESC, c.position ASC
+             LIMIT ?3",
+        )
+        .and_then(|mut s| {
+            s.query_map(
+                params![repo, from_ms, crate::landed::ROLLUPS_PER_SYNC as i64],
+                |r| r.get::<_, String>(0),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read failed rollups to count", e))?;
     // #905: the landings after a check's red whose passed checks are due.
     let chain_rollups = tx
         .prepare(
@@ -9704,6 +9726,7 @@ pub(super) fn landed_work(
         jobs_due,
         rollup_due,
         checks_due,
+        counts_due,
         passed_due,
     })
 }
@@ -9964,7 +9987,9 @@ pub(super) fn landed_select(filter: &str) -> String {
             s.frontier_oid IS NOT NULL,
             -- From the row that gives the title.
             CASE WHEN c.pr_title IS NOT NULL THEN c.pr_author_association
-                 ELSE p.author_association END
+                 ELSE p.author_association END,
+            -- Rule 120: what the counts of its checks, and the tip's, say.
+            c.rollup_counted, t0.rollup_counted
      FROM landed_commits c
      JOIN events e ON e.event_key = c.event_key
      LEFT JOIN landed_commits t0
@@ -10040,8 +10065,14 @@ fn landed_rows<P: rusqlite::Params>(
         // The rollup of the commit, and of the tip (NEX-333).
         (StoredRollup, StoredRollup),
     );
-    // Read, state, failed checks, failed push workflows.
-    type StoredRollup = (bool, Option<String>, Option<String>, Option<String>);
+    // Read, state, failed checks, failed push workflows, counts (rule 120).
+    type StoredRollup = (
+        bool,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
     // The PR's title, author and size (NEX-162), whether a person
     // reviewed it (#676), and the author's tie to the repo.
     type PrPart = (
@@ -10091,8 +10122,8 @@ fn landed_rows<P: rusqlite::Params>(
                 ),
                 (r.get(20)?, r.get(21)?, r.get(22)?, r.get(23)?, r.get(24)?),
                 (
-                    (r.get(28)?, r.get(29)?, r.get(30)?, r.get(34)?),
-                    (r.get(31)?, r.get(32)?, r.get(33)?, r.get(35)?),
+                    (r.get(28)?, r.get(29)?, r.get(30)?, r.get(34)?, r.get(40)?),
+                    (r.get(31)?, r.get(32)?, r.get(33)?, r.get(35)?, r.get(41)?),
                 ),
             ))
         })
@@ -10237,8 +10268,12 @@ fn landed_rows<P: rusqlite::Params>(
             stored_list(rollup.2.as_deref())?,
             stored_list(rollup.3.as_deref())?,
         );
-        let checks =
-            crate::landed::Checks::of(others.as_deref(), on_push.as_deref(), !stored.is_empty());
+        let checks = crate::landed::Checks::of(
+            others.as_deref(),
+            on_push.as_deref(),
+            !stored.is_empty(),
+            crate::landed::Counted::from_stored(rollup.4.as_deref()),
+        );
         let (others, on_push) = (others.unwrap_or_default(), on_push.unwrap_or_default());
         let cancelled_checks =
             crate::landed::cancelled_checks(&others, &on_push, !stored.is_empty());
@@ -10616,6 +10651,8 @@ pub(super) struct Reached {
     pub(super) rollup_state: Option<String>,
     pub(super) rollup_failed: Option<String>,
     pub(super) rollup_failed_push: Option<String>,
+    /// What the counts of its checks say (rule 120).
+    pub(super) rollup_counted: Option<crate::landed::Counted>,
     /// The checks its rollup passed (#905); `None`: not read.
     pub(super) rollup_passed: Option<String>,
     /// When gic fetched its event.
@@ -10677,7 +10714,7 @@ pub(super) fn reach_sql(base: &str, people: &str, n: usize) -> String {
                 c.rollup_failed_push, e.fetched_at_ms,
                 c.position = 0 OR e.kind = 'merge_queue_merge', ({base}) IS TRUE,
                 CASE WHEN ({base}) THEN ({people}) END,
-                c.mapped_seq, t0.rowid, c.rollup_passed
+                c.mapped_seq, t0.rowid, c.rollup_passed, c.rollup_counted
          FROM json_each(?{}) j
          CROSS JOIN repos r ON r.repo_db_id = j.value
          CROSS JOIN landed_commits c ON c.repo_db_id = r.repo_db_id
@@ -10786,6 +10823,9 @@ impl Reach {
                         mapped_seq: r.get(17)?,
                         tip: r.get(18)?,
                         rollup_passed: r.get(19)?,
+                        rollup_counted: crate::landed::Counted::from_stored(
+                            r.get_ref(20)?.as_str_or_null()?,
+                        ),
                     },
                 ))
             })
@@ -11203,22 +11243,26 @@ impl<'a> RowFacts<'a> {
         }
         // The newest settled rollup then. One that failed counts as red,
         // also when its checks were not read, but for one whose checks
-        // were only cancelled (#900).
-        let rollup: Option<(i64, String)> = conn
+        // were only cancelled (#900), by name or by GitHub's counts (rule
+        // 120).
+        let rollup: Option<(i64, String, bool)> = conn
             .prepare_cached(
-                "SELECT m.seq, c.rollup_state FROM main_chain m
+                "SELECT m.seq, c.rollup_state, c.rollup_counted IS 'cancelled'
+                 FROM main_chain m
                  JOIN landed_commits c ON c.repo_db_id = m.repo_db_id AND c.oid = m.oid
                  WHERE m.repo_db_id = ?1 AND m.seq <= ?2 AND c.rollup_read_ms IS NOT NULL
                    AND c.rollup_state IN ('SUCCESS', 'FAILURE', 'ERROR')
                  ORDER BY m.seq DESC LIMIT 1",
             )
             .and_then(|mut s| {
-                s.query_row(params![repo, last], |r| Ok((r.get(0)?, r.get(1)?)))
-                    .optional()
+                s.query_row(params![repo, last], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .optional()
             })
             .map_err(e)?;
         let red = match rollup {
-            Some((seq, state)) if state != "SUCCESS" => {
+            Some((seq, state, cancelled)) if state != "SUCCESS" && !cancelled => {
                 let known = self.rollups(conn, repo)?.on_chain.get(&seq);
                 known
                     .and_then(|s| s.names.as_ref())
@@ -11596,6 +11640,7 @@ fn window_counts(
                     stored_list(of_ci.rollup_failed.as_deref())?.as_deref(),
                     stored_list(of_ci.rollup_failed_push.as_deref())?.as_deref(),
                     runs,
+                    of_ci.rollup_counted,
                 ))
             })?;
             let hour = by_hour.entry(l.at_ms / HOUR_MS).or_default();
@@ -12499,8 +12544,15 @@ pub(super) fn landing_runs(
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
-    // Read, state, failed checks, failed push workflows (NEX-356).
-    type StoredRollup = (bool, Option<String>, Option<String>, Option<String>);
+    // Read, state, failed checks, failed push workflows (NEX-356), counts
+    // (rule 120).
+    type StoredRollup = (
+        bool,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
     type Head = (
         (i64, i64, Option<i64>, Option<i64>),
         Option<bool>,
@@ -12518,7 +12570,8 @@ pub(super) fn landing_runs(
                     c.rollup_read_ms IS NOT NULL, c.rollup_state, c.rollup_failed,
                     c.rollup_failed_push,
                     t0.oid, t0.rollup_read_ms IS NOT NULL, t0.rollup_state,
-                    t0.rollup_failed, t0.rollup_failed_push
+                    t0.rollup_failed, t0.rollup_failed_push,
+                    c.rollup_counted, t0.rollup_counted
              FROM landed_commits c
              JOIN events e ON e.event_key = c.event_key
              JOIN repos r ON r.repo_db_id = c.repo_db_id
@@ -12534,7 +12587,7 @@ pub(super) fn landing_runs(
                     (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?),
                     r.get(4)?,
                     r.get(5)?,
-                    (r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?),
+                    (r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(15)?),
                     (
                         r.get(10)?,
                         (
@@ -12542,6 +12595,7 @@ pub(super) fn landing_runs(
                             r.get(12)?,
                             r.get(13)?,
                             r.get(14)?,
+                            r.get(16)?,
                         ),
                     ),
                 ))
@@ -12651,7 +12705,12 @@ pub(super) fn landing_runs(
         stored_list(rollup.2.as_deref())?,
         stored_list(rollup.3.as_deref())?,
     );
-    let checks = crate::landed::Checks::of(others.as_deref(), push.as_deref(), !stored.is_empty());
+    let checks = crate::landed::Checks::of(
+        others.as_deref(),
+        push.as_deref(),
+        !stored.is_empty(),
+        crate::landed::Counted::from_stored(rollup.4.as_deref()),
+    );
     let failed_checks = crate::landed::shown_checks(
         others.unwrap_or_default(),
         push.unwrap_or_default(),
@@ -13897,7 +13956,7 @@ fn release_fixes(
 /// failed (NEX-333) and its stored lists, read since #900, name a check
 /// that failed. A cancelled check is no failure (founder, 2026-11-30
 /// (#900)), and a list stored before #900 does not tell (not known, so
-/// not failed). The push list counts only when no run is stored.
+/// not failed). With no list, GitHub's counts tell it (rule 120). The push list counts only when no run is stored.
 /// Only failed and cancelled runs are looked at: ranking every run
 /// doubled the 30-day read. A run cancelled before any job ran is no run;
 /// a commit inside a push with no run and no check of its own has its
@@ -13942,12 +14001,16 @@ fn failed_ci() -> String {
         )
     };
     let (others, push) = (named("rollup_failed"), named("rollup_failed_push"));
+    // Rule 120: not named, and GitHub counts failed checks only. Not while
+    // a run goes on: it can be the re-run of the one that failed.
+    let open = newest("w.status <> 'completed'");
     format!(
         "({failed} OR EXISTS (
     SELECT 1 FROM landed_commits u
     WHERE u.repo_db_id = c.repo_db_id AND u.oid = {ON}
       AND u.rollup_state IN ('FAILURE', 'ERROR')
       AND ({others}
+           OR (u.rollup_counted = 'failed' AND NOT {open})
            OR ({push} AND NOT EXISTS (
              SELECT 1 FROM workflow_runs o
              WHERE o.repo_db_id = u.repo_db_id AND o.head_sha = u.oid

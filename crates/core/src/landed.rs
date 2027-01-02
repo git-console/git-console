@@ -1215,6 +1215,45 @@ impl RollupRead {
     }
 }
 
+/// What the host's counts say of a failed rollup whose checks are not read
+/// by name (rule 120).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Counted {
+    /// A check failed, and none was cancelled.
+    Failed,
+    /// Checks were cancelled, and none failed.
+    Cancelled,
+    /// Both, or neither. The host counts an older run of a check too, so
+    /// only the names tell which one is the newest.
+    Unclear,
+}
+
+impl Counted {
+    /// `failed` counts what `failing_checks` takes as failed.
+    pub fn of(failed: u64, cancelled: u64) -> Self {
+        match (failed > 0, cancelled > 0) {
+            (true, false) => Self::Failed,
+            (false, true) => Self::Cancelled,
+            _ => Self::Unclear,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Unclear => "unclear",
+        }
+    }
+
+    /// From the stored word.
+    pub fn from_stored(word: Option<&str>) -> Option<Self> {
+        [Self::Failed, Self::Cancelled, Self::Unclear]
+            .into_iter()
+            .find(|c| Some(c.as_str()) == word)
+    }
+}
+
 /// One context of a commit's rollup: a check run or a commit status
 /// (NEX-333), verbatim.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1241,6 +1280,9 @@ pub enum RollupContext {
 
 /// The contexts of each commit's rollup, by commit (NEX-333).
 pub type CommitContexts = Vec<(String, Vec<RollupContext>)>;
+
+/// Commits with what the host counts of their checks (rule 120).
+pub type CommitCounts = Vec<(String, Counted)>;
 
 /// Checks of one app, workflow or status that failed on a landing,
 /// beyond its push and merge-queue workflows (NEX-333); or one of those
@@ -1553,22 +1595,35 @@ pub enum Checks {
         /// A check's newest run was cancelled.
         cancelled: bool,
     },
+    /// Not read by name; the host counts a failed check and no cancelled
+    /// one (rule 120).
+    CountedFailed,
 }
 
 impl Checks {
     /// From the stored lists: `others` (`rollup_failed`), and `push`
     /// (`rollup_failed_push`), which counts only when no run of the
     /// commit is stored (`runs_stored`), as `shown_checks` shows it.
-    /// `None`: a list not read.
+    /// `None`: a list not read; the host's counts then decide, if they can.
     pub fn of(
         others: Option<&[RollupCheck]>,
         push: Option<&[RollupCheck]>,
         runs_stored: bool,
+        counted: Option<Counted>,
     ) -> Self {
         let lists = match (others, push, runs_stored) {
             (Some(o), _, true) => [o, &[][..]],
             (Some(o), Some(p), false) => [o, p],
-            _ => return Self::NotKnown,
+            _ => {
+                return match counted {
+                    Some(Counted::Failed) => Self::CountedFailed,
+                    Some(Counted::Cancelled) => Self::Read {
+                        failed: false,
+                        cancelled: true,
+                    },
+                    Some(Counted::Unclear) | None => Self::NotKnown,
+                };
+            }
         };
         let all = || lists.iter().flat_map(|l| l.iter());
         // A failure read since #900 is a failure, whatever else is stored.
@@ -1595,8 +1650,9 @@ impl Checks {
 /// failing rollup fails the landing only when a failure explains it: a
 /// failed Actions run, or a failed check in the stored lists. Cancelled
 /// checks alone leave it `Cancelled`, or as the runs say while they run.
-/// Lists not read, or stored before #900, cannot tell: `Unknown`, as when
-/// nothing stored explains the failure. A pass needs a rollup read; not
+/// Lists not read, or stored before #900, cannot tell; GitHub's counts then
+/// say which it is (rule 120), or it is `Unknown`, as when nothing stored
+/// explains the failure. A pass needs a rollup read; not
 /// read yet, it is unknown. The window's count asks it too (`failed`);
 /// `failed_ci` in the cache is the same rule in SQL, for a feed read
 /// without the window's facts.
@@ -1605,6 +1661,11 @@ pub fn ci_with(actions: Ci, cancelled: bool, rollup: Rollup, checks: Checks) -> 
         Rollup::Failure => match checks {
             _ if actions == Ci::Fail => Ci::Fail,
             Checks::Read { failed: true, .. } => Ci::Fail,
+            // The check that failed can be one that runs again now.
+            Checks::CountedFailed => match actions {
+                Ci::Running | Ci::Waiting | Ci::Pending => Ci::Unknown,
+                _ => Ci::Fail,
+            },
             Checks::NotKnown => Ci::Unknown,
             Checks::Read { cancelled: c, .. } if c || cancelled => match actions {
                 Ci::Running | Ci::Waiting | Ci::Pending => actions,
@@ -2455,6 +2516,13 @@ impl LandingRuns {
             && matches!((self.synced_at_ms, self.landed_at_ms), (Some(s), Some(at)) if s > at)
     }
 
+    /// As `LandedRow::names_not_read`.
+    pub fn names_not_read(&self) -> bool {
+        self.ci == Ci::Fail
+            && self.failed_checks.is_empty()
+            && !(self.runs.iter()).any(|r| r.outcome() == crate::checks::Outcome::Failed)
+    }
+
     /// As `LandedRow::ci_at`: "no runs" on a commit older than its repo
     /// keeps CI history is not known (NEX-75).
     pub fn ci_at(&self, now_ms: i64) -> Ci {
@@ -2607,6 +2675,12 @@ impl LandedRow {
                 .map(|reviewed| !reviewed),
             _ => None,
         }
+    }
+
+    /// GitHub counts a failed check on it, and gic has not read which one
+    /// (rule 120).
+    pub fn names_not_read(&self) -> bool {
+        self.ci == Ci::Fail && self.failed.is_empty() && self.failed_checks.is_empty()
     }
 
     /// Its CI as of `now_ms`: "no runs" on a commit older than its repo
@@ -3326,6 +3400,10 @@ pub struct LandedWork {
     /// first (`passed_due`). They share `CHECKS_PER_SYNC`, after
     /// `checks_due`.
     pub passed_due: Vec<String>,
+    /// Landed commits in reach whose rollup failed, with no check read by
+    /// name and no count (rule 120), newest first, at most
+    /// `ROLLUPS_PER_SYNC`.
+    pub counts_due: Vec<String>,
 }
 
 /// Chain commits between two landings that no stored event landed (rule
@@ -3356,6 +3434,8 @@ pub struct MissedRead {
 pub struct RollupsRead {
     pub states: Vec<RollupRead>,
     pub checks: Vec<RollupChecks>,
+    /// Of failed rollups whose checks this sync did not read by name.
+    pub counts: CommitCounts,
 }
 
 /// One repo's landed sync, to store in one transaction.
@@ -5240,6 +5320,31 @@ async fn rollups<P: crate::provider::Provider>(
             ),
         }
     }
+    // Rule 120: whether the others failed or were only cancelled. One
+    // request counts the checks of 100 commits, the names take 20.
+    let named: HashSet<&str> = out.checks.iter().map(|c| c.oid.as_str()).collect();
+    let mut seen = HashSet::new();
+    let unnamed: Vec<String> = out
+        .states
+        .iter()
+        .filter(|r| Rollup::of(true, r.state.as_deref()) == Rollup::Failure)
+        .map(|r| r.oid.as_str())
+        .chain(work.counts_due.iter().map(String::as_str))
+        .filter(|o| !named.contains(o) && seen.insert(*o))
+        .take(ROLLUPS_PER_SYNC)
+        .map(str::to_owned)
+        .collect();
+    if !unnamed.is_empty() {
+        match provider.rollup_counts(&work.node_id, &unnamed).await {
+            Ok(counts) => out.counts = counts,
+            Err(e) if e.stops_all() => return Err(e),
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "check counts of repo {repo_db_id}: {}",
+                e.log_text()
+            ),
+        }
+    }
     Ok(out)
 }
 
@@ -6671,6 +6776,7 @@ mod tests {
             cancelled: false,
         };
         const NOT_KNOWN: Checks = Checks::NotKnown;
+        const COUNTED: Checks = Checks::CountedFailed;
         let cases = [
             // (actions, cancelled newest, rollup, checks) => ci
             ((Pass, false, Failure, FAILED), Fail),
@@ -6693,6 +6799,16 @@ mod tests {
             ((Pass, false, Failure, NOT_KNOWN), Unknown),
             ((NoRuns, false, Failure, NOT_KNOWN), Unknown),
             ((Cancelled, true, Failure, NOT_KNOWN), Unknown),
+            // Rule 120: counted as failed, not named. While a run goes on,
+            // it can be the re-run of the check that failed.
+            ((Pass, false, Failure, COUNTED), Fail),
+            ((Unknown, false, Failure, COUNTED), Fail),
+            ((NoRuns, false, Failure, COUNTED), Fail),
+            ((Cancelled, true, Failure, COUNTED), Fail),
+            ((Fail, false, Failure, COUNTED), Fail),
+            ((Running, false, Failure, COUNTED), Unknown),
+            ((Waiting, false, Failure, COUNTED), Unknown),
+            ((Pending, false, Failure, COUNTED), Unknown),
             // #900: nothing stored explains the failure.
             ((Pass, false, Failure, NONE), Unknown),
             ((NoRuns, false, Failure, NONE), Unknown),
@@ -7037,10 +7153,24 @@ mod tests {
         ];
         for (others, push, runs, want) in cases {
             assert_eq!(
-                Checks::of(others, push, runs),
+                Checks::of(others, push, runs, None),
                 want,
                 "{others:?} {push:?} {runs}"
             );
+            // Rule 120: the counts tell what the lists do not.
+            for (counted, says) in [
+                (Counted::of(3, 0), Checks::CountedFailed),
+                (Counted::of(0, 2), read(false, true)),
+                (Counted::of(1, 1), Checks::NotKnown),
+                (Counted::of(0, 0), Checks::NotKnown),
+            ] {
+                let not_read = others.is_none() || (push.is_none() && !runs);
+                assert_eq!(
+                    Checks::of(others, push, runs, Some(counted)),
+                    if not_read { says } else { want },
+                    "{others:?} {push:?} {runs} {counted:?}"
+                );
+            }
         }
         // Shown: only known failures; the cancelled names apart.
         let all = [failed[0].clone(), cancelled[0].clone(), old[0].clone()];

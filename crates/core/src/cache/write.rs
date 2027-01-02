@@ -5923,15 +5923,18 @@ pub(super) fn record_landed(
         // due. Dropping the names made a red landing "not known". A list
         // of cancelled checks alone goes: it says "no failure", and the
         // check that failed since may be the one not read.
+        // The same for a counted failure (rule 120) when this sync has no
+        // new count (`?6`).
         // A first read, or a new state, changes what a row shows.
         let mut state = tx
             .prepare_cached(&format!(
                 "UPDATE landed_commits SET rollup_read_ms = ?3, rollup_state = ?4,
                    rollup_failed = NULL, rollup_failed_push = NULL, rollup_passed = NULL,
-                   rollup_missing_ms = NULL
+                   rollup_counted = NULL, rollup_missing_ms = NULL
                  WHERE repo_db_id = ?1 AND oid = ?2
                    AND (rollup_read_ms IS NULL OR rollup_state IS NOT ?4)
-                   AND NOT (?5 AND {NAMES_A_FAILURE})"
+                   AND NOT (?5 AND {NAMES_A_FAILURE})
+                   AND NOT (?6 AND rollup_counted IS 'failed')"
             ))
             .map_err(|e| Error::cache("prepare rollups", e))?;
         // #905: a rollup read again that still passed keeps its passed
@@ -5942,9 +5945,11 @@ pub(super) fn record_landed(
             .prepare_cached(&format!(
                 "UPDATE landed_commits SET rollup_read_ms = ?3, rollup_failed = NULL,
                    rollup_failed_push = NULL,
-                   rollup_passed = CASE WHEN rollup_state = 'SUCCESS' THEN rollup_passed END
+                   rollup_passed = CASE WHEN rollup_state = 'SUCCESS' THEN rollup_passed END,
+                   rollup_counted = CASE WHEN ?5 THEN rollup_counted END
                  WHERE repo_db_id = ?1 AND oid = ?2
-                   AND NOT (?4 AND {NAMES_A_FAILURE})"
+                   AND NOT (?4 AND {NAMES_A_FAILURE})
+                   AND NOT (?4 AND NOT ?5 AND rollup_counted IS 'failed')"
             ))
             .map_err(|e| Error::cache("prepare rollups", e))?;
         // NEX-356: GitHub has no such commit. A rollup read before stays;
@@ -5957,6 +5962,8 @@ pub(super) fn record_landed(
             .map_err(|e| Error::cache("prepare rollups", e))?;
         let named: std::collections::HashSet<&str> =
             (l.rollups.checks.iter()).map(|c| c.oid.as_str()).collect();
+        let counted: std::collections::HashSet<&str> =
+            (l.rollups.counts.iter()).map(|(o, _)| o.as_str()).collect();
         for r in &l.rollups.states {
             if !r.found {
                 missing
@@ -5967,16 +5974,25 @@ pub(super) fn record_landed(
             let unnamed = crate::landed::Rollup::of(true, r.state.as_deref())
                 == crate::landed::Rollup::Failure
                 && !named.contains(r.oid.as_str());
+            let has_count = counted.contains(r.oid.as_str());
             added += state
-                .execute(params![repo, r.oid, started_ms, r.state, unnamed])
+                .execute(params![
+                    repo,
+                    r.oid,
+                    started_ms,
+                    r.state,
+                    unnamed,
+                    unnamed && !has_count
+                ])
                 .map_err(|e| Error::cache("store a rollup", e))?;
             read_at
-                .execute(params![repo, r.oid, started_ms, unnamed])
+                .execute(params![repo, r.oid, started_ms, unnamed, has_count])
                 .map_err(|e| Error::cache("store a rollup", e))?;
         }
         let mut checks = tx
             .prepare_cached(
-                "UPDATE landed_commits SET rollup_failed = ?3, rollup_failed_push = ?4
+                "UPDATE landed_commits SET rollup_failed = ?3, rollup_failed_push = ?4,
+                   rollup_counted = NULL
                  WHERE repo_db_id = ?1 AND oid = ?2 AND rollup_state IN ('FAILURE', 'ERROR')
                    AND (rollup_failed IS NOT ?3 OR rollup_failed_push IS NOT ?4)",
             )
@@ -5990,6 +6006,19 @@ pub(super) fn record_landed(
                    AND rollup_passed IS NOT ?3",
             )
             .map_err(|e| Error::cache("prepare passed checks", e))?;
+        // Rule 120: what the counts say, where no names are stored.
+        let mut count = tx
+            .prepare_cached(
+                "UPDATE landed_commits SET rollup_counted = ?3
+                 WHERE repo_db_id = ?1 AND oid = ?2 AND rollup_state IN ('FAILURE', 'ERROR')
+                   AND rollup_failed IS NULL AND rollup_counted IS NOT ?3",
+            )
+            .map_err(|e| Error::cache("prepare check counts", e))?;
+        for (oid, counted) in &l.rollups.counts {
+            added += count
+                .execute(params![repo, oid, counted.as_str()])
+                .map_err(|e| Error::cache("store check counts", e))?;
+        }
         for c in &l.rollups.checks {
             let json = |checks: &[crate::landed::RollupCheck]| {
                 serde_json::to_string(checks).map_err(|e| Error::Internal(e.to_string()))

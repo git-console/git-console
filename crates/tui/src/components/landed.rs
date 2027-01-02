@@ -815,6 +815,15 @@ pub(super) fn checks_words(checks: &[gic_core::landed::FailedCheck]) -> Option<S
     })
 }
 
+/// A failed check is counted, and its name is not read yet (rule 120).
+pub(super) const NAMES_NOT_READ: &str = "failed check not read yet";
+
+/// Its failed checks by name, or that they are not read.
+fn row_checks_words(row: &LandedRow) -> Option<String> {
+    checks_words(&row.failed_checks)
+        .or_else(|| row.names_not_read().then(|| NAMES_NOT_READ.to_owned()))
+}
+
 fn short_oid(oid: &str) -> String {
     oid.chars().take(7).collect()
 }
@@ -1602,6 +1611,7 @@ impl LandedView {
             .filter(|n| first.is_none_or(|w| w.name != **n))
             .map(|n| clean(n))
             .chain(checks_words(&checks))
+            .chain(b.tip.names_not_read().then(|| NAMES_NOT_READ.to_owned()))
             .collect();
         if !others.is_empty() {
             let also = if first.is_some() { "also " } else { "" };
@@ -1940,7 +1950,7 @@ impl LandedView {
         for words in [
             ci_on_words(row),
             cancelled_words(row),
-            checks_words(&row.failed_checks),
+            row_checks_words(row),
         ]
         .into_iter()
         .flatten()
@@ -2215,7 +2225,7 @@ impl LandedView {
         let mut ci_facts: Vec<String> = [
             ci_on_words(row),
             cancelled_words(row),
-            checks_words(&row.failed_checks),
+            row_checks_words(row),
         ]
         .into_iter()
         .flatten()

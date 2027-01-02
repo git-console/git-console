@@ -946,8 +946,11 @@ and `skills/gic/SKILL.md` teaches agents to use them.
   failing it `ci` is `cancelled`, and `failed_checks` leaves it out.
   Where a newer run of the same check exists, that run counts. Where
   the stored check list cannot tell a cancelled check from a failed one
-  (not read yet, or stored by an older build), `ci` is `unknown`, never
-  `fail`; Git Console reads such a list again once. A landing with no
+  (not read yet, or stored by an older build), GitHub's count of the
+  checks by state does: `fail` with no name in `failed` and
+  `failed_checks` means that a check failed and its name is not read yet.
+  Where the count holds both kinds, or is not read, `ci` is `unknown`,
+  never `fail`. Git Console reads the names in later syncs. A landing with no
   stored run (older than the runs list's reach) also names its failed
   push and merge-queue workflows there, such as `CI`. A
   `red` entry can name such a check: its streak comes from GitHub's

@@ -916,6 +916,14 @@ impl Provider for GitHub {
         rollups::contexts(&self.client, repo_node_id, oids).await
     }
 
+    async fn rollup_counts(
+        &self,
+        repo_node_id: &str,
+        oids: &[String],
+    ) -> Result<gic_core::landed::CommitCounts> {
+        rollups::counts(&self.client, repo_node_id, oids).await
+    }
+
     async fn branch_tip(
         &self,
         repo_node_id: &str,

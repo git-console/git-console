@@ -3120,6 +3120,15 @@ UPDATE repos SET ci_retention_checked_ms = NULL WHERE ci_retention_days IS NULL;
     r#"
 ALTER TABLE main_chain ADD COLUMN missed_asked_ms INTEGER;
 "#,
+    // Step 119: what the host's counts of a failed rollup's checks say
+    // while its failed checks are not read by name (rule 120).
+    r#"
+ALTER TABLE landed_commits ADD COLUMN rollup_counted TEXT
+  CHECK (rollup_counted IS NULL
+         OR (rollup_state IS NOT NULL AND rollup_state IN ('FAILURE', 'ERROR')
+             AND rollup_failed IS NULL
+             AND rollup_counted IN ('failed', 'cancelled', 'unclear')));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

@@ -83,6 +83,9 @@ tool copies the matching section into the GitHub release notes.
 - Landed shows a merge that GitHub's activity feed leaves out (1 in several
   hundred on busy repos), and Follow goes on to its CI on main and its release.
   Who merged it, and when, comes from the pull request.
+- CI on the default branch says failed or cancelled for far more commits of a
+  busy repo. It was `unknown` until the failed checks were read by name, a few
+  per sync: 391 of the 502 landings of home-assistant/core.
 
 ## 0.1.1 - 2027-01-02
 

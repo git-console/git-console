@@ -1031,7 +1031,8 @@ actionable.
   `landed::RollupCheck` `{name, failed, cancelled}`; an entry with no
   `cancelled` key was stored before #900 and counts cancelled checks in
   `failed`: not known (`RollupCheck::known`), and `checks_due` reads it
-  again once. `landed::Checks::of` summarises the lists for `ci_with`;
+  again once. With no list, GitHub's counts decide (`rollup_counted`,
+  rule 120). `landed::Checks::of` summarises both for `ci_with`;
   the SQL tests the same `$.cancelled` key with `json_type`. A test that
   stores a failing rollup must store its check list too (as a sync does),
   or the CI is `unknown`.

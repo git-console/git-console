@@ -932,7 +932,9 @@ fn merged(
         // Its own failure stays `ci: failed`; a red that is no longer
         // current does not keep it off (#905, #907, review of the
         // #905/#907 plan).
-        _ if now == Ci::Fail && !shipped && lapsed(tip, now_ms) => {
+        // With no failed check read by name (rule 120), a later commit
+        // cannot be seen to clear it.
+        _ if now == Ci::Fail && !shipped && (lapsed(tip, now_ms) || tip.names_not_read()) => {
             Track::Unknown(Unknown::CiNotKnown)
         }
         _ if now == Ci::Fail && !shipped && !green_again(tip) => {
