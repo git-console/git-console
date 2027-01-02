@@ -92,6 +92,9 @@ tool copies the matching section into the GitHub release notes.
   pull request and does not merge it, as curl, PyTorch, Apache Spark, Node.js,
   OpenSSL and PHP do. Every such change read as a direct push that skipped
   review. Where the pull request is not certain, `pr` says `unknown`.
+- A pull request that a push landed and GitHub calls closed goes on to its CI on
+  main and its release, in Follow, Shipped and its own view. It read as "closed
+  without a merge", and following it ended there.
 
 ## 0.1.1 - 2027-01-02
 

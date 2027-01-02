@@ -7,7 +7,8 @@ use gic_proto::{Host, PrId, PrRef, PrState};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::read::{
-    PrDetailView, PrDetailsView, PrSummary, RowFacts, census_summaries_and_details, pr_landing_in,
+    PrDetailView, PrDetailsView, PrSummary, RowFacts, census_summaries_and_details,
+    landing_of_ended, pr_landing_in,
 };
 use super::write::{execute_cached, to_i64, upsert_repo};
 use crate::shipped::{Census, CensusPr, Kind, Listed, Row, Search, Stored};
@@ -308,14 +309,17 @@ fn standing_of(
                 Some(s) => s,
                 None => (summary_of(host, pr, read_at_ms), None),
             };
+            // A push can have landed it: its standing goes on. It stays in
+            // the count of `closed`, as in GitHub's search.
+            let landing = landing_of_ended(pr.state, pr_landing_in(tx, id, None, facts)?);
             let mut s = standing::of(&Facts {
                 summary: &summary,
                 detail: detail.as_ref(),
-                landing: None,
+                landing: landing.as_ref(),
                 merged_at_ms: None,
                 now_ms,
             });
-            if s.since_ms.is_none() {
+            if s.stage == standing::Stage::Closed && s.since_ms.is_none() {
                 s.since_ms = pr.closed_at_ms;
             }
             Ok((Some(s), false))
