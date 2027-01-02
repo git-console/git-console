@@ -3034,10 +3034,12 @@ impl Failed {
     }
 }
 
-/// What `gic sync` did (NEX-92): each section, then my world.
+/// What `gic sync` did (NEX-92): each section, the queue, then my world.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncReport {
     pub sections: Vec<SectionSynced>,
+    /// What `gic next` reads: its searches and the details of my PRs.
+    pub queue: std::result::Result<(), Failed>,
     pub world: std::result::Result<crate::events::WorldSync, Failed>,
     /// With `--full`: each repo's resync; empty without it.
     pub resync: Vec<RepoResynced>,
@@ -3063,13 +3065,14 @@ impl SyncReport {
         self.sections
             .iter()
             .find_map(|s| s.stopped.as_ref().or(s.result.as_ref().err()))
+            .or(self.queue.as_ref().err())
             .or(self.world.as_ref().err())
             .or_else(|| self.resync.iter().find_map(|r| r.result.as_ref().err()))
     }
 }
 
-/// `gic sync` (NEX-92): each section, then my world, as the TUI syncs
-/// them. An ordinary failure is kept in the report and the rest goes on;
+/// `gic sync` (NEX-92): each section, the queue of `gic next`, then my
+/// world, as the TUI syncs them. An ordinary failure is kept in the report and the rest goes on;
 /// the cache keeps each failure as a failed sync does in the TUI.
 ///
 /// A rate limit or a refused token stops the run: every next request
@@ -3108,6 +3111,8 @@ pub enum SyncStep<'a> {
         of: usize,
         title: &'a str,
     },
+    /// What `gic next` reads.
+    Queue,
     /// My world's events and landings.
     World,
     /// `--full`: my world's history again, or only `repo`'s.
@@ -3168,12 +3173,32 @@ pub async fn sync_all_with<P: crate::provider::Provider>(
             stopped,
         });
     }
+    // Before my world, which can take minutes: an agent's first question
+    // is what waits on me.
+    let queue = match &stop {
+        Some(f) => Err(not_tried(f)),
+        None => {
+            progress(SyncStep::Queue);
+            let done: Vec<String> = (out.iter().filter(|s| s.result.is_ok()))
+                .map(|s| s.key.clone())
+                .collect();
+            let all = crate::next::Details::All;
+            crate::next::sync_rest(provider, cache, &keys, &done, clock, all)
+                .await
+                .map_err(|e| Failed::from(&e))
+        }
+    };
+    if stop.is_none()
+        && let Err(f) = &queue
+        && f.stops_all()
+    {
+        stop = Some(f.clone());
+    }
     let world = match &stop {
         Some(f) => Err(not_tried(f)),
         None => {
             progress(SyncStep::World);
-            let (told, focus) = (|| {}, || None);
-            crate::events::sync_world_with(provider, cache, repos, follows, clock, &told, &focus)
+            crate::events::sync_world(provider, cache, repos, follows, clock)
                 .await
                 .map_err(|e| Failed::from(&e))
         }
@@ -3214,6 +3239,7 @@ pub async fn sync_all_with<P: crate::provider::Provider>(
     };
     SyncReport {
         sections: out,
+        queue,
         world,
         resync,
     }
@@ -3284,8 +3310,8 @@ pub struct SectionSynced {
     pub stopped: Option<Failed>,
 }
 
-/// The records of `gic sync`: `meta`, one `section` per section, `world`,
-/// and `end` (`ok`: nothing failed).
+/// The records of `gic sync`: `meta`, one `section` per section, `queue`,
+/// `world`, and `end` (`ok`: nothing failed).
 pub fn sync_records(
     account: &str,
     report: &SyncReport,
@@ -3323,12 +3349,18 @@ pub fn sync_records(
             stopped,
         }));
     }
+    let error = report.queue.as_ref().err().map(failed);
+    out.push(SyncRecord::Queue(r::QueueSynced {
+        trust: spans(&error),
+        error,
+    }));
     out.push(SyncRecord::World(match &report.world {
         Ok(w) => r::World {
             repos: Some(w.repos),
             new_events: Some(w.new_events),
             landed: Some(w.landed),
             failed_repos: Some(w.failed.len()),
+            history_left: Some(w.history_left),
             unknown_config_repos: w.config_unread().map(|c| c.name.clone()).collect(),
             not_found_config_repos: (w.unknown_config.iter())
                 .filter(|c| c.fault == crate::events::ConfigFault::NotFound)
@@ -3342,6 +3374,7 @@ pub fn sync_records(
             new_events: None,
             landed: None,
             failed_repos: None,
+            history_left: None,
             unknown_config_repos: Vec::new(),
             not_found_config_repos: Vec::new(),
             error: Some(failed(f)),
@@ -3363,6 +3396,7 @@ pub fn sync_records(
     }
     let trust = Trust::strictest(out.iter().filter_map(|record| match record {
         SyncRecord::Section(s) => Some(s.trust),
+        SyncRecord::Queue(q) => Some(q.trust),
         SyncRecord::World(w) => Some(w.trust),
         SyncRecord::Resync(r) => Some(r.trust),
         _ => None,
@@ -9203,6 +9237,7 @@ mod golden {
                         stopped: None,
                     },
                 ],
+                queue: Ok(()),
                 world: Ok(crate::events::WorldSync {
                     repos: 2,
                     new_events: 5,
@@ -9225,7 +9260,7 @@ mod golden {
                             why: "o/new".into(),
                         },
                     ],
-                    history_left: 0,
+                    history_left: 1,
                 }),
                 resync: vec![
                     RepoResynced {
@@ -9245,6 +9280,7 @@ mod golden {
             "me@github.com",
             &SyncReport {
                 sections: vec![],
+                queue: Err(failed(crate::ErrorCode::Network)),
                 world: Err(failed(crate::ErrorCode::Auth)),
                 resync: vec![],
             },

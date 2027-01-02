@@ -18,6 +18,9 @@ tool copies the matching section into the GitHub release notes.
 - The queue and the pull request say `changes requested, pushed since` once the
   branch moved after the review, and `asked again` once you asked the reviewer.
 - The queue at 80 columns says `main red since` and `main CI fails` whole.
+- The MCP tools `activity`, `landed` and `search` name the fields most questions
+  need, so an agent can ask for less. A month of cli/cli is 53 KB whole and 16 KB
+  with five fields.
 - A pull request with a failed check says `C opens the log` on its CHECKS line.
 - A comparison that starts at the version you reviewed, or at the first one,
   goes to the newest version: `T`, then `c`.
@@ -35,6 +38,10 @@ tool copies the matching section into the GitHub release notes.
   open their real dialog, so you can learn them. `y` sends nothing, and says so.
 - `o` in the diff opens GitHub at the line on screen, not at the top of the
   page. `y` there also copies a link to that line.
+- `gic sync` also reads what `gic next` shows, so one command fills the cache for
+  a script or an agent. Its records have a new one, `queue`.
+- The first `gic sync` of very busy repos ends minutes sooner: the next sync
+  reads the older events, and the output says for how many repos.
 
 ### Fixed
 - `:search #4772` and `:pr show #4772` keep the number. The command box read

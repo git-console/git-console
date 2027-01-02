@@ -24,7 +24,7 @@ pub enum Command {
     /// The TUI on demo data: no token, no network, nothing sent or stored.
     #[command(long_about = DEMO_HELP, after_long_help = EXAMPLES_DEMO)]
     Demo,
-    /// Fetch fresh data from the host now: every section and my world.
+    /// Fetch fresh data from the host now: every section, the queue and my world.
     #[command(after_long_help = EXAMPLES_SYNC)]
     Sync(SyncArgs),
     /// What happened in my repos: pushes, force pushes and merges.
@@ -863,7 +863,7 @@ const EXAMPLES_DEMO: &str = "Examples:
   gic demo";
 
 const EXAMPLES_SYNC: &str = "Examples:
-  # Read every section and my world from GitHub
+  # Read every section, what waits on me and my world from GitHub
   gic sync
 
   # Read one repo's events and landings again

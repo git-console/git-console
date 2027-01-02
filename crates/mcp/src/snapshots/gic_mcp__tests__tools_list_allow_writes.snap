@@ -1226,7 +1226,7 @@ expression: now
             "type": "string"
           },
           "fields": {
-            "description": "Only these row fields (see `gic schema`).",
+            "description": "Only these row fields, such as `kind`, `pr`, `ref`, `actor`, `at`.",
             "items": {
               "type": "string"
             },
@@ -1353,7 +1353,7 @@ expression: now
         "additionalProperties": false,
         "properties": {
           "fields": {
-            "description": "Only these row fields (see `gic schema`).",
+            "description": "Only these row fields, such as `pr`, `pr_title`, `landed_at_ms`, `ci`, `release`.",
             "items": {
               "type": "string"
             },
@@ -1465,7 +1465,7 @@ expression: now
         "additionalProperties": false,
         "properties": {
           "fields": {
-            "description": "Only these row fields (see `gic schema`).",
+            "description": "Only these row fields, such as `repo`, `number`, `title`, `snippet`.",
             "items": {
               "type": "string"
             },
@@ -1589,6 +1589,7 @@ expression: now
                 "type": {
                   "enum": [
                     "section",
+                    "queue",
                     "world",
                     "resync"
                   ],

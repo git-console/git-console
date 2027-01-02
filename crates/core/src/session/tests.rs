@@ -13660,6 +13660,52 @@ mod events {
         );
     }
 
+    /// A command waits for the whole sync, so it starts history work only
+    /// in the first minute: a slow first read leaves the PRs of pushes and
+    /// the older events to the next sync, and says how many repos it left.
+    /// A sync that is quick reads them, as before.
+    #[tokio::test(start_paused = true)]
+    async fn a_command_leaves_history_to_the_next_sync_after_a_minute() {
+        fresh_clock();
+        let dir = Dir::new("events-command-history");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1), pr_in(8, 2)], MIN).await;
+        let state = Arc::new(State::default());
+        repos_with_pushes(&state, 8);
+        let sync = async || {
+            crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap()
+        };
+        let older = || {
+            let calls = state.activity_calls.lock().unwrap();
+            (calls.iter().filter(|c| c.1.as_deref() == Some("c11"))).count()
+        };
+        *state.activity_delay.lock().unwrap() = Duration::from_secs(7);
+        let w = sync().await;
+        assert_eq!(w.history_left, 2, "{w:?}");
+        assert_eq!(state.push_pr_calls.lock().unwrap().len(), 0);
+        assert_eq!(older(), 0);
+        assert!(cache.event_state(7).await.unwrap().older_cursor.is_some());
+
+        *state.activity_delay.lock().unwrap() = Duration::ZERO;
+        for repo in [7, 8] {
+            let mut queues = state.activity_of.lock().unwrap();
+            let pages = queues.get_mut(&repo).unwrap();
+            pages.push_front(Ok(ActivityPage::NotModified));
+        }
+        let w = sync().await;
+        assert_eq!(w.history_left, 0, "{w:?}");
+        assert_eq!(state.push_pr_calls.lock().unwrap().len(), 2);
+        assert_eq!(older(), 2);
+    }
+
     /// NEX-162: a failed older page keeps every stored event and where
     /// the history stands; the failure is recorded. A rate limit stops
     /// the run, also the older read next to it (#1009).
@@ -24422,6 +24468,72 @@ mod sync_all {
         state.calls.lock().unwrap().len()
     }
 
+    /// The searches of `gic next`.
+    const QUEUE: usize = crate::next::Source::ALL.len();
+
+    /// After `gic sync`, `gic next` knows its queue: before, no search of
+    /// it was read, and an agent took the empty answer for "nothing waits
+    /// on me". A section that is one of its searches is read once.
+    #[tokio::test(start_paused = true)]
+    async fn the_queue_is_read_too_and_no_search_twice() {
+        use crate::next::Source;
+        fresh_clock();
+        let dir = Dir::new("sync-all-queue");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        let fake = Fake(state.clone());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let sections = [Source::Mine.section(), sections().remove(0)];
+        let report = sync_all(
+            &fake,
+            &cache,
+            &sections,
+            &[],
+            &crate::follows::Choices::new(),
+            &SyncArgs::default(),
+            clock,
+        )
+        .await;
+        assert_eq!((report.exit_status(), &report.queue), (0, &Ok(())));
+        assert_eq!(searches(&state), 2 + QUEUE - 1, "my PRs are read once");
+        for source in Source::ALL {
+            let view = cache.section(source.section().key, 0).await.unwrap();
+            let sync = view.sync.unwrap();
+            assert_eq!(sync.total, Some(1), "{source:?}");
+        }
+    }
+
+    /// A rate limit in the queue's searches: my world is not tried, and
+    /// the exit status says it.
+    #[tokio::test(start_paused = true)]
+    async fn a_rate_limit_in_the_queue_stops_the_run() {
+        fresh_clock();
+        let dir = Dir::new("sync-all-queue-limit");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        let fake = Fake(state.clone());
+        let page = || {
+            Ok(SearchResult {
+                total: 1,
+                complete: true,
+                prs: vec![pr(1)],
+                hidden: None,
+                read_all: true,
+            })
+        };
+        (state.answers.lock().unwrap()).extend([page(), page(), rate_limited(60)]);
+        let report = run(&fake, &cache).await;
+        assert_eq!(searches(&state), 3);
+        assert!(report.sections.iter().all(|s| s.result.is_ok()));
+        assert_eq!(
+            report.queue.as_ref().unwrap_err().code,
+            ErrorCode::RateLimited
+        );
+        let world = report.world.as_ref().unwrap_err();
+        assert!(world.message.starts_with("not synced"), "{}", world.message);
+        assert_eq!(report.exit_status(), 5);
+    }
+
     /// A 429 on the first section: no later request, the rest says why,
     /// and every section holds, so the next run sends nothing either.
     #[tokio::test(start_paused = true)]
@@ -24434,15 +24546,16 @@ mod sync_all {
         *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
         let first = run(&fake, &cache).await;
         assert_eq!(first.exit_status(), 0);
-        assert_eq!(searches(&state), 2);
+        assert_eq!(searches(&state), 2 + QUEUE);
 
         state.answers.lock().unwrap().push_back(rate_limited(60));
         let limited = run(&fake, &cache).await;
-        assert_eq!(searches(&state), 3, "B was not searched");
+        assert_eq!(searches(&state), 3 + QUEUE, "B was not searched");
         assert_eq!(limited.exit_status(), 5);
         let b = limited.sections[1].result.as_ref().unwrap_err();
         assert_eq!(b.code, ErrorCode::RateLimited);
         assert!(b.message.starts_with("not synced"), "{}", b.message);
+        assert!(limited.queue.is_err(), "the queue was not tried");
         assert!(limited.world.is_err(), "my world was not tried");
         for key in sections().iter().map(|s| s.key.clone()) {
             let sync = cache.section(key, 0).await.unwrap().sync.unwrap();
@@ -24450,7 +24563,7 @@ mod sync_all {
         }
 
         let held = run(&fake, &cache).await;
-        assert_eq!(searches(&state), 3, "nothing sent during the hold");
+        assert_eq!(searches(&state), 3 + QUEUE, "nothing sent during the hold");
         assert_eq!(held.exit_status(), 5);
     }
 
@@ -24577,12 +24690,16 @@ mod sync_all {
             message: "HTTP 502".into(),
         }));
         let failed = run(&fake, &cache).await;
-        assert_eq!(searches(&state), 3, "B synced after A failed");
+        assert_eq!(searches(&state), 3 + QUEUE, "B synced after A failed");
         assert!(failed.sections[1].result.is_ok());
         assert!(failed.world.is_ok());
 
         let again = run(&fake, &cache).await;
-        assert_eq!(searches(&state), 5, "a backoff does not hold a command");
+        assert_eq!(
+            searches(&state),
+            5 + 2 * QUEUE,
+            "a backoff does not hold a command"
+        );
         assert_eq!(again.exit_status(), 0);
     }
 
@@ -24615,6 +24732,7 @@ mod sync_all {
             |step| {
                 let step = match step {
                     SyncStep::Section { at, of, title } => format!("section {at}/{of} {title}"),
+                    SyncStep::Queue => "queue".to_owned(),
                     SyncStep::World => "world".to_owned(),
                     SyncStep::Resync { repo } => format!("resync {repo:?}"),
                 };
@@ -24627,8 +24745,9 @@ mod sync_all {
             [
                 ("section 1/2 A".to_owned(), 0),
                 ("section 2/2 B".to_owned(), 1),
-                ("world".to_owned(), 2),
-                ("resync None".to_owned(), 2),
+                ("queue".to_owned(), 2),
+                ("world".to_owned(), 2 + QUEUE),
+                ("resync None".to_owned(), 2 + QUEUE),
             ]
         );
     }

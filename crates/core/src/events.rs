@@ -136,6 +136,14 @@ pub const PUSHES_PER_SYNC: usize = crate::landed::SIZES_PER_SYNC;
 /// the next sync, newest first.
 pub const PUSH_PRS_FOR: Duration = Duration::from_secs(10);
 
+/// How long after its start a command's sync of my world still starts
+/// history work: the PRs of pushes that no landing maps, and older events.
+/// A first `gic sync` of 8 busy repos took 587 s, 315 s of it for history
+/// (2027-01-02), and agents stop a command after 2 to 10 minutes. The
+/// next sync goes on from there. The TUI waits for none of it and has no
+/// such limit.
+pub const HISTORY_WORK_FOR: Duration = Duration::from_secs(60);
+
 /// Pushes read with no PR are read again together, once an hour per
 /// repo, while they are younger than `NO_PR_FOR`: a PR is often opened
 /// after its first push. The host gives no PR for a commit of a
@@ -647,7 +655,8 @@ impl WorldSync {
 /// older events of the repos whose history does not reach `HISTORY` yet
 /// (NEX-162). A failure of one repo is recorded and the others go on; a
 /// rate limit or a refused token stops the run, since every next request
-/// would fail too.
+/// would fail too. For a command, which waits for the end: it starts no
+/// history work after `HISTORY_WORK_FOR`.
 pub async fn sync_world<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
@@ -655,7 +664,13 @@ pub async fn sync_world<P: crate::provider::Provider>(
     follows: &crate::follows::Choices,
     clock: crate::session::Clock,
 ) -> crate::Result<WorldSync> {
-    sync_world_with(provider, cache, extra, follows, clock, &|| {}, &|| None).await
+    let scope = Scope {
+        extra,
+        follows,
+        only: None,
+        history: Some(HISTORY_WORK_FOR),
+    };
+    held_world(provider, cache, scope, clock, &|| {}, &|| None).await
 }
 
 /// `sync_world` for one repo of my world (`owner/name`, any case): what a
@@ -673,6 +688,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
         extra,
         follows,
         only: Some(only),
+        history: Some(HISTORY_WORK_FOR),
     };
     held_world(provider, cache, scope, clock, &|| {}, &|| None).await
 }
@@ -698,16 +714,19 @@ pub async fn sync_world_with<P: crate::provider::Provider>(
         extra,
         follows,
         only: None,
+        history: None,
     };
     held_world(provider, cache, scope, clock, progress, focus).await
 }
 
-/// Which repos a world sync reads.
+/// Which repos a world sync reads, and for how long.
 struct Scope<'a> {
     extra: &'a [String],
     follows: &'a crate::follows::Choices,
     /// Only this repo of them.
     only: Option<&'a str>,
+    /// When it starts no more history; `None`: no limit.
+    history: Option<Duration>,
 }
 
 /// Read, unless a stored rate limit holds the account; store one it meets.
@@ -781,6 +800,8 @@ pub(crate) async fn hold_rate_limit(
     }
 }
 
+/// `history`: how long after the start the run may still start history
+/// work, the PRs of old pushes and older events. `None`: always.
 async fn world<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
@@ -793,8 +814,11 @@ async fn world<P: crate::provider::Provider>(
         extra,
         follows,
         only,
+        history,
     } = scope;
     let now = clock();
+    let run_began = tokio::time::Instant::now();
+    let history_over = || history.is_some_and(|h| run_began.elapsed() >= h);
     let mut repos = cache.world_repos(now - STAY.as_millis() as i64).await?;
     // Only these renew the stay; a repo in the world only by its stay
     // leaves when the stay ends (NEX-106). A followed change's repo is
@@ -1095,6 +1119,9 @@ async fn world<P: crate::provider::Provider>(
     // One repo at a time: each has `PUSH_PRS_FOR`, which counts the wait
     // for the lane too, and a rate limit stores what was read before it.
     for &repo in &read {
+        if history_over() {
+            break;
+        }
         let pass = push_prs_of(provider, cache, repo, clock).await?;
         told.note(pass.changed > 0);
         told.tell();
@@ -1111,6 +1138,10 @@ async fn world<P: crate::provider::Provider>(
             let state = cache.event_state(repo).await?;
             let started = clock();
             if !history_due(&state, started) {
+                continue;
+            }
+            if history_over() {
+                lock(&done).history_left += 1;
                 continue;
             }
             told.tell();

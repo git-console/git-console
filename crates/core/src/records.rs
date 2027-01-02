@@ -2384,6 +2384,7 @@ pub struct StatusEnd {
 pub enum SyncRecord {
     Meta(PlainMeta),
     Section(Section),
+    Queue(QueueSynced),
     World(World),
     Resync(Resync),
     End(SyncEnd),
@@ -2420,6 +2421,14 @@ pub struct Section {
     pub trust: Trust,
 }
 
+/// `gic sync` read what `gic next` shows: its searches and the details of
+/// my PRs. `gic next` says how old each one is.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct QueueSynced {
+    pub error: Option<Failure>,
+    pub trust: Trust,
+}
+
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct World {
     pub repos: Option<usize>,
@@ -2427,6 +2436,8 @@ pub struct World {
     /// Landed commits and CI runs this sync wrote.
     pub landed: Option<usize>,
     pub failed_repos: Option<usize>,
+    /// Repos whose older events, up to 30 days back, a later sync reads.
+    pub history_left: Option<usize>,
     /// The `[changes] repos` that could not be looked up, for any reason.
     pub unknown_config_repos: Vec<String>,
     /// Those of them that GitHub did not find, or that this account cannot

@@ -197,12 +197,11 @@ const SYNC: Param = param(
     Place::Switch("--sync"),
     "Read GitHub first (costs rate limit).",
 );
-const FIELDS: Param = param(
-    "fields",
-    Kind::Texts,
-    Place::Flag("--fields"),
-    "Only these row fields (see `gic schema`).",
-);
+/// A client has no shell for `gic schema`, so each tool's text names the
+/// fields most questions need. The error for a wrong name lists them all.
+const fn fields(about: &'static str) -> Param {
+    param("fields", Kind::Texts, Place::Flag("--fields"), about)
+}
 /// The repo of a tool whose sync reads the repos of my world.
 const WORLD_REPO: Param = param(
     "repo",
@@ -614,7 +613,7 @@ const TOOLS: &[ToolDef] = &[
                 Place::Flag("--limit"),
                 "Rows per call.",
             ),
-            FIELDS,
+            fields("Only these row fields, such as `kind`, `pr`, `ref`, `actor`, `at`."),
             SYNC,
         ],
         records: &["activity"],
@@ -635,7 +634,9 @@ const TOOLS: &[ToolDef] = &[
                 "How far back: 30m, 12h or 7d, at most 30d, or `last` (mapped since the user last looked in the TUI). Default: 1d.",
             ),
             FILTER,
-            FIELDS,
+            fields(
+                "Only these row fields, such as `pr`, `pr_title`, `landed_at_ms`, `ci`, `release`.",
+            ),
             SYNC,
         ],
         records: &["landed"],
@@ -664,7 +665,7 @@ const TOOLS: &[ToolDef] = &[
                 Place::Flag("--limit"),
                 "At most this many PRs.",
             ),
-            FIELDS,
+            fields("Only these row fields, such as `repo`, `number`, `title`, `snippet`."),
         ],
         records: &["search"],
         open_world: false,
