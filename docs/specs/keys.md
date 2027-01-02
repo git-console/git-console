@@ -263,8 +263,8 @@ each one.
 | `{` `}` | diff | previous, next file |
 | `{` `}` | path | previous, next section |
 | `{` `}` | log, from a landing's runs | previous, next failing job of the run, when more than one failed |
-| `u` | diff | next unviewed file |
-| `U` | diff | next unseen hunk: one whose lines have not all been on screen |
+| `u` | diff | next file not viewed on GitHub |
+| `U` | diff | next hunk not seen here: one whose lines have not all been on screen |
 | `v` | PR, diff | approve; not offered on your own PR, which GitHub lets you not approve: pressed there, it says so. Once GitHub can merge your own PR, the footer offers `m` in its place |
 | `V` | diff | mark the file on top Viewed on GitHub and go to the next file not viewed. The mark waits here: the pane shows it in the pending tone and the header says `1 to send`. `V` on a file that waits takes the mark back; on a file viewed on GitHub it takes that mark off. When the diff leaves (Esc, `q`, `-`, a top-level view, the bar), one dialog asks `Mark 2 files Viewed on GitHub?`: `y` sends, `n` `q` Esc Enter keep the marks local, and the next leave asks again. Ctrl-C and `:q` quit and send nothing. While the marks are on their way, `V` in that PR's diff changes none of them. Not offered in commit steps (`C`), in a versions diff, for an older head than the PR's, or in read-only mode. In the change since your review (`i`), only on a file that GitHub listed for this head: the range can hold a file the PR does not have, and there `V` says so |
 | `w` | diff | wrap or cut long lines |

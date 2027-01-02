@@ -628,7 +628,7 @@ is the form for a column or a cut line; wide is the form for text.
   - PR view: `state` (`open, draft`), `CI` (the PR view's CI word),
     `updated` (`12m ago`).
   - Diff: `files` (`5, +40 −12`; `300 of 3000` when GitHub lists only
-    some), `seen` (files seen whole, as the header), `viewed` (GitHub's
+    some), `seen` (files seen whole here, as the header), `viewed` (GitHub's
     marks for this head: `2 of 7, 1 ?`; `at least 2 of 7` when the marks
     are not whole, #977). A commit step or a versions
     diff shows only `files`.

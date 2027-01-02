@@ -154,7 +154,7 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::char('u')],
         hint: "u",
-        label: "next unviewed file",
+        label: "next file not viewed on GitHub",
         priority: 4,
         group: Group::Navigate,
         short: "unviewed",
@@ -318,7 +318,7 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::char('U')],
         hint: "U",
-        label: "next unseen hunk",
+        label: "next hunk not seen here",
         priority: 4,
         group: Group::Navigate,
         short: "unseen",
@@ -1202,16 +1202,16 @@ struct MarksSaid {
 }
 
 impl MarksSaid {
-    /// `1/5 viewed, 1 not known` and `(as of 2h ago)`; `at least 1/5
-    /// viewed` of a set that is not whole. Where `room` is short, the age
+    /// `1/5 viewed on GitHub, 1 not known` and `(as of 2h ago)`; `at least 1/5
+    /// viewed on GitHub` of a set that is not whole. Where `room` is short, the age
     /// takes its narrow form, then what is not known.
     fn said(&self, count: &str, room: usize, now_ms: i64) -> (String, Option<String>) {
         let (long, short) = match (self.whole, self.not_known) {
-            (false, _) => (format!("at least {count} viewed"), None),
-            (true, 0) => (format!("{count} viewed"), None),
+            (false, _) => (format!("at least {count} viewed on GitHub"), None),
+            (true, 0) => (format!("{count} viewed on GitHub"), None),
             (true, n) => (
-                format!("{count} viewed, {n} not known"),
-                Some(format!("{count} viewed, {n} ?")),
+                format!("{count} viewed on GitHub, {n} not known"),
+                Some(format!("{count} viewed on GitHub, {n} ?")),
             ),
         };
         let Some(age) = self.old_at.map(|at| ago(now_ms, at)) else {
@@ -4850,10 +4850,10 @@ impl DiffView {
         let (files_done, files, done, all) = self.seen_counts()?;
         Some((
             format!(
-                "{files_done} of {} seen · {done} of {all} lines",
+                "{files_done} of {} seen here · {done} of {all} lines",
                 super::status::count(files as u64, "file", "files")
             ),
-            format!("{files_done}/{files} seen"),
+            format!("{files_done}/{files} seen here"),
         ))
     }
 
@@ -6748,7 +6748,7 @@ impl DiffView {
         let i = &t.icons;
         let legend = Line::styled(
             format!(
-                " {} seen  {} partly  {} not yet  {} viewed",
+                " {} seen here  {} partly  {} not yet  {} viewed on GitHub",
                 i.ok, i.partly, i.expected, i.viewed
             ),
             t.faint,
@@ -8578,6 +8578,26 @@ impl Component for DiffView {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn viewed_counts_name_github_even_when_marks_are_incomplete() {
+        let marks = super::MarksSaid {
+            viewed: 1,
+            files: 5,
+            not_known: 2,
+            whole: false,
+            old_at: None,
+        };
+        assert_eq!(marks.said("1/5", 80, 0).0, "at least 1/5 viewed on GitHub");
+        let marks = super::MarksSaid {
+            whole: true,
+            ..marks
+        };
+        assert_eq!(
+            marks.said("1/5", 80, 0).0,
+            "1/5 viewed on GitHub, 2 not known"
+        );
+    }
+
     use super::*;
     use gic_core::config::IconSet;
 
