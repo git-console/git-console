@@ -611,8 +611,9 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         (i.error.into(), "CI error"),
         (i.pending.into(), "running, or new since you looked"),
         (i.expected.into(), "expected, or review required"),
-        // NEX-151: GitHub's decision is empty, but reviewers approved.
-        (i.approved.into(), "approved, but GitHub gives no decision"),
+        // NEX-151: GitHub's decision is empty, but reviewers approved. In
+        // Issues' FIX, where `✓` is a merge (NEX-422).
+        (i.approved.into(), "approved, no decision (FIX: not merged)"),
         // NEX-248: GitHub's approved, from bots alone.
         (
             format!("{}{}", i.ok, i.by_bots),
@@ -4482,7 +4483,10 @@ impl App {
                 self.clear_forward();
                 self.send(Command::Open(pr.id.clone()));
                 let mut view =
-                    crate::components::diff::DiffView::new(*pr, &[], std::sync::Arc::default());
+                    crate::components::diff::DiffView::new(*pr, &[], std::sync::Arc::default())
+                        .with_viewer(
+                            (self.account.as_deref()).map(crate::components::text::login_of),
+                        );
                 if let Some(cmd) = view.reopen() {
                     self.send(cmd);
                 }

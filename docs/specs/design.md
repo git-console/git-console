@@ -337,7 +337,7 @@ is the form for a column or a cut line; wide is the form for text.
   The columns have fixed widths for each terminal width, so a heading
   never moves while the terminal keeps its size. At 120 columns
   NAVIGATE is 22 cells (it holds the mode keys and long keys such as
-  `tab/1-9`), the others 16 or 17; a wider terminal shares its extra
+  `tab/1-4`), the others 16 or 17; a wider terminal shares its extra
   cells equally. From 160 columns the context block takes 38 cells and
   the five columns share the rest equally, 32 each at 200 columns
   (NEX-283). A column of 32 cells or more holds two sub-columns of
@@ -618,9 +618,9 @@ is the form for a column or a cut line; wide is the form for text.
   - Activity: `showing` (`7 events`; in By PR `6 rows: 3 PRs, 3 refs`),
     `window` (the feed's: `last 7 days`, `since you looked`), `filter`
     (in By PR the tab first, as landed).
-  - `:next`: `showing` (`6 waiting, 1 snoozed`, under 160 columns
-    `6 waiting`, as the Snoozed tab has its count; filtered `3 of 6
-    waiting`; `?` while a search never synced), `oldest` (`waits 17h`,
+  - `:next`: `showing` (`6 in queue, 1 snoozed`, under 160 columns
+    `6 in queue`, as the Snoozed tab has its count; filtered `3 of 6
+    in queue`; `?` while a search never synced), `oldest` (`waits 17h`,
     the oldest known review request of the whole queue, `waits 17h, 1
     ?` when some requests have no time; `none`), `filter`.
   - CI board: `main` (as landed), `my PRs` (`2 of 7 failing, 1 ?`),

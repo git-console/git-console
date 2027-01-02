@@ -5326,7 +5326,36 @@ fn the_filter_narrows_as_you_type() {
     // `q` is text here, not quit.
     type_text(&mut h, " q");
     assert!(!h.app.should_quit());
-    assert!(h.screen(200, 20).contains("No PR matches /api q"));
+    // `/` looks at the rows of this view: the line names what looks at all.
+    let said = "No PR matches /api q · esc clears the filter · f picks values that match · \
+                :search api q looks everywhere";
+    assert!(h.screen(200, 20).contains(said));
+    // A filter term is no text to search for.
+    type_text(&mut h, " is:draft");
+    assert!(!h.screen(200, 20).contains(":search"));
+}
+
+/// A word that names nothing says so: a box with nothing under the line
+/// reads as a fault.
+#[test]
+fn the_command_box_says_when_nothing_matches() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "xyzzy");
+    let screen = h.screen(100, 30);
+    assert!(
+        screen.contains("No command or key of this view matches xyzzy · an empty line lists them"),
+        "{screen}"
+    );
+}
+
+/// The tab key's hint names the tabs there are, not nine.
+#[test]
+fn the_tab_hint_names_the_tabs_there_are() {
+    let h = Harness::new(IconSet::Unicode).with(normal());
+    let screen = h.screen(200, 50);
+    assert!(screen.contains("tab/1-4 "), "{screen}");
+    assert!(!screen.contains("1-9"), "{screen}");
 }
 
 /// NEX-41: the selection follows the PR, not the row: kept while it still
@@ -40467,7 +40496,7 @@ mod context_facts {
         }
         // Where it fits, the value is whole.
         let wide = next().screen(160, 40);
-        assert!(wide.contains("showing  6 waiting, 1 snoozed "), "{wide}");
+        assert!(wide.contains("showing  6 in queue, 1 snoozed "), "{wide}");
         assert!(next().screen(120, 35).contains("  enter open "));
     }
 
@@ -40514,7 +40543,7 @@ mod context_facts {
             facts(&h),
             [
                 // The tab counts the snoozed one.
-                "showing  6 waiting",
+                "showing  6 in queue",
                 "oldest   waits 17h",
                 "filter   none"
             ]
@@ -40724,7 +40753,7 @@ mod context_facts {
         s.snoozed = (15..27).map(copy).collect();
         let mut h = next_view::opened(IconSet::Unicode);
         next_view::answered(&mut h, s, false, None);
-        assert_eq!(facts(&h)[0], "showing  15 waiting");
+        assert_eq!(facts(&h)[0], "showing  15 in queue");
     }
 
     /// Founder, 2026-12-10: what does not fit the context block goes with
@@ -40783,7 +40812,7 @@ mod context_facts {
         s.queue.sources[0].1 = None;
         let mut h = next_view::opened(IconSet::Unicode);
         next_view::answered(&mut h, s, false, None);
-        assert_eq!(facts(&h)[0], "showing  ? waiting");
+        assert_eq!(facts(&h)[0], "showing  ? in queue");
     }
 
     /// Review of #389: a cut event list leaves the pushes not known; core
@@ -50950,7 +50979,7 @@ mod places {
             rows[..6],
             [
                 "pull requests | 7 in Needs my review, 1m ago | esc",
-                "queue | 6 waiting, 1 ?, 3m ago | Q",
+                "queue | 6 in queue, 1 ?, 3m ago | Q",
                 "issues | I",
                 "landed | L",
                 "CI board | 2 of my PRs failing, 2 ?, 1m ago | M",
@@ -50998,7 +51027,7 @@ mod places {
             hint: String::new(),
         };
         let mut h = kept(shown(), board());
-        assert_eq!(of(&mut h, "queue"), "queue | 6 waiting, 1 ?, 3m ago | Q");
+        assert_eq!(of(&mut h, "queue"), "queue | 6 in queue, 1 ?, 3m ago | Q");
         assert_eq!(
             of(&mut h, "CI board"),
             "CI board | 2 of my PRs failing, 2 ?, 1m ago | M"
@@ -51028,7 +51057,7 @@ mod places {
         let mut s = shown();
         s.queue.unknown = Default::default();
         let mut h = kept(s, board());
-        assert_eq!(of(&mut h, "queue"), "queue | 6 waiting, 3m ago | Q");
+        assert_eq!(of(&mut h, "queue"), "queue | 6 in queue, 3m ago | Q");
         // A repo never read can have a red branch.
         for (unsynced, want) in [(0, "landed | main 1 red"), (1, "landed | L")] {
             let mut h = super::landed_view::opened(IconSet::Unicode);
@@ -51573,6 +51602,30 @@ mod issues_view {
             (pr(ok, row(ok, Some(2), None)), "◦", "CI expected"),
             (pr(None, row(None, Some(0), None)), "-", "no checks"),
         ]
+    }
+
+    /// A fix whose reviewer asked for changes waits on its author: `✗`, as
+    /// in every list, never the `◉` of one in review.
+    #[test]
+    fn a_fix_with_changes_requested_is_marked() {
+        let mark = |decision, known| {
+            let mut list = rows();
+            list[0].record.fixes = fixes(vec![FixPr {
+                review_decision: decision,
+                review_known: known,
+                ..fix("billing", 4790, "akira")
+            }]);
+            let h = fill(Harness::new(IconSet::Unicode), list, sync(MIN, None));
+            h.drawn(120, 30);
+            let screen = h.screen(120, 30);
+            let row = (screen.lines()).find(|l| l.contains(" #4790")).unwrap();
+            let at = row.find(" #4790").unwrap();
+            row[..at].chars().last().unwrap()
+        };
+        assert_eq!(mark(Some(ReviewDecision::ChangesRequested), true), '✗');
+        assert_eq!(mark(Some(ReviewDecision::ReviewRequired), true), '◉');
+        // A review Git Console could not read is never `✗`.
+        assert_eq!(mark(Some(ReviewDecision::ChangesRequested), false), '◉');
     }
 
     /// #714: the pane's Fix says passing, or no checks, only by the PR's
@@ -58793,6 +58846,11 @@ mod following_tab {
                 .collect()
         };
         assert_eq!(hint(&h), ["tab/1-2 queue/snoozed"]);
+        // Every row of the Snoozed tab is snoozed: `z` wakes it.
+        assert!(super::offers(&mut h, "z", "snooze"));
+        h.press(KeyCode::Char('2'));
+        assert!(super::offers(&mut h, "z", "wake"));
+        h.press(KeyCode::Char('1'));
         send(&mut h);
         assert_eq!(hint(&h), ["tab/1-4 queue/snoozed/following/shipped"]);
         // No row of the palette does nothing: not the place it is on.
@@ -61879,6 +61937,48 @@ mod calm_facts {
         }
         assert!(path("CLEAN", 0).contains("ready to merge"));
         assert!(path("BLOCKED", 0).contains("approved, not merged yet"));
+    }
+
+    /// GitHub takes no approval and no change request from a PR's own
+    /// author: neither is offered, here or in its diff. Once GitHub can
+    /// merge it, the footer offers the merge in their place.
+    #[test]
+    fn my_own_pr_offers_its_merge_and_no_approval() {
+        let pr = |by: &str, merge: &str| {
+            let mut v = fresh(state(merge));
+            v.summary.author_login = Some(by.into());
+            open(v, IconSet::Unicode)
+        };
+        let footer = |h: &Harness| h.screen(160, 30).lines().last().unwrap().to_owned();
+        let theirs = footer(&pr("lena-s", "CLEAN"));
+        assert!(theirs.contains(" v approve "), "{theirs}");
+        assert!(!theirs.contains(" m merge "), "{theirs}");
+        // GitHub's logins have no case.
+        let mut mine = pr("Torben", "CLEAN");
+        let said = footer(&mine);
+        assert!(said.contains(" m merge "), "{said}");
+        assert!(!said.contains("approve"), "{said}");
+        let waits = footer(&pr("torben", "BLOCKED"));
+        assert!(
+            !waits.contains(" m merge ") && !waits.contains("approve"),
+            "{waits}"
+        );
+        assert!(!offers(&mut mine, "X", "request changes"));
+        // Pressed anyway, the session says why.
+        while mine.commands.try_recv().is_ok() {}
+        mine.press(KeyCode::Char('v'));
+        assert!(commands_of(&mut mine).iter().any(|c| matches!(
+            c,
+            Command::Prepare {
+                kind: gic_core::review::WriteKind::Approve,
+                ..
+            }
+        )));
+        for (by, offered) in [("torben", false), ("lena-s", true)] {
+            let mut h = pr(by, "CLEAN");
+            h.press(KeyCode::Char('d'));
+            assert_eq!(offers(&mut h, "v", "approve"), offered, "{by}");
+        }
     }
 
     /// What left the block is in the fold: `b` says every fact whole.

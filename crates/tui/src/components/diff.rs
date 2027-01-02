@@ -1354,6 +1354,8 @@ pub struct DiffView {
     /// The PR's host ID, for writes: from the view that opened the diff,
     /// or the PR's detail when it comes (NEX-231).
     node_id: Option<String>,
+    /// The viewer's login: GitHub takes no approval of an own PR.
+    me: Option<String>,
     /// The card under a line (NEX-234 part 2), while it is open.
     card: Option<Card>,
     /// A card closed while it was read: the session is told.
@@ -1476,6 +1478,7 @@ impl DiffView {
             reading: None,
             syntax: Cell::new(false),
             node_id: None,
+            me: None,
             card: None,
             card_left: false,
             card_asks: false,
@@ -1579,6 +1582,11 @@ impl DiffView {
     fn file_of_row(&self, at: usize) -> Option<usize> {
         let d = self.diff.as_ref()?;
         d.file_rows.partition_point(|&r| r <= at).checked_sub(1)
+    }
+
+    pub fn with_viewer(mut self, login: Option<&str>) -> Self {
+        self.me = login.map(str::to_owned);
+        self
     }
 
     /// The PR's host ID, when the view that opens the diff knows it: the
@@ -7603,7 +7611,8 @@ impl Component for DiffView {
             // As in the PR view: once the PR's host ID is known, and a
             // review only on an open PR (NEX-231).
             APPROVE => {
-                self.node_id.is_some() && super::pr_detail::offered(WriteKind::Approve, &self.pr)
+                self.node_id.is_some()
+                    && super::pr_detail::offered(WriteKind::Approve, &self.pr, self.me.as_deref())
             }
             COMMENT => self.node_id.is_some(),
             // For the head the PR has, as far as gic knows (NEX-297).
@@ -8282,10 +8291,12 @@ impl Component for DiffView {
                     right,
                 );
             }
-            None => frame.render_widget(
-                crate::components::text::Row(self.header_line(ctx, usize::from(head.width), pane)),
-                head,
-            ),
+            None => {
+                let cols = usize::from(head.width);
+                let line = self.header_line(ctx, cols, pane);
+                let line = crate::components::text::cut_line(line, cols, ctx.theme.icons.ellipsis);
+                frame.render_widget(crate::components::text::Row(line), head);
+            }
         }
         if let Some(menu) = &self.menu {
             self.render_menu(frame, body, ctx, menu);

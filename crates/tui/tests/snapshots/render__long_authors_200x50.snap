@@ -7,7 +7,7 @@ expression: "Harness::new(IconSet::Unicode).with(long_authors()).screen(200, 50)
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                                                           "
 "  account  torben@github.com            enter   open                    o open in browser               /      filter   s      sort     : command       T x-ray                                         "
 "  showing  7 PRs                        j/k     move                                                    r      sync     ctrl-e header   C checks        S scope                                         "
-"  sort     newest update first          tab/1-9 section                                                 ctrl-d drafts                   d diff          . go to                                         "
+"  sort     newest update first          tab/1-4 tabs                                                    ctrl-d drafts                   d diff          . go to                                         "
 "  filter   none                         q       quit                                                    f      values                   O overlap       ? all keys                                      "
 "                                                                                                                                                                                                        "
 " [1 Needs my review 7]  2 My PRs ?   3 My failing PRs ?   4 Involved ?   ── sort: updated ▾ ────────────────────────────────────────────────────────────────────────────────────────────────────────────"

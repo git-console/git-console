@@ -180,6 +180,9 @@ const KEYS: &[Entry] = &[
     crate::keys::ROW_XRAY,
 ];
 
+/// `KEYS` for each number of tabs.
+static BY_TABS: crate::keys::ByTabs<{ KEYS.len() }> = crate::keys::by_tabs(KEYS, TABS);
+
 const OPEN: usize = 0;
 const MOVE: usize = 1;
 const ENDS: usize = 2;
@@ -1221,9 +1224,12 @@ pub(super) fn standing_glyph(s: Standing, t: &Theme) -> (&'static str, Style) {
 }
 
 /// A fix state's glyph and tone.
-pub(super) fn fix_glyph(s: FixState, t: &Theme) -> (&'static str, Style) {
+pub(super) fn fix_glyph(s: FixState, pr: &FixPr, t: &Theme) -> (&'static str, Style) {
     let i = &t.icons;
+    // It waits on its author as a red CI does: `✗`, as in every list.
+    let changes = pr.review_known && pr.review_decision == Some(ReviewDecision::ChangesRequested);
     match s {
+        FixState::Open if changes => (i.bad, t.alert),
         FixState::Merged => (i.ok, t.good),
         FixState::Failing => (i.bad, t.alert),
         FixState::Approved => (i.approved, t.good),
@@ -1241,7 +1247,9 @@ pub(super) fn fix_cell(i: &StoredIssue, t: &Theme) -> (&'static str, Style) {
         Fix::NotRead | Fix::Unread { .. } | Fix::Pr { sure: false, .. } => {
             (t.icons.unknown, t.muted)
         }
-        Fix::Pr { state, .. } => fix_glyph(state, t),
+        Fix::Pr { state, at, .. } => (i.record.fixes.as_ref())
+            .and_then(|f| f.prs.get(at))
+            .map_or((t.icons.unknown, t.muted), |pr| fix_glyph(state, pr, t)),
     }
 }
 
@@ -1657,7 +1665,7 @@ pub(super) fn fix_facts(issue: &StoredIssue, ctx: &Ctx<'_>, cols: usize) -> Vec<
     for (n, i) in order.into_iter().enumerate() {
         let pr = &fixes.prs[i];
         let state = FixState::of(pr);
-        let (g, style) = fix_glyph(state, t);
+        let (g, style) = fix_glyph(state, pr, t);
         let label = if n == 0 { "Fix" } else { "" };
         let mut words = format!(
             " #{} by {}",
@@ -1900,10 +1908,11 @@ impl Component for IssuesView {
     }
 
     fn keymap(&self) -> &'static [Entry] {
+        let tabs = self.tabs.len();
         if self.on_triage() {
-            super::triage::KEYS
+            crate::keys::for_tabs(&super::triage::BY_TABS, tabs)
         } else {
-            KEYS
+            crate::keys::for_tabs(&BY_TABS, tabs)
         }
     }
 

@@ -12,6 +12,12 @@ tool copies the matching section into the GitHub release notes.
   left out. Rows also carry GitHub's `author_association`.
 
 ### Changed
+- Your own pull request no longer offers approve or request changes, which
+  GitHub refuses. Once GitHub can merge it, the footer offers `m merge`.
+- The tab key's hint names the tabs there are (`tab/1-4`), and `z` in the
+  Snoozed tab says `wake`.
+- A filter that hides every row names the command that looks everywhere, such as
+  `:search lock`. The command box says when nothing matches.
 - `gic mcp`: a call to a tool that does not exist is now a JSON-RPC error
   (`-32602`), not a tool result. For clients of MCP revision 2026-07-28, each
   result names its server.
@@ -25,6 +31,13 @@ tool copies the matching section into the GitHub release notes.
   none. The title of the x-ray keeps its margin when it wraps.
 
 ### Fixed
+- Issues marks a fix whose reviewer asked for changes with `✗`, as every other
+  list does, not with the `◉` of one in review.
+- The command box no longer matches letters from the middle of other words:
+  `:range` ran "wrap or cut long lines".
+- A diff title cut at the edge of the screen ends in `⋯`.
+- `gic demo`: the x-ray of a pull request opened from the queue knows its
+  threads.
 - A change that landed more than 30 days ago keeps the release that holds it.
   Before, Git Console said that the release was not known.
 - `gic next --following` and `gic watch mine`: a merged pull request shows its
