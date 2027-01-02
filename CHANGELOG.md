@@ -8,8 +8,8 @@ tool copies the matching section into the GitHub release notes.
 
 ## 0.1.1 - 2027-01-02
 
-A section that names several repos is no longer empty. An agent can be kept
-away from text by people outside a repo.
+A section that names several repos is no longer empty. A list that was never
+read says so. An agent can be kept away from text by people outside a repo.
 
 ### Added
 - `gic mcp --trusted-only`: the agent gets no titles, descriptions, comments,
