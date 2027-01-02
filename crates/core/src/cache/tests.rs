@@ -24632,9 +24632,10 @@ mod flow_rows {
         conn.pragma_update(None, "user_version", 96).unwrap();
         drop(conn);
         let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        // Step 116: the chain row is asked again.
         assert_eq!(
             stored_reverts(&cache, 'c').await,
-            ((0, true, 0), (2, true, 0))
+            ((0, true, 0), (0, true, 0))
         );
         let feed = feed_of(&cache).await;
         let z = feed.rows.iter().find(|r| r.oid == oid('z')).unwrap();
@@ -24707,6 +24708,104 @@ mod flow_rows {
         conn.execute("DELETE FROM landed_commits WHERE oid = ?1", [oid('c')])
             .unwrap();
         assert_eq!(count("landed_revert_targets"), 0);
+    }
+
+    /// Step 116: a revert that named only a PR was stored not known for
+    /// good, and one with only a title as "reverts nothing". Both are not
+    /// known after the upgrade, and the next sync asks from the highest.
+    /// A commit the host does not answer for stays so and is asked again;
+    /// its answer then goes to its landing too, which no sync reads.
+    #[tokio::test]
+    async fn a_revert_by_pr_or_title_is_asked_again_after_step_116() {
+        use crate::landed::{RevertRead, RevertState};
+        let main = "refs/heads/main";
+        let (dir, cache) = setup(
+            "landed-revert-asked-again",
+            vec![
+                ev(25, "push", main, 'z'),
+                ev(24, "push", main, 'd'),
+                ev(23, "push", main, 'c'),
+                ev(22, "push", main, 'b'),
+                ev(21, "push", main, 'a'),
+            ],
+        )
+        .await;
+        let titled = |id, c, title: &str, reverts| LandedCommit {
+            headline: title.into(),
+            reverts,
+            ..commit(id, c, 0, PrLink::None, None)
+        };
+        let all = |d: RevertRead, c: RevertRead| {
+            let mut read = landed(
+                vec![
+                    titled(25, 'z', "Newest", RevertRead::None),
+                    titled(24, 'd', "Revert \"B\" (#9)", d.clone()),
+                    titled(23, 'c', "Undo (#8)", c.clone()),
+                    titled(22, 'b', "B", RevertRead::None),
+                    titled(21, 'a', "A", RevertRead::None),
+                ],
+                &[25, 24, 23, 22, 21],
+                vec![],
+            );
+            chain_and_v1(&mut read, &['a', 'b', 'c', 'd', 'z'], 'a');
+            read.reverts.read = [
+                ('z', RevertRead::None),
+                ('d', d),
+                ('c', c),
+                ('b', RevertRead::None),
+                ('a', RevertRead::None),
+            ]
+            .map(|(c, r)| (oid(c), r))
+            .into();
+            read
+        };
+        // As 0.1.0 stored them.
+        let old = all(RevertRead::None, RevertRead::NotKnown);
+        cache.record_landed(old, T, T).await.unwrap();
+        let path = cache.path().to_owned();
+        drop(cache);
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.pragma_update(None, "user_version", 115).unwrap();
+        drop(conn);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let state = async |cache: &Cache, c: char| {
+            let feed = feed_of(cache).await;
+            (feed.rows.iter().find(|r| r.oid == oid(c)).unwrap()).revert
+        };
+        let unread = ((0, true, 0), (0, true, 0));
+        assert_eq!(stored_reverts(&cache, 'd').await, unread);
+        assert_eq!(stored_reverts(&cache, 'c').await, unread);
+        assert_eq!(
+            stored_reverts(&cache, 'z').await,
+            ((1, true, 0), (1, true, 0)),
+            "no other commit is asked again"
+        );
+        assert_eq!(state(&cache, 'b').await, RevertState::NotKnown);
+        let work = cache.landed_work(1, 0, T).await.unwrap();
+        assert_eq!(work.chain_unread, Some(oid('d')));
+
+        // The chain's page alone: one answer, one failure.
+        let mut later = landed(vec![], &[], vec![]);
+        later.reverts.read = vec![
+            (oid('d'), RevertRead::Commit(oid('b'))),
+            (oid('c'), RevertRead::NotRead),
+        ];
+        cache.record_landed(later, T + 1, T + 1).await.unwrap();
+        assert_eq!(
+            stored_reverts(&cache, 'd').await,
+            ((1, false, 0), (1, false, 0))
+        );
+        assert_eq!(state(&cache, 'b').await, RevertState::Reverted);
+        let work = cache.landed_work(1, 0, T).await.unwrap();
+        assert_eq!(work.chain_unread, Some(oid('c')));
+        let mut last = landed(vec![], &[], vec![]);
+        last.reverts.read = vec![(oid('c'), RevertRead::Commits(vec![oid('a'), oid('9')]))];
+        cache.record_landed(last, T + 2, T + 2).await.unwrap();
+        assert_eq!(
+            stored_reverts(&cache, 'c').await,
+            ((1, true, 2), (1, true, 2))
+        );
     }
 
     /// Second review of NEX-422: a release claimed for a fix holds only

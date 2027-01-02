@@ -288,8 +288,19 @@ fn locked_within<T>(target: &Path, wait: Duration, edit: impl FnOnce() -> Result
         }
     }
     // Closing the file frees the lock, also when `edit` panics.
-    edit()
+    let done = edit();
+    #[cfg(test)]
+    EDITED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(target.to_owned());
+    done
 }
+
+/// The files whose edit ran, failed edits too: a test that waits for a save
+/// that fails has nothing else to see.
+#[cfg(test)]
+pub(crate) static EDITED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 /// A lock that failed with `e`: `Ok` when the file system has no locks
 /// (`Unsupported`: `ENOSYS`, `ENOTSUP`; or `ENOLCK`: NFS without lockd),

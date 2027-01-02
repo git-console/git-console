@@ -1189,16 +1189,20 @@ only when the stored field of its own direction is 0.
     (cli/cli#14462 was merged with a merge commit whose own message names
     nothing). Only the ID is stored, never the message. A link shows only to a
     commit on the stored branch (a landed row or the main chain).
-    `reverts_known = 0` marks rows from before the step, and rows whose message
-    names a revert that Git Console cannot read for sure (`landed::revert_read`). Their own link is unknown.
+    `reverts_known = 0` marks rows from before the step, rows whose message
+    names a revert that Git Console cannot read for sure
+    (`landed::revert_names`), and rows whose PR or title GitHub did not
+    answer for yet (rule 117). Their own link is unknown.
     - A line is read only where git and GitHub write a revert: at indent
       0, after the squash body's `* ` bullet, or at the bullet's indent of
       2 spaces. There, "This reverts commit " at the line's start and one
       whole 40/64-hex ID is the link. Each other revert at such a place is
       not known: an ID that is not whole (`This reverts commit 85d0447.`,
-      cli/cli 5a46c1c; also one in backticks), "Reverts owner/repo#12" or
-      "Reverts #12" (GitHub's revert button writes it in the PR body, and
-      a squash can take only that, microsoft/vscode 503e5dc). One of these
+      cli/cli 5a46c1c; also one in backticks), or words after a PR's
+      number ("Reverts #12 partially"). "Reverts owner/repo#12" and
+      "Reverts #12" name a PR, whose commit GitHub is asked for (rule 117;
+      the revert button writes it in the PR body, and a squash can take
+      only that, microsoft/vscode 503e5dc). One of the unclear ones
       makes the whole message not known, also beside whole IDs: it can be
       one more revert. Two or more whole IDs (a squash of several reverts,
       vscode 9269826) revert each of their commits (rule 97). A line
@@ -1207,7 +1211,7 @@ only when the stored field of its own direction is 0.
     - For a merge, its own message and its merged branch tip's count as
       one. A revert-button PR merged with a merge commit whose message
       holds the PR description ("Reverts o/r#11" in the merge, the whole
-      ID on the tip) is not known: in older builds it read the tip's ID.
+      ID on the tip) names both: one commit when they agree, two when not.
     - While a landing with an unknown link and no chain row is stored,
       "reverted by" is unknown on every row of its repo, never "none": its
       place is not known. A landing with a chain row leaves that to the
@@ -3500,7 +3504,8 @@ No CLI or MCP command starts this optional work.
     - `jobs` 0 takes only a cancelled run out of a landing's CI and the
       window's counts (rule 64). A failed run with no job failed.
 90. What each commit of the stored chain reverts (schema step 90).
-    `main_chain.reverts_known` (0: not read; 1; 2: not known, and not
+    `main_chain.reverts_known` (0: not read, or GitHub did not answer
+    for its PR yet; 1; 2: not known, and not
     asked again: the host's repo has no such commit, or its message names
     a revert that Git Console cannot read, rule 23) and `reverts_oid`, as for
     landings (rule 23): the sync's walks read the message of every first parent, also of
@@ -3521,7 +3526,8 @@ No CLI or MCP command starts this optional work.
       row 2: a gap, so a change below it up to the claim's end is not
       known, never released or not released. Its landing's row is
       0. A sync does not ask its history again: the message does not
-      change. Rows stored by an older build keep what was read then (only the
+      change. Schema step 116 asked those of an older build once more
+      (rule 117). Other rows stored by an older build keep what was read then (only the
       first ID, or none) until they leave the store, also when a chain
       row takes a landing's link: an old landing (1, the first ID) can
       fill a new chain gap in the same write.
@@ -4187,6 +4193,34 @@ No CLI or MCP command starts this optional work.
       FOREIGN KEY (repo_db_id, oid) REFERENCES landed_commits ON DELETE CASCADE
     ) STRICT, WITHOUT ROWID;
     ```
+
+117. A revert that names a PR, or has only a title (schema step 116).
+    - A squash keeps what the repo's settings say: the commit's own "This
+      reverts commit", the PR's "Reverts owner/repo#12", or only the title.
+      In 57 popular repos (October to December 2026), 234 reverts named a
+      whole ID, 49 only a PR, and 109 had only a title. Before, the second
+      kind was not known (49 of 160 changes of sveltejs/svelte), and the
+      third read as "reverts nothing": a change that was taken back showed
+      as released.
+    - Which commit: a named PR is asked for its merge commit. A title that
+      starts with "Revert" is asked for the text of the PR that the revert
+      itself merged, which is read as a message is (rule 23). When that
+      names nothing, `Revert "X (#12)"` and a list item ("- Reverts #12.")
+      name a PR only if that PR's commit has the title X.
+    - The PR counts only when it is one commit of the default branch for
+      sure: merged into it, before the revert, in this repo; GitHub names
+      no other PR for the commit; and it did not land as several commits
+      (a rebase), of which GitHub names only the last. Else the row is not
+      known. `Revert "X"` of which neither the PR nor the number is found
+      is not known too. Another title ("Revert to the old parser") reverts
+      nothing, unless its PR names a commit or a PR.
+    - An answer that fails stores nothing: the row stays 0, and the next
+      sync asks again. It fails no sync. A session asks once for a commit.
+    - The step changes no table. It sets the chain's 2 back to 0, and also
+      a row that says "reverts nothing" under a title that starts with
+      "revert", so that the next syncs read them again (one page of
+      history each, rule 90). Until then, the changes below them are not
+      known. A chain row that becomes known gives its link to its landing.
 
 ## Tests the implementation must have
 

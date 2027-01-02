@@ -203,6 +203,13 @@ const FIELDS: Param = param(
     Place::Flag("--fields"),
     "Only these row fields (see `gic schema`).",
 );
+/// The repo of a tool whose sync reads the repos of my world.
+const WORLD_REPO: Param = param(
+    "repo",
+    Kind::Text,
+    Place::Flag("--repo"),
+    "Only this repo (owner/name); `sync` then reads only it, which is much faster.",
+);
 const FILTER: Param = param(
     "filter",
     Kind::Text,
@@ -571,7 +578,7 @@ const TOOLS: &[ToolDef] = &[
         description: "Pushes, force pushes and merges in the user's repos, in the order gic stored them; `after` goes on without gaps.",
         command: &["activity"],
         params: &[
-            REPO,
+            WORLD_REPO,
             param(
                 "actor",
                 Kind::Text,
@@ -620,7 +627,7 @@ const TOOLS: &[ToolDef] = &[
         description: "What landed on the user's default branches: each commit's PR, CI and first release, and the issues each release fixed. A cancelled check is no CI failure: `ci` is `cancelled` or `unknown`.",
         command: &["landed"],
         params: &[
-            REPO,
+            WORLD_REPO,
             param(
                 "since",
                 Kind::Text,

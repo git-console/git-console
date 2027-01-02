@@ -16,7 +16,7 @@
 use gic_core::events::{PrRead, PushPr, PushPrs, PushToRead};
 use gic_core::landed::{
     BranchPoints, ClosesRead, CommitPr, HistoryPage, MainCommit, MainHistory, MergedPr, MergedPrs,
-    PrCloses, PrFacts, PrLink, PrSize, RunsPage, Tag, TagList, TagSource, WorkflowRun, revert_read,
+    PrCloses, PrFacts, PrLink, PrSize, RunsPage, Tag, TagList, TagSource, WorkflowRun,
 };
 use gic_core::{Error, Result};
 use serde::Deserialize;
@@ -469,6 +469,7 @@ pub async fn history(
     client: &Client,
     repo_node_id: &str,
     after: Option<String>,
+    reverts: &crate::reverts::Memo,
 ) -> Result<MainHistory> {
     let answer = client
         .graphql::<NodeData<HistoryRepo>>(
@@ -485,7 +486,9 @@ pub async fn history(
         .ok_or_else(|| bad(client, "default branch"))?;
     let tip = branch.target.ok_or_else(|| bad(client, "branch tip"))?;
     let oid = tip.oid.ok_or_else(|| bad(client, "branch tip"))?;
-    let page = page(client, tip.history.ok_or_else(|| bad(client, "history"))?)?;
+    let history = tip.history.ok_or_else(|| bad(client, "history"))?;
+    let (mut page, open) = page(client, history)?;
+    crate::reverts::settle(client, repo_node_id, reverts, &mut page.commits, open).await?;
     Ok(MainHistory {
         branch: branch.name,
         tip: oid,
@@ -533,6 +536,7 @@ pub async fn history_from(
     repo_node_id: &str,
     oid: &str,
     after: Option<String>,
+    reverts: &crate::reverts::Memo,
 ) -> Result<Option<HistoryPage>> {
     if !is_oid(oid) {
         return Err(Error::Internal("a chain commit is not an object ID".into()));
@@ -553,11 +557,10 @@ pub async fn history_from(
     if object.typename != "Commit" {
         return Err(bad(client, "commit"));
     }
-    page(
-        client,
-        object.history.ok_or_else(|| bad(client, "history"))?,
-    )
-    .map(Some)
+    let history = object.history.ok_or_else(|| bad(client, "history"))?;
+    let (mut page, open) = page(client, history)?;
+    crate::reverts::settle(client, repo_node_id, reverts, &mut page.commits, open).await?;
+    Ok(Some(page))
 }
 
 /// `oid` and its newest ancestors, newest first. `None`: the repo has
@@ -600,12 +603,16 @@ pub async fn ancestors(
     Ok(Some(oids))
 }
 
-fn page(client: &Client, h: History) -> Result<HistoryPage> {
+/// A page, and its commits whose message alone does not say what they
+/// revert: `reverts::settle` asks.
+fn page(client: &Client, h: History) -> Result<(HistoryPage, Vec<crate::reverts::Open>)> {
+    let mut open = Vec::new();
     let commits = h
         .nodes
         .into_iter()
         .flatten()
-        .map(|c| {
+        .enumerate()
+        .map(|(at, c)| {
             if !is_oid(&c.oid) {
                 return Err(bad(client, "commit ID"));
             }
@@ -616,7 +623,14 @@ fn page(client: &Client, h: History) -> Result<HistoryPage> {
             let parents: Vec<Parent> = c.parents.nodes.into_iter().flatten().collect();
             // A merge's revert is on its merged branch tip (cli/cli#14462).
             let tip = parents.get(1).map_or("", |p| p.message_body.as_str());
-            let reverts = revert_read(&[&c.message_body, tip]);
+            let reverts = match crate::reverts::read(at, &c.message_headline, &c.message_body, tip)
+            {
+                Ok(read) => read,
+                Err(ask) => {
+                    open.push(ask);
+                    gic_core::landed::RevertRead::NotRead
+                }
+            };
             Ok(MainCommit {
                 parent: parents.into_iter().next().map(|p| p.oid),
                 reverts,
@@ -632,7 +646,7 @@ fn page(client: &Client, h: History) -> Result<HistoryPage> {
         (true, Some(c)) => Some(c),
         (true, None) => return Err(bad(client, "history cursor")),
     };
-    Ok(HistoryPage { commits, next })
+    Ok((HistoryPage { commits, next }, open))
 }
 
 #[derive(Debug, Deserialize)]

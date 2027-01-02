@@ -5,8 +5,8 @@ For maintainers. A release is a tag: `release.yml` (made by
 `scripts/dist-generate.sh`) builds every target, signs
 the build provenance and publishes the archives, the installers and the notes.
 
-1. `main` is green: CI, the speed gates, and the last weekly Windows run
-   (`gh workflow run Scheduled` starts one).
+1. `main` is green: CI, the speed gates, and the last daily run on macOS and
+   Windows (`gh workflow run Platforms` starts one).
 2. On a branch, run `scripts/release.sh 0.2.0`. It sets the version, points the
    Claude Code and herdr plugins at the new tag, and gives the changelog's `Unreleased` part
    its heading. It stops when the notes are

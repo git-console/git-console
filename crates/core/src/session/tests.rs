@@ -5372,16 +5372,26 @@ async fn next_shows_the_snooze_problem_of_its_place_in_the_queue() {
     let state_dir = Dir::new("next-snooze-problem-state");
     STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
     let (mut run, state, _dir) = open_session("next-snooze-problem").await;
-    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    // Mine, with red CI: it waits on me after each of the searches. Time
+    // runs on while this test waits, and the searches with it.
+    let mut red = waiting_pr(1);
+    red.author_login = Some("me".into());
+    red.details.as_mut().unwrap().ci_state = Some(CiState::Failure);
+    *state.fallback.lock().unwrap() = Some(vec![red]);
     let file = crate::next::snooze::file(&state_dir.0, &owner().account);
-    // The queue once, for the row's fingerprint.
+    // The queue once all of it is read, for the row's fingerprint.
     run.send(Command::Next { sync: false }).await;
     let row = loop {
-        let Update::Next { shown, .. } = run.until(|u| matches!(u, Update::Next { .. })).await
+        let Update::Next { shown, syncing, .. } =
+            run.until(|u| matches!(u, Update::Next { .. })).await
         else {
             unreachable!()
         };
-        if let Some(r) = shown.queue.rows.first() {
+        let read = shown.queue.sources.iter().all(|(_, s)| s.is_some());
+        if !syncing
+            && read
+            && let Some(r) = shown.queue.rows.first()
+        {
             break r.pr.clone();
         }
     };
@@ -5404,14 +5414,9 @@ async fn next_shows_the_snooze_problem_of_its_place_in_the_queue() {
     })
     .await;
     run.send(Command::Next { sync: false }).await;
-    // A's save ran: it made the lock file, and has let go of the lock
-    // once this test can take it. Only then the folder goes, and snooze
-    // B is saved before those answers are sent.
-    let mut lock_file = file.as_os_str().to_owned();
-    lock_file.push(".lock");
-    let lock_file = std::path::PathBuf::from(lock_file);
-    saved(|| lock_file.exists()).await;
-    drop(hold_saves(&file));
+    // A's save ran. Only then the folder goes, and snooze B is saved
+    // before those answers are sent.
+    saved(|| crate::paths::EDITED.lock().unwrap().contains(&file)).await;
     std::fs::remove_dir_all(&file).unwrap();
     run.send(Command::Snooze {
         id: row.id.clone(),
@@ -12030,6 +12035,46 @@ mod events {
             .collect();
         ids.sort_unstable();
         ids
+    }
+
+    /// `landed --repo X --sync` reads X and no other repo: with six busy
+    /// repos, reading them all took minutes. The others stay in my world.
+    #[tokio::test(start_paused = true)]
+    async fn a_sync_of_one_repo_reads_only_that_repo() {
+        fresh_clock();
+        let dir = Dir::new("events-one-repo");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1), pr_in(9, 5)], MIN).await;
+        let state = Arc::new(State::default());
+        for (only, read) in [
+            ("org/repo9", vec![9]),
+            ("ORG/Repo9", vec![9]),
+            ("org/none", vec![]),
+        ] {
+            state.activity_calls.lock().unwrap().clear();
+            let w = crate::events::sync_repo(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                only,
+                clock,
+            )
+            .await
+            .unwrap();
+            assert_eq!(w.repos, read.len(), "{only}");
+            let asked: Vec<u64> = (state.activity_calls.lock().unwrap().iter())
+                .map(|c| c.0)
+                .collect();
+            assert!(asked.iter().all(|r| read.contains(r)), "{only}: {asked:?}");
+            assert_eq!(asked.is_empty(), read.is_empty(), "{only}");
+        }
+        assert_eq!(cache.world_repos(0).await.unwrap(), [7, 9]);
+        assert_eq!(
+            synced(&state, &cache, &[]).await,
+            [7, 9],
+            "then all of them"
+        );
     }
 
     /// One page of `repo`'s activity with a push to main, event `id`,

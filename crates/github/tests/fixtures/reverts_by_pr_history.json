@@ -1,0 +1,78 @@
+{
+  "data": {
+    "node": {
+      "__typename": "Repository",
+      "defaultBranchRef": {
+        "name": "main",
+        "target": {
+          "oid": "09036dc81c0eb7439970394bdb35674cd528b159",
+          "history": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": [
+              {
+                "oid": "09036dc81c0eb7439970394bdb35674cd528b159",
+                "committedDate": "2026-12-29T20:39:24Z",
+                "messageHeadline": "Revert \"fix: count flattened `{:else if}` chains as one level of temp…",
+                "messageBody": "…late nesting\" (#20157)\n\nReverts sveltejs/svelte#19974 because it's not worth the complexity.\n#19691 fixes something that no-one will encounter in the real world, and\nhas already wasted too much of our time",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "36d0c4ed593cd2adcf0e8ca5f52e4925e058f438",
+                      "messageBody": ""
+                    }
+                  ]
+                },
+                "author": {
+                  "user": {
+                    "login": "Rich-Harris"
+                  }
+                }
+              },
+              {
+                "oid": "3e173bdc374539095e6d3ef5660f5680bd77ab01",
+                "committedDate": "2026-12-23T02:24:32Z",
+                "messageHeadline": "Revert \"fix: isolate custom element spread updates from active effect…",
+                "messageBody": "…s\" (#19950)\n\nReverts sveltejs/svelte#19013. this caused regressions, and I am not\nabout to spend a single moment trying to debug some custom element\nnonsense\n\n---------\n",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "5ae39a115ce180510df17634fde17629ab562b10",
+                      "messageBody": ""
+                    }
+                  ]
+                },
+                "author": {
+                  "user": {
+                    "login": "Rich-Harris"
+                  }
+                }
+              },
+              {
+                "oid": "f2a1883c5bbbc778a4358bc9fbd5d55d97521cca",
+                "committedDate": "2026-12-29T20:57:41Z",
+                "messageHeadline": "fix: revert the template nesting limit (#20159)",
+                "messageBody": "Reverts #19691 following #20157.\n\nThe 64-level limit rejects templates that previously compiled, including\nflat `{:else if}` chains like the one in #19973. Avoiding a stack\noverflow in extremely deep templates isn’t worth breaking valid\ncomponents or adding special cases to the compiler.\n\nThis removes the parser check, its diagnostic and tests, and the\nunreleased changeset.",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "09036dc81c0eb7439970394bdb35674cd528b159",
+                      "messageBody": ""
+                    }
+                  ]
+                },
+                "author": {
+                  "user": {
+                    "login": "Rich-Harris"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

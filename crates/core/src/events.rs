@@ -658,6 +658,25 @@ pub async fn sync_world<P: crate::provider::Provider>(
     sync_world_with(provider, cache, extra, follows, clock, &|| {}, &|| None).await
 }
 
+/// `sync_world` for one repo of my world (`owner/name`, any case): what a
+/// command that shows only this repo needs. The others keep what they
+/// have, with its age. A name that is not in my world reads nothing.
+pub async fn sync_repo<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    extra: &[String],
+    follows: &crate::follows::Choices,
+    only: &str,
+    clock: crate::session::Clock,
+) -> crate::Result<WorldSync> {
+    let scope = Scope {
+        extra,
+        follows,
+        only: Some(only),
+    };
+    held_world(provider, cache, scope, clock, &|| {}, &|| None).await
+}
+
 /// `sync_world`, and `progress` is called after each repo that stored
 /// something, so open feeds can show it before the run ends (NEX-162).
 /// A stored rate limit, the world sync's own or a section's, stops it
@@ -675,10 +694,35 @@ pub async fn sync_world_with<P: crate::provider::Provider>(
     progress: &(dyn Fn() + Sync),
     focus: &(dyn Fn() -> Option<String> + Sync),
 ) -> crate::Result<WorldSync> {
+    let scope = Scope {
+        extra,
+        follows,
+        only: None,
+    };
+    held_world(provider, cache, scope, clock, progress, focus).await
+}
+
+/// Which repos a world sync reads.
+struct Scope<'a> {
+    extra: &'a [String],
+    follows: &'a crate::follows::Choices,
+    /// Only this repo of them.
+    only: Option<&'a str>,
+}
+
+/// Read, unless a stored rate limit holds the account; store one it meets.
+async fn held_world<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    scope: Scope<'_>,
+    clock: crate::session::Clock,
+    progress: &(dyn Fn() + Sync),
+    focus: &(dyn Fn() -> Option<String> + Sync),
+) -> crate::Result<WorldSync> {
     if let Some(e) = rate_limit_held(cache, clock).await? {
         return Err(e);
     }
-    let result = world(provider, cache, extra, follows, clock, progress, focus).await;
+    let result = world(provider, cache, scope, clock, progress, focus).await;
     if let Err(e) = &result {
         hold_rate_limit(cache, e, clock).await;
     }
@@ -740,12 +784,16 @@ pub(crate) async fn hold_rate_limit(
 async fn world<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
-    extra: &[String],
-    follows: &crate::follows::Choices,
+    scope: Scope<'_>,
     clock: crate::session::Clock,
     progress: &(dyn Fn() + Sync),
     focus: &(dyn Fn() -> Option<String> + Sync),
 ) -> crate::Result<WorldSync> {
+    let Scope {
+        extra,
+        follows,
+        only,
+    } = scope;
     let now = clock();
     let mut repos = cache.world_repos(now - STAY.as_millis() as i64).await?;
     // Only these renew the stay; a repo in the world only by its stay
@@ -830,6 +878,10 @@ async fn world<P: crate::provider::Provider>(
         .record_config_lookups(extra.to_vec(), found, not_found)
         .await?;
     cache.mark_world(current, now).await?;
+    if let Some(only) = only {
+        let id = cache.repo_id(only.to_owned()).await?;
+        repos.retain(|r| Some(*r) == id);
+    }
     let world = repos.clone();
     let out = WorldSync {
         repos: repos.len(),
