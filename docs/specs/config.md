@@ -542,6 +542,9 @@ The order of one world sync:
    Of a repo never read, first only what landed. Its runs, releases and
    sizes come after every new repo has its landings. Until then
    its CI is not known, and the repo counts as not synced.
+   Of a repo never read with more than one new page, the landings of the
+   newest page come before its other pages: the first rows show within
+   seconds, also in a busy repo.
 3. How long each repo keeps CI history (once a day), then the PRs of
    pushes, then older events (the history). A repo's push PRs take at most about 10 s of a sync,
    newest pushes first; the rest wait for the next sync.

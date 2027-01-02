@@ -20,6 +20,9 @@ tool copies the matching section into the GitHub release notes.
   stays for 14 days.
 
 ### Changed
+- Landed shows the first rows of a repository that is new to gic in seconds:
+  3 s in place of 10 s for `cli/cli`, about 10 s in place of 26 s for
+  `pandas-dev/pandas`.
 - Group names (`WAITING ON ME`, `CHECKS`, `Today`) have more contrast: 4.5:1 or
   better on every theme. Column heads stay as they were (#29).
 
