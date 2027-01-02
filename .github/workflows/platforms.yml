@@ -7,8 +7,6 @@ name: Platforms
 on:
   schedule:
     - cron: "11 2 * * *" # daily, on main, when it changed (see `changed`)
-  push:
-    branches: [ci/macos-and-windows-daily]
   workflow_dispatch:
     inputs:
       portability:
@@ -55,12 +53,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Apple silicon. Sometimes GitHub has no free machine and cancels
+          # the job after 15 minutes: the next day runs it again. An Intel
+          # Mac always had one, but took 36 minutes and was too slow for
+          # the speed tests (2027-01-02).
           - system: macOS
             runner: macos-latest
-          - system: macOS Intel
-            runner: macos-15-intel
-          - system: macOS 26
-            runner: macos-26
+          - system: Windows
+            runner: windows-latest
     runs-on: ${{ matrix.runner }}
     # Windows: 22 minutes to build with full debug info, then more than 8
     # for the tests (2026-12-30).
