@@ -46,6 +46,9 @@ pub(super) struct IssueTabs {
     queue: VecDeque<(usize, Ask)>,
     /// The running sync.
     running: Option<Running>,
+    /// Syncs that go on beside it (#70): the user asked for another tab
+    /// before their lists were read.
+    beside: Vec<Running>,
     /// When the tab on screen syncs again on its own.
     next_ms: Option<i64>,
     /// Failures in a row, per tab key: the backoff grows with them.
@@ -110,7 +113,8 @@ impl IssueTabs {
         // its own checks of the slot and the budget, which an ask of the
         // user's would pass too. A background read the user now waits for
         // goes before other background requests.
-        if let Some(r) = self.running.as_mut().filter(|r| r.tab == tab) {
+        let mut running = self.running.iter_mut().chain(&mut self.beside);
+        if let Some(r) = running.find(|r| r.tab == tab) {
             if ask > r.wanted {
                 r.wanted = ask;
                 if ask > Ask::Background && r.ask == Ask::Background {
@@ -135,6 +139,7 @@ impl IssueTabs {
     pub(super) fn forget(&mut self) {
         self.queue.clear();
         self.running = None;
+        self.beside.clear();
         self.screen.store(NONE, Ordering::Relaxed);
         self.screen = Arc::new(AtomicUsize::new(self.on.unwrap_or(NONE)));
         self.next_ms = None;
@@ -144,6 +149,32 @@ impl IssueTabs {
     /// A sync waits to start.
     pub(super) fn wants_start(&self) -> bool {
         !self.queue.is_empty()
+    }
+
+    /// The running sync makes room for the tab the user waits for (#70):
+    /// a list of hundreds of issues takes a minute to read. It goes on
+    /// beside; its tab. `None`: no user waits, or enough run already.
+    pub(super) fn make_room(&mut self) -> Option<usize> {
+        let waits = self
+            .queue
+            .front()
+            .is_some_and(|(_, a)| *a > Ask::Background);
+        if !waits || self.beside.len() >= super::MAX_BESIDE {
+            return None;
+        }
+        let running = self.running.take()?;
+        let tab = running.tab;
+        self.beside.push(running);
+        Some(tab)
+    }
+
+    /// The tab that syncs now: the one on screen first.
+    fn syncing(&self) -> Option<usize> {
+        let mut running = self.running.iter().chain(&self.beside).map(|r| r.tab);
+        running
+            .clone()
+            .find(|t| Some(*t) == self.on)
+            .or_else(|| running.next())
     }
 
     /// Take the next queued tab as the running sync: its index, who asked
@@ -167,14 +198,18 @@ impl IssueTabs {
         Some((tab, ask, walk))
     }
 
-    /// The running sync ended with `result`: queue it again when an ask of
+    /// The sync of `tab` ended with `result`: queue it again when an ask of
     /// the user's came while it ran, its own checks turned it away, and
     /// the ask would pass them (`r` takes the slot; the user's ask skips
     /// the budget). The tab on screen's ask holds only while it is on
     /// screen; `r` holds after the view left, as when it waits in the
     /// queue (`issues_left`). Whether it queued.
-    fn finished(&mut self, result: &std::result::Result<Synced, Failure>) -> bool {
-        let Some(r) = self.running.take() else {
+    fn finished(&mut self, tab: usize, result: &std::result::Result<Synced, Failure>) -> bool {
+        let ended = match self.beside.iter().position(|r| r.tab == tab) {
+            Some(at) => Some(self.beside.remove(at)),
+            None => self.running.take(),
+        };
+        let Some(r) = ended else {
             return false;
         };
         if r.wanted == Ask::Shown && self.on != Some(r.tab) {
@@ -343,11 +378,9 @@ impl<P: Provider + Send + Sync> Session<P> {
 
     /// Which tab syncs now, for the view's "updating".
     async fn send_issue_syncing(&self) -> bool {
-        let key = self
-            .issue_tabs
-            .running
-            .as_ref()
-            .and_then(|r| self.issue_tabs.tabs.get(r.tab))
+        let tab = self.issue_tabs.syncing();
+        let key = tab
+            .and_then(|t| self.issue_tabs.tabs.get(t))
             .map(|t| t.key.clone());
         self.send(Update::IssueSyncing(key)).await
     }
@@ -411,7 +444,8 @@ impl<P: Provider + Send + Sync> Session<P> {
             first_pages: running.first_pages.clone(),
             claimed: Arc::default(),
         };
-        self.issue_claim = Some((cache.clone(), tab.scope(), showing.claimed.clone()));
+        let claim = (cache.clone(), tab.scope(), showing.claimed.clone());
+        self.issue_claims.push((index, claim));
         if tab.key == crate::triage::TAB_KEY {
             let config = self.triage.config.clone();
             return Some(Box::pin(async move {
@@ -500,7 +534,9 @@ impl<P: Provider + Send + Sync> Session<P> {
             // The old account's sync: `forget` dropped it already.
             return self.send_issue_syncing().await;
         }
-        let requeue = self.issue_tabs.finished(&result);
+        // The walk ended: its claim is the tab's schedule now.
+        self.issue_claims.retain(|(tab, _)| *tab != index);
+        let requeue = self.issue_tabs.finished(index, &result);
         let now = (self.clock)();
         let key = self.issue_tabs.tabs[index].key.clone();
         let poll = schedule::interval(self.presence())
@@ -632,7 +668,7 @@ mod tests {
         let (_, _, walk) = t.start().unwrap();
         t.queue(0, Ask::Manual);
         assert!(!t.wants_start(), "no second walk for `r`");
-        assert!(!t.finished(&Ok(Synced::Stored(Default::default()))));
+        assert!(!t.finished(0, &Ok(Synced::Stored(Default::default()))));
         assert!(!t.wants_start());
         drop(walk);
         // A background sync of tab 1, which the user then looks at.
@@ -647,7 +683,7 @@ mod tests {
         assert!(walk.goes_first(), "it goes first now");
         assert!(store.load(Ordering::Relaxed), "its pages show from now");
         // The budget turned it away; the user's ask skips the budget.
-        assert!(t.finished(&skipped(Skipped::Budget)));
+        assert!(t.finished(1, &skipped(Skipped::Budget)));
         assert_eq!(t.queue.front(), Some(&(1, Ask::Shown)));
         // Second review: once the view left, the ask of the tab on screen
         // is gone; `r` still holds.
@@ -657,23 +693,23 @@ mod tests {
         t.start().unwrap();
         t.queue(1, Ask::Shown);
         t.set_on(None);
-        assert!(!t.finished(&skipped(Skipped::Budget)));
+        assert!(!t.finished(1, &skipped(Skipped::Budget)));
         assert!(!t.wants_start(), "no sync for a view that left");
         t.queue(1, Ask::Background);
         t.start().unwrap();
         t.queue(1, Ask::Manual);
-        assert!(t.finished(&skipped(Skipped::Budget)));
+        assert!(t.finished(1, &skipped(Skipped::Budget)));
         assert_eq!(t.queue.front(), Some(&(1, Ask::Manual)));
         // Another process held the slot: only `r` takes it.
         let mut t = tabs();
         t.queue(2, Ask::Background);
         t.start().unwrap();
         t.queue(2, Ask::Shown);
-        assert!(!t.finished(&skipped(Skipped::Claimed)));
+        assert!(!t.finished(2, &skipped(Skipped::Claimed)));
         t.queue(2, Ask::Background);
         t.start().unwrap();
         t.queue(2, Ask::Manual);
-        assert!(t.finished(&skipped(Skipped::Claimed)));
+        assert!(t.finished(2, &skipped(Skipped::Claimed)));
         assert_eq!(t.queue.front(), Some(&(2, Ask::Manual)));
     }
 }

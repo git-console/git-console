@@ -14115,10 +14115,10 @@ mod diff_view {
         h.press(KeyCode::Char('j'));
         let before = h.screen(120, 12);
         h.press(KeyCode::Char('s'));
-        h.press(KeyCode::Char('s'));
         let split = h.screen(120, 12);
         assert!(split.contains(" split "), "{split}");
         assert!(split.contains("moved to lines 154-155"), "{split}");
+        h.press(KeyCode::Char('s'));
         h.press(KeyCode::Char('s'));
         let body = |s: &str| s.lines().skip(1).collect::<Vec<_>>().join("\n");
         assert_eq!(body(&h.screen(120, 12)), body(&before));

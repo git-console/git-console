@@ -24,6 +24,8 @@ tool copies the matching section into the GitHub release notes.
   stays for 14 days.
 
 ### Changed
+- `s` in the diff changes the layout at the first press. On a wide screen with
+  one column it only changed the word in the header.
 - Landed shows the first rows of a repository that is new to gic in seconds:
   3 s in place of 10 s for `cli/cli`, about 10 s in place of 26 s for
   `pandas-dev/pandas`.
@@ -49,6 +51,11 @@ tool copies the matching section into the GitHub release notes.
 - A pull request that a push landed and GitHub calls closed goes on to its CI on
   main and its release, in Follow, Shipped and its own view. It read as "closed
   without a merge", and following it ended there.
+- A section you open is read at once, also while `gic` still reads a long list
+  of another section. It waited for that whole list: more than a minute for 450
+  pull requests. The long read goes on, and its rows are kept (#63).
+- An issue tab you open is read at once too. It waited a minute for a tab of 800
+  issues (#70).
 
 ## 0.1.2 - 2027-01-02
 

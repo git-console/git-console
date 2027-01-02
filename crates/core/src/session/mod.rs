@@ -2292,6 +2292,10 @@ async fn store_pages(cache: &Cache, section_key: &str, started_ms: i64, prs: &[P
 /// GraphQL point more per sync at most.
 pub(crate) const FIRST_PAGE: u64 = 10;
 
+/// Syncs that go on beside the slot (#63). The client's gate decides how
+/// many requests are in flight, whatever their number.
+const MAX_BESIDE: usize = 3;
+
 /// Pages of a walk that go before other background requests: 10 + 25 +
 /// 25 rows fill a screen. Later pages take turns (NEX-220 review: a
 /// 28-page walk held prefetch, the world sync and `:next` for 134 s).
@@ -2859,8 +2863,25 @@ pub(crate) async fn fetch_by_number<P: Provider>(
     Ok(id)
 }
 
+/// An issue tab's claim: its cache, its scope, and until when it holds
+/// (0: no claim yet).
+type IssueClaim = (Cache, String, Arc<std::sync::atomic::AtomicI64>);
+
 /// Work that runs while the loop serves commands.
 type Pending<'a, P> = Pin<Box<dyn Future<Output = Done<P>> + Send + 'a>>;
+
+/// The first of `all` to end, by its place.
+async fn first_of<P>(all: &mut [(usize, Pending<'_, P>)]) -> (usize, Done<P>) {
+    std::future::poll_fn(|cx| {
+        for (at, (_, one)) in all.iter_mut().enumerate() {
+            if let std::task::Poll::Ready(done) = one.as_mut().poll(cx) {
+                return std::task::Poll::Ready((at, done));
+            }
+        }
+        std::task::Poll::Pending
+    })
+    .await
+}
 
 /// The colour jobs of a whole compare's diff (NEX-347), in read order:
 /// its PR, heads, path, job and where its rows start.
@@ -2925,7 +2946,8 @@ enum Done<P> {
     TriageSent(PathBuf, crate::triage::Sent),
     /// What the shared schedule answered a section's sync (NEX-188).
     SlotAnswered(SlotAsk, SlotAnswer),
-    Synced(std::result::Result<(), Failure>),
+    /// A section's sync, by the section's index.
+    Synced(usize, std::result::Result<(), Failure>),
     /// The PR, the cache it was written to, and the result.
     Detail(PrId, std::path::PathBuf, Result<()>),
     /// A stored rate limit held the detail read (NEX-371), and the turn a
@@ -3522,6 +3544,15 @@ struct Session<P> {
     /// The claims of syncs that ask for their slot or run now. Given back
     /// if the session quits before they end (NEX-96).
     sync_claim: Option<Arc<Claim>>,
+    /// The section whose sync runs in the slot (`pending`). `None`: no
+    /// sync, a connect, or a claim still asked for.
+    syncing: Option<usize>,
+    /// Sections whose syncs run beside the slot, with their claims (#63):
+    /// the user went to another section before their lists were read.
+    beside: Vec<(usize, Arc<Claim>)>,
+    /// A sync left the slot, and the view still says that it reads: the
+    /// section on screen starts its own, or it is fresh.
+    left_reading: bool,
     events_claim: Option<Arc<Claim>>,
     /// `events_claim` is asked for, and its sync does not run yet.
     events_claiming: bool,
@@ -3529,10 +3560,11 @@ struct Session<P> {
     /// the order the loop asked them (`queue_claim_write`). The session
     /// ends after them.
     claim_writes: tokio::task::JoinSet<()>,
-    /// The running issue tab walk's claim (NEX-422): the cache, the tab's
-    /// scope and the walk's `Showing::claimed`. Given back when the
-    /// session drops the walk or quits; kept when the walk ends.
-    issue_claim: Option<(Cache, String, Arc<std::sync::atomic::AtomicI64>)>,
+    /// The claims of the running issue tab walks (NEX-422), by tab: the
+    /// cache, the tab's scope and the walk's `Showing::claimed`. Given
+    /// back when the session drops the walks or quits; kept when a walk
+    /// ends.
+    issue_claims: Vec<(usize, IssueClaim)>,
     /// Where history files live; `None` keeps no history (tests).
     state_dir: Option<PathBuf>,
     /// The config file `:theme` writes (NEX-256).
@@ -3948,6 +3980,8 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         self.sync_claim = Some(claim.clone());
         let index = ask.index;
+        self.syncing = Some(index);
+        self.left_reading = false;
         let cache = claim.cache().clone();
         let key = self.sections[index].key.clone();
         self.last_attempt_ms.insert(key, now);
@@ -3960,6 +3994,9 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.slot_wanted
                 .store(false, std::sync::atomic::Ordering::Relaxed);
         }
+        // The round has this section now, also when it starts on its own:
+        // the user opened it while the round read another one (#63).
+        self.others_wanted.retain(|i| *i != index);
         self.jitter_unit = schedule::random_unit();
         let section = self.sections[index].clone();
         // Every configured key: the prune forgets other sections (NEX-36).
@@ -3985,8 +4022,31 @@ impl<P: Provider + Send + Sync> Session<P> {
                 failures,
                 Some(&early),
             );
-            Done::Synced(claim.hold(until, clock, synced).await)
+            Done::Synced(index, claim.hold(until, clock, synced).await)
         }))
+    }
+
+    /// The next section of a round, which the syncs beside the slot do
+    /// not read now: one they read waits for them.
+    fn next_of_round(&mut self) -> Option<SlotAsk> {
+        let beside = |i: &usize| self.beside.iter().any(|(b, _)| b == i);
+        let at = self.others_wanted.iter().position(|i| !beside(i))?;
+        Some(SlotAsk {
+            index: self.others_wanted.remove(at),
+            manual: true,
+            follows: true,
+        })
+    }
+
+    /// Whether the sync in the slot leaves it (#63): the user waits for
+    /// another section, and a list of hundreds of PRs takes minutes to
+    /// read. It goes on beside, and its next page lets the section on
+    /// screen go first (`provider::as_walk`).
+    fn leaves_slot(&self) -> bool {
+        let wanted = || self.slot_wanted.load(std::sync::atomic::Ordering::Relaxed);
+        let back = || self.beside.iter().any(|(i, _)| *i == self.visible);
+        self.syncing.is_some_and(|i| i != self.visible)
+            && (back() || (wanted() && self.beside.len() < MAX_BESIDE))
     }
 
     /// No sync starts for `ask`: show the cache as it is now; the status
@@ -4047,9 +4107,16 @@ impl<P: Provider + Send + Sync> Session<P> {
 
     /// A finished sync: update the schedule, then show the section as
     /// stored, success or failure.
-    async fn synced(&mut self, result: std::result::Result<(), Failure>) -> bool {
+    async fn synced(&mut self, index: usize, result: std::result::Result<(), Failure>) -> bool {
         // The sync ended: its claim is the schedule now (`Claim::hold`).
-        self.sync_claim = None;
+        match self.beside.iter().position(|(i, _)| *i == index) {
+            Some(at) => drop(self.beside.remove(at)),
+            None => {
+                self.sync_claim = None;
+                self.syncing = None;
+                self.left_reading = false;
+            }
+        }
         match result {
             Ok(()) => {
                 self.failures = 0;
@@ -4074,7 +4141,9 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
         }
         self.show_section().await
-            && self.send(Update::Syncing(false)).await
+            && self
+                .send(Update::Syncing(self.syncing.is_some() || self.left_reading))
+                .await
             && self.send_values()
             && self.send_followed()
     }
@@ -9114,20 +9183,28 @@ impl<P: Provider + Send + Sync> Session<P> {
         {
             self.give_back(claim).await;
         }
-        self.release_issue_claim().await;
+        self.drop_beside().await;
+        self.release_issue_claims().await;
         while self.claim_writes.join_next().await.is_some() {}
     }
 
-    /// The session drops the running issue tab walk, or quits: give back
-    /// the walk's claim on the tab's slot, if it made one and it is still
+    /// The syncs beside the slot stop: give back their claims.
+    async fn drop_beside(&mut self) {
+        for (_, claim) in std::mem::take(&mut self.beside) {
+            self.give_back(claim).await;
+        }
+    }
+
+    /// The session drops the running issue tab walks, or quits: give back
+    /// each walk's claim on its tab's slot, if it made one and it is still
     /// that one (NEX-422 follow-up). Else the tab, on screen again within
     /// the claim, meets this walk's claim and waits for the next poll.
-    async fn release_issue_claim(&mut self) {
-        let Some((cache, scope, claimed)) = self.issue_claim.take() else {
-            return;
-        };
-        let until = claimed.load(std::sync::atomic::Ordering::Relaxed);
-        if until != 0 {
+    async fn release_issue_claims(&mut self) {
+        for (_, (cache, scope, claimed)) in std::mem::take(&mut self.issue_claims) {
+            let until = claimed.load(std::sync::atomic::Ordering::Relaxed);
+            if until == 0 {
+                continue;
+            }
             self.queue_claim_write(async move {
                 if let Err(e) = cache.release_scope(scope, until).await {
                     tracing::warn!("cannot give back the issue tab's claim: {}", e.log_text());
@@ -9572,10 +9649,13 @@ async fn run_loop<P, C, F>(
         prefetch_starts: std::collections::VecDeque::new(),
         prefetch_failed: Vec::new(),
         sync_claim: None,
+        syncing: None,
+        beside: Vec::new(),
+        left_reading: false,
         events_claim: None,
         events_claiming: false,
         claim_writes: tokio::task::JoinSet::new(),
-        issue_claim: None,
+        issue_claims: Vec::new(),
         state_dir,
         prepared: None,
         rerun_prepared: None,
@@ -9616,6 +9696,8 @@ async fn run_loop<P, C, F>(
     // `pending` is a connect, not a sync (NEX-182). A connect can also
     // run while the provider is set: `r` after a refused token.
     let mut connect_pending = true;
+    // The syncs of `Session::beside`, by section (#63).
+    let mut beside: Vec<(usize, Pending<'_, P>)> = Vec::new();
     let mut detail_pending: Option<Pending<'_, P>> = None;
     // The PR the detail fetch reads: an open of another PR drops it.
     let mut detail_for: Option<PrId> = None;
@@ -9694,6 +9776,8 @@ async fn run_loop<P, C, F>(
     // The issue tab a sync reads (NEX-422), and the cache it writes to.
     let mut issues_pending: Option<Pending<'_, P>> = None;
     let mut issues_for: Option<PathBuf> = None;
+    // The syncs of `IssueTabs::beside`, by tab (#70), for the same cache.
+    let mut issues_beside: Vec<(usize, Pending<'_, P>)> = Vec::new();
     // Its pages as they are stored: the session sends the tab on screen.
     let (issue_pages, mut issue_pages_came) =
         tokio::sync::mpsc::unbounded_channel::<(PathBuf, usize)>();
@@ -9794,6 +9878,36 @@ async fn run_loop<P, C, F>(
             alive
         }};
     }
+    // A section's sync ended, in the slot or beside it.
+    macro_rules! synced {
+        ($index:expr, $result:expr) => {{
+            let (index, result) = ($index, $result);
+            let ok = result.is_ok();
+            let alive = s.synced(index, result).await;
+            // A round goes on once the slot is free.
+            let next = if pending.is_none() {
+                s.next_of_round()
+            } else {
+                None
+            };
+            let alive = alive
+                && match next {
+                    None => true,
+                    Some(next) => {
+                        pending = s.ask_slot(next);
+                        // Held (a backoff after a failure, a refused
+                        // token): the rest waits for another `r`; the
+                        // status says why.
+                        pending.is_some() || s.slot_held(next).await
+                    }
+                };
+            // A section can bring a new repo into my world.
+            if ok && events_pending.is_none() {
+                s.events_followup(false).await;
+            }
+            alive
+        }};
+    }
     loop {
         // Another gic rebuilt the cache for other token scopes: this
         // handle refuses every job. Connect again (NEX-125).
@@ -9804,7 +9918,54 @@ async fn run_loop<P, C, F>(
             // Use the new cache as it is; never rebuild it back (NEX-129).
             s.rebuild = crate::cache::Rebuild::Refused;
         }
+        // A connect brings another token, and maybe another account: no
+        // sync goes on with the old one.
+        if !beside.is_empty() && (connect_pending || s.provider.is_none()) {
+            beside.clear();
+            s.drop_beside().await;
+        }
+        if s.leaves_slot()
+            && let (Some(index), Some(claim)) = (s.syncing.take(), s.sync_claim.take())
+            && let Some(sync) = pending.take()
+        {
+            s.beside.push((index, claim));
+            beside.push((index, sync));
+            s.left_reading = true;
+            s.slot_wanted
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+            due_pending = Some(s.due_ms());
+        }
+        // The user is back at a section that is read beside.
+        let back = beside.iter().position(|(i, _)| *i == s.visible);
+        if pending.is_none()
+            && let Some(at) = back
+        {
+            pending = Some(beside.remove(at).1);
+            if let Some(at) = s.beside.iter().position(|(i, _)| *i == s.visible) {
+                s.sync_claim = Some(s.beside.remove(at).1);
+            }
+            s.syncing = Some(s.visible);
+            s.left_reading = false;
+            (due_ms, due_pending) = (None, None);
+            if !s.send(Update::Syncing(true)).await {
+                s.release_claims().await;
+                return;
+            }
+        }
         let now = clock();
+        // The section on screen is fresh: nothing reads it now.
+        if s.left_reading
+            && pending.is_none()
+            && due_pending.is_none()
+            && !s.refresh_wanted
+            && due_ms.is_none_or(|at| at > now)
+        {
+            s.left_reading = false;
+            if !s.send(Update::Syncing(false)).await {
+                s.release_claims().await;
+                return;
+            }
+        }
         // Which reads run, or start in this round (NEX-157).
         let detail_due = detail_pending.is_none() && s.detail_wake_ms().is_some_and(|w| w <= now);
         let reading = Reading {
@@ -9869,15 +10030,22 @@ async fn run_loop<P, C, F>(
                 .is_none_or(|(cache, _)| cache.path() != path)
         }) {
             issues_pending = None;
+            issues_beside.clear();
             issues_for = None;
-            s.release_issue_claim().await;
+            s.release_issue_claims().await;
+        }
+        // The user waits for a tab while another one is read (#70).
+        if issues_pending.is_some()
+            && let Some(tab) = s.issue_tabs.make_room()
+        {
+            issues_beside.extend(issues_pending.take().map(|sync| (tab, sync)));
         }
         // An issue tab waits to sync (NEX-422): start it.
         if issues_pending.is_none() && s.issue_tabs.wants_start() {
             issues_pending = s.start_issue_sync(&issue_pages).await;
-            issues_for = issues_pending
-                .as_ref()
-                .and_then(|_| s.shown.as_ref().map(|(c, _)| c.path().to_owned()));
+            if issues_pending.is_some() {
+                issues_for = s.shown.as_ref().map(|(c, _)| c.path().to_owned());
+            }
         }
         let issues_wake = if issues_pending.is_none() {
             s.issues_wake_ms()
@@ -9926,6 +10094,7 @@ async fn run_loop<P, C, F>(
         }
         if warm_pending.is_none()
             && pending.is_none()
+            && beside.is_empty()
             && detail_pending.is_none()
             && prefetch_pending.is_none()
             && events_pending.is_none()
@@ -10862,6 +11031,13 @@ async fn run_loop<P, C, F>(
                     }
                 }
             },
+            (at, done) = first_of(&mut beside), if !beside.is_empty() => {
+                let _ = beside.remove(at);
+                match done {
+                    Done::Synced(index, result) => synced!(index, result),
+                    _ => unreachable!("only syncs run beside the slot"),
+                }
+            }
             done = async { pending.as_mut().expect("guarded").await }, if pending.is_some() => {
                 pending = None;
                 connect_pending = false;
@@ -10911,29 +11087,7 @@ async fn run_loop<P, C, F>(
                         }
                         None => s.slot_held(ask).await,
                     },
-                    Done::Synced(result) => {
-                        let ok = result.is_ok();
-                        let alive = s.synced(result).await;
-                        let alive = alive && if s.others_wanted.is_empty() {
-                            true
-                        } else {
-                            let next = SlotAsk {
-                                index: s.others_wanted.remove(0),
-                                manual: true,
-                                follows: true,
-                            };
-                            pending = s.ask_slot(next);
-                            // Held (a backoff after a failure, a refused
-                            // token): the rest waits for another `r`; the
-                            // status says why.
-                            pending.is_some() || s.slot_held(next).await
-                        };
-                        // A section can bring a new repo into my world.
-                        if ok && events_pending.is_none() {
-                            s.events_followup(false).await;
-                        }
-                        alive
-                    }
+                    Done::Synced(index, result) => synced!(index, result),
                     Done::Detail(id, cache, result) => s.detail_done(id, cache, result).await,
                     Done::DetailHeld(..)
                     | Done::Found(..)
@@ -11058,11 +11212,17 @@ async fn run_loop<P, C, F>(
                 }
             },
             Some((cache, index)) = issue_pages_came.recv() => s.issue_page_stored(cache, index).await,
+            (at, done) = first_of(&mut issues_beside), if !issues_beside.is_empty() => {
+                let _ = issues_beside.remove(at);
+                match done {
+                    Done::IssuesSynced(cache, index, result) => {
+                        s.issue_synced(cache, index, result).await
+                    }
+                    _ => unreachable!("only issue tab syncs run here"),
+                }
+            }
             done = async { issues_pending.as_mut().expect("guarded").await }, if issues_pending.is_some() => {
                 issues_pending = None;
-                issues_for = None;
-                // The walk ended: its claim is the tab's schedule now.
-                s.issue_claim = None;
                 match done {
                     Done::IssuesSynced(cache, index, result) => {
                         s.issue_synced(cache, index, result).await

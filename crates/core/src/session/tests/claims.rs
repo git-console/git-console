@@ -161,8 +161,9 @@ async fn a_round_goes_on_when_another_section_is_shown() {
     run.until(|u| matches!(u, Update::Section(v) if v.key == mine.key))
         .await;
     drop(held);
-    run.sync_done().await;
-    run.sync_done().await;
+    // Less than the time to the next sync by itself.
+    tokio::time::sleep(10 * SEC).await;
+    run.drain();
     assert_eq!(
         state.queries.lock().unwrap()[before..],
         [queue.search_query(), mine.search_query()]
