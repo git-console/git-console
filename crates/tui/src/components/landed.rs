@@ -310,6 +310,17 @@ pub(crate) fn share_over(
 /// A title in `w` cells, cut with the ellipsis at `TITLE_CAP` from
 /// `ROOMY` on, for rows where a note of any width comes after the title:
 /// blanks fill the rest, so the note ends in one place (NEX-283).
+/// How many changes can have turned a check red: those after its last green
+/// run, up to the first that failed. Not the changes that landed since:
+/// `1 change since green` stood over three red landings.
+fn after_green(n: u64, green: &str) -> String {
+    let green: String = green.chars().take(7).collect();
+    match n {
+        1 => format!("the only change after green {green}"),
+        n => format!("one of {n} changes after green {green}"),
+    }
+}
+
 pub(crate) fn title_before_note(title: &str, cols: usize, w: usize, ell: &str) -> String {
     let shown = if cols >= ROOMY { w.min(TITLE_CAP) } else { w };
     format!("{}{}", fit(title, shown, ell), " ".repeat(w - shown))
@@ -1557,13 +1568,8 @@ impl LandedView {
                 t.muted,
             ));
             if let Some(green) = &w.last_green {
-                let n = w.changes_total;
                 spans.push(Span::styled(
-                    format!(
-                        " · {n} {} since green at {}",
-                        if n == 1 { "change" } else { "changes" },
-                        short(green)
-                    ),
+                    format!(" · {}", after_green(w.changes_total, green)),
                     t.muted,
                 ));
             }
@@ -2083,9 +2089,8 @@ impl LandedView {
                 .collect();
             let more = n.saturating_sub(w.changes.len() as u64);
             text.push_str(&format!(
-                " · {n} {} since green at {}: {}{}",
-                if n == 1 { "change" } else { "changes" },
-                short(green),
+                " · {}: {}{}",
+                after_green(n, green),
                 names.join(", "),
                 if more > 0 {
                     format!(" and {more} more")

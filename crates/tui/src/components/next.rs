@@ -281,6 +281,9 @@ enum Tone {
     Alert,
 }
 
+/// WHY of a request to review again.
+const RE_REVIEW_ASKED: &str = "re-review asked";
+
 /// Threads that wait on my reply, in words (NEX-343): `2 threads wait
 /// on you, 1 from a bot`.
 fn replies_words(w: gic_core::next::Replies) -> String {
@@ -1598,7 +1601,7 @@ impl NextView {
                     ),
                     Tone::Lane,
                 ),
-                Gate::ReReviewAsked => ("re-review asked".to_owned(), Tone::Lane),
+                Gate::ReReviewAsked => (RE_REVIEW_ASKED.to_owned(), Tone::Lane),
                 // As the PR view says it (NEX-38), in its tone (NEX-231).
                 Gate::ForcePushedSince { times, more } => (
                     format!(
@@ -1814,7 +1817,32 @@ impl NextView {
 
     /// `why`'s width, with ` · ` between its parts.
     fn why_width(row: &NextRow) -> usize {
-        let parts = Self::why(row);
+        Self::parts_width(&Self::why(row))
+    }
+
+    /// WHY in `cols` cells. Where it does not fit, `re-review asked` goes
+    /// first when another part says more, then the words get shorter: at
+    /// 80 columns the row said only `re-review asked · ⋯`.
+    fn why_in(row: &NextRow, cols: usize) -> Vec<(String, Tone)> {
+        let mut parts = Self::why(row);
+        if Self::parts_width(&parts) <= cols {
+            return parts;
+        }
+        if parts.len() > 1 && parts[0].0 == RE_REVIEW_ASKED {
+            parts.remove(0);
+        }
+        if Self::parts_width(&parts) > cols {
+            for (text, _) in &mut parts {
+                *text = text
+                    .replace(" waits on you", " waits")
+                    .replace(" wait on you", " wait")
+                    .replace(" since your review", " since");
+            }
+        }
+        parts
+    }
+
+    fn parts_width(parts: &[(String, Tone)]) -> usize {
         parts.iter().map(|(p, _)| width(p)).sum::<usize>() + 3 * parts.len().saturating_sub(1)
     }
 
@@ -1967,7 +1995,7 @@ impl NextView {
         ]);
         // The parts, ` · ` between them, cut to the column and padded.
         let mut why: Vec<Span<'static>> = Vec::new();
-        for (i, (text, tone)) in Self::why(row).into_iter().enumerate() {
+        for (i, (text, tone)) in Self::why_in(row, c.why).into_iter().enumerate() {
             if i > 0 {
                 why.push(Span::styled(" · ", dim(t.faint)));
             }

@@ -25,7 +25,7 @@ expression: stale
 " DESCRIPTION                                                                                                            "
 "  Adds a mutex around the refresh.                                                                                      "
 "                                                                                                                        "
-" CHECKS 1 failed (1 required), 1 running, 1 not known · 1 passed · 1 skipped · as of 3h ago                             "
+" CHECKS 1 failed (1 required), 1 running, 1 not known · 1 passed · 1 skipped · as of 3h ago · C opens the log           "
 "   ✗ test (linux)    failing    CI  3h ago          required                                                            "
 "   ◉ test (macos)    running    CI  started 3h ago  required                                                            "
 "   ? deploy-preview  not known  CI  3h ago          (COMPLETED/SOMETHING_NEW)                                           "

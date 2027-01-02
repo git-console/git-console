@@ -1272,6 +1272,9 @@ pub struct DiffView {
     hide_space: bool,
     /// Commit steps (`C`, NEX-258): one commit at a time.
     commit: Option<Commits>,
+    /// It opens on what changed since my review: `Some(None)` until the
+    /// PR's diff comes, then the read to ask for, once.
+    opens_since: Option<Option<Command>>,
     /// What changed since my review (`i`, NEX-299).
     since: Option<Since>,
     /// The head of this diff I looked at before it opened (NEX-299), as
@@ -1444,6 +1447,7 @@ impl DiffView {
             commit: None,
             since: None,
             looked_before: None,
+            opens_since: None,
             thread_commits: BTreeMap::new(),
             viewed: None,
             file_viewed: Vec::new(),
@@ -1586,6 +1590,13 @@ impl DiffView {
 
     pub fn with_viewer(mut self, login: Option<&str>) -> Self {
         self.me = login.map(str::to_owned);
+        self
+    }
+
+    /// Open on what changed since my review, as `i` shows it, once the
+    /// PR's diff is here.
+    pub fn since_review(mut self) -> Self {
+        self.opens_since = Some(None);
         self
     }
 
@@ -7258,6 +7269,12 @@ fn wrapping_row(num_w: usize, t: &crate::theme::Theme) -> Line<'static> {
 }
 
 impl Component for DiffView {
+    fn take_action(&mut self) -> Option<Action> {
+        let read = self.opens_since.as_mut()?.take()?;
+        self.opens_since = None;
+        Some(Action::Send(read))
+    }
+
     fn name(&self) -> &'static str {
         NAME
     }
@@ -8039,6 +8056,12 @@ impl Component for DiffView {
             }
             Update::Diff { id, diff, current } if id == self.id() => {
                 self.set_diff(Arc::clone(diff), *current);
+                if self.opens_since == Some(None) {
+                    self.opens_since = match self.enter_since() {
+                        Action::Send(read) => Some(Some(read)),
+                        _ => None,
+                    };
+                }
             }
             Update::DiffLooked { id, looked } if id == self.id() => {
                 // `r` opens the diff again: by then its head is the one
