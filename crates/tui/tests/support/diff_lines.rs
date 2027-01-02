@@ -106,6 +106,11 @@ fn only_the_chosen_lines_are_coloured() {
         rows[0].contains("let _guard") && !rows[0].contains("let guard"),
         "{rows:#?}"
     );
+    // The next row has no old line: the cursor is on its new one.
+    h.press(KeyCode::Char('j'));
+    let rows = marked(&h, 200, 50);
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert!(rows[0].contains("drop(guard)"), "{rows:#?}");
 }
 
 /// With no line chosen `c` comments on the pull request, and says how to
