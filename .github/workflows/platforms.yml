@@ -1,0 +1,134 @@
+name: Platforms
+
+# The tests on macOS and Windows. Most users are on macOS, and releases
+# include Windows: ci.yml tests on Linux only.
+# Daily, not per PR: each takes up to 40 minutes. Standard runners are
+# free in a public repository (ADR 0009).
+on:
+  schedule:
+    - cron: "11 2 * * *" # daily, on main, when it changed (see `changed`)
+  workflow_dispatch:
+    inputs:
+      portability:
+        description: Also build both musl release targets, and report a commit status
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  # As `changed` in ci.yml: run when main moved, when the last run of this
+  # commit did not pass, and each Monday. When this job fails, the tests
+  # run.
+  changed:
+    name: what changed
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # the last runs of this workflow
+    outputs:
+      run: ${{ steps.last.outputs.run }}
+    steps:
+      - id: last
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WORKFLOW: platforms.yml
+        run: |
+          set -euo pipefail
+          last=$(gh api "repos/$GH_REPO/actions/workflows/$WORKFLOW/runs?branch=main&head_sha=$GITHUB_SHA&status=completed&per_page=20" \
+            --jq '.workflow_runs[0].conclusion // "none"')
+          run=true
+          if [ "$last" = success ] && [ "$(date -u +%u)" != 1 ]; then run=false; fi
+          echo "last run of $GITHUB_SHA: $last, run: $run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  native:
+    name: tests on ${{ matrix.system }}
+    needs: changed
+    if: ${{ !cancelled() && needs.changed.outputs.run != 'false' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: macOS
+            runner: macos-15 # Apple silicon
+          - system: Windows
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    # Windows: 22 minutes to build with full debug info, then more than 8
+    # for the tests (2026-12-30).
+    timeout-minutes: 60
+    env:
+      # As the check job in ci.yml (#939).
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: inputs.portability
+      - run: cargo test --workspace --locked --no-fail-fast
+
+  # Native release builds before a build-dependency change is merged.
+  # Opt in on a branch; these jobs add no daily, weekly or per-PR cost.
+  musl:
+    name: build on ${{ matrix.target }}
+    if: github.event_name == 'workflow_dispatch' && inputs.portability
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      AWS_LC_SYS_USE_SYSTEM: "0"
+      # Through the environment, not `${{ }}` in the script (zizmor
+      # template-injection, #718)
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup target add "$TARGET"
+      - name: Install the native musl compiler
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends musl-tools
+      - run: cargo build --profile dist --locked -p git-console --target "$TARGET"
+      - name: Check the binary has no dynamic interpreter and starts
+        run: |
+          binary="target/$TARGET/dist/gic"
+          readelf --program-headers "$binary" > headers.txt
+          if grep -q INTERP headers.txt; then
+            echo "::error::The musl binary has a dynamic interpreter"
+            exit 1
+          fi
+          "$binary" --version
+
+  # Dispatch jobs do not appear in a PR's check rollup. Publish the
+  # result there too, so the PR watch sees the final Windows outcome.
+  portability-result:
+    name: report native portability
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.portability
+    needs: [native, musl]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write # the "Native portability" commit status below
+    steps:
+      - name: Set the commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STATUS: ${{ needs.native.result == 'success' && needs.musl.result == 'success' && 'success' || 'failure' }}
+        run: |
+          gh api --silent --method POST "repos/$GH_REPO/statuses/$GITHUB_SHA" \
+            -f state="$STATUS" -f context="Native portability" \
+            -f description="macOS and Windows tests, both native musl builds" \
+            -f target_url="$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
