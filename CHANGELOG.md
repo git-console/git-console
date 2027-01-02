@@ -52,6 +52,8 @@ tool copies the matching section into the GitHub release notes.
 - A section you open is read at once, also while `gic` still reads a long list
   of another section. It waited for that whole list: more than a minute for 450
   pull requests. The long read goes on, and its rows are kept (#63).
+- An issue tab you open is read at once too. It waited a minute for a tab of 800
+  issues (#70).
 
 ## 0.1.2 - 2027-01-02
 

@@ -311,3 +311,162 @@ async fn only_some_reads_go_on_beside() {
     }
     run.quit().await;
 }
+
+/// The first issue tab, on screen, reads 100 issues: 5 pages with a gap
+/// of 20 s. The next read finds issues 101 to 103, the third 60 issues.
+async fn long_tab(name: &str) -> (Run, Arc<State>, Cache, Dir, Vec<crate::issues::Tab>) {
+    fresh_clock();
+    let (mut run, state, dir) = open_session(name).await;
+    let tabs = crate::issues::Tab::defaults();
+    *state.page_gap.lock().unwrap() = 20 * SEC;
+    state.issue_answers.lock().unwrap().extend([
+        Ok(issues_found((1..=100).map(issue).collect())),
+        Ok(issues_found((101..=103).map(issue).collect())),
+        // The next tab, which nobody waits for.
+        Ok(issues_found((201..=260).map(issue).collect())),
+    ]);
+    open_tab(&run, 0).await;
+    until_issues(&mut run, &tabs[0], 10).await;
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    (run, state, cache, dir, tabs)
+}
+
+async fn open_tab(run: &Run, tab: usize) {
+    run.send(Command::IssueTab { tab, sync: false }).await;
+}
+
+async fn until_issues(run: &mut Run, tab: &crate::issues::Tab, rows: usize) {
+    run.until(|u| issue_tab(u, &tab.key).is_some_and(|(n, _)| n.len() == rows))
+        .await;
+}
+
+fn tab_reads(state: &State) -> usize {
+    state.issue_queries.lock().unwrap().len()
+}
+
+fn last_tab_syncing(seen: &[Update]) -> Option<String> {
+    seen.iter().rev().find_map(|u| match u {
+        Update::IssueSyncing(key) => Some(key.clone()),
+        _ => None,
+    })?
+}
+
+/// #70: a tab opened during the long read of another one is read at once.
+/// The view says that it reads the tab on screen, and the long read still
+/// stores all its rows, as one whole read.
+#[tokio::test(start_paused = true)]
+async fn an_issue_tab_opened_during_a_long_read_is_read_at_once() {
+    let (mut run, state, cache, _dir, tabs) = long_tab("beside-tab").await;
+    let opened = clock();
+    open_tab(&run, 1).await;
+    run.until(|u| matches!(u, Update::IssueSyncing(Some(k)) if *k == tabs[1].key))
+        .await;
+    until_issues(&mut run, &tabs[1], 3).await;
+    assert!(clock() - opened < 1_000, "{} ms", clock() - opened);
+    let stored = |key: String| {
+        let cache = cache.clone();
+        async move {
+            let view = cache.issue_rows(key, ISSUES_LIMIT).await.unwrap();
+            (view.issues.len(), view.sync.and_then(|s| s.complete))
+        }
+    };
+    assert_eq!(stored(tabs[0].key.clone()).await.0, 10);
+    while stored(tabs[0].key.clone()).await.1 != Some(true) {
+        tokio::time::sleep(SEC).await;
+    }
+    assert!(clock() - opened < 83_000, "{} ms", clock() - opened);
+    assert_eq!(stored(tabs[0].key.clone()).await.0, 100);
+    assert!(tab_reads(&state) > 2, "the other tabs had their turn");
+    run.quit().await;
+}
+
+/// Back at the tab that is read beside: its next pages show, the view says
+/// that it reads, and it is not read twice, also after `r`.
+#[tokio::test(start_paused = true)]
+async fn going_back_to_an_issue_tab_shows_its_read_go_on() {
+    let (mut run, state, _cache, _dir, tabs) = long_tab("beside-tab-back").await;
+    open_tab(&run, 1).await;
+    until_issues(&mut run, &tabs[1], 3).await;
+    open_tab(&run, 0).await;
+    run.until(|u| matches!(u, Update::IssueSyncing(Some(k)) if *k == tabs[0].key))
+        .await;
+    run.send(Command::IssueTab { tab: 0, sync: true }).await;
+    for rows in [35, 60, 85, 100] {
+        until_issues(&mut run, &tabs[0], rows).await;
+        assert_eq!(
+            last_tab_syncing(&run.seen).as_ref(),
+            Some(&tabs[0].key),
+            "{rows}"
+        );
+    }
+    let queries = state.issue_queries.lock().unwrap().clone();
+    let first = queries.iter().filter(|q| **q == queries[0]).count();
+    assert_eq!(first, 1, "{queries:?}");
+    run.quit().await;
+}
+
+/// Quitting gives back the claims of both reads.
+#[tokio::test(start_paused = true)]
+async fn quitting_gives_back_the_claims_of_both_issue_tabs() {
+    let (mut run, state, cache, _dir, tabs) = long_tab("beside-tab-quit").await;
+    {
+        let mut answers = state.issue_answers.lock().unwrap();
+        answers.clear();
+        answers.push_back(Ok(issues_found((101..=150).map(issue).collect())));
+    }
+    open_tab(&run, 1).await;
+    until_issues(&mut run, &tabs[1], 10).await;
+    run.quit().await;
+    for tab in &tabs[..2] {
+        let (now, until) = (clock(), clock() + 50_000);
+        let free = cache.claim_scope(tab.scope(), now, until, false).await;
+        assert!(free.unwrap(), "{}", tab.title);
+    }
+}
+
+/// Another account: the old one's read beside stops, and gives its claim
+/// back.
+#[tokio::test(start_paused = true)]
+async fn another_account_ends_the_issue_tab_read_beside() {
+    fresh_clock();
+    let dir = Dir::new("beside-tab-account");
+    let alice = Cache::open(&dir.0, &owner_of(1, "alice")).unwrap();
+    let bob = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
+    let state = Arc::new(State::default());
+    state.answers.lock().unwrap().extend([
+        found(vec![pr(1)]),
+        Err(Error::Auth {
+            message: "the token was revoked".into(),
+            remediation: "Run `gh auth login` again.".into(),
+        }),
+        found(vec![pr(1)]),
+    ]);
+    *state.page_gap.lock().unwrap() = 20 * SEC;
+    state.issue_answers.lock().unwrap().extend([
+        Ok(issues_found((1..=100).map(issue).collect())),
+        Ok(issues_found((101..=103).map(issue).collect())),
+    ]);
+    let (connect, _) = connects(vec![
+        ok(&state, &alice, "alice@github.com"),
+        ok(&state, &bob, "bob@github.com"),
+    ]);
+    let mut run = Run::start(Some((alice.clone(), "alice@github.com".into())), connect);
+    run.sync_done().await;
+    let tabs = crate::issues::Tab::defaults();
+    open_tab(&run, 0).await;
+    until_issues(&mut run, &tabs[0], 10).await;
+    open_tab(&run, 1).await;
+    until_issues(&mut run, &tabs[1], 3).await;
+    run.send(Command::Refresh).await;
+    run.until(|u| matches!(u, Update::Account { label, .. } if label == "bob@github.com"))
+        .await;
+    let rows = || async {
+        let view = alice.issue_rows(tabs[0].key.clone(), ISSUES_LIMIT).await;
+        view.unwrap().issues.len()
+    };
+    let before = rows().await;
+    assert!(before < 100);
+    tokio::time::sleep(90 * SEC).await;
+    assert_eq!(rows().await, before, "alice's read goes on");
+    run.quit().await;
+}

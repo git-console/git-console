@@ -2863,6 +2863,10 @@ pub(crate) async fn fetch_by_number<P: Provider>(
     Ok(id)
 }
 
+/// An issue tab's claim: its cache, its scope, and until when it holds
+/// (0: no claim yet).
+type IssueClaim = (Cache, String, Arc<std::sync::atomic::AtomicI64>);
+
 /// Work that runs while the loop serves commands.
 type Pending<'a, P> = Pin<Box<dyn Future<Output = Done<P>> + Send + 'a>>;
 
@@ -3556,10 +3560,11 @@ struct Session<P> {
     /// the order the loop asked them (`queue_claim_write`). The session
     /// ends after them.
     claim_writes: tokio::task::JoinSet<()>,
-    /// The running issue tab walk's claim (NEX-422): the cache, the tab's
-    /// scope and the walk's `Showing::claimed`. Given back when the
-    /// session drops the walk or quits; kept when the walk ends.
-    issue_claim: Option<(Cache, String, Arc<std::sync::atomic::AtomicI64>)>,
+    /// The claims of the running issue tab walks (NEX-422), by tab: the
+    /// cache, the tab's scope and the walk's `Showing::claimed`. Given
+    /// back when the session drops the walks or quits; kept when a walk
+    /// ends.
+    issue_claims: Vec<(usize, IssueClaim)>,
     /// Where history files live; `None` keeps no history (tests).
     state_dir: Option<PathBuf>,
     /// The config file `:theme` writes (NEX-256).
@@ -9179,7 +9184,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.give_back(claim).await;
         }
         self.drop_beside().await;
-        self.release_issue_claim().await;
+        self.release_issue_claims().await;
         while self.claim_writes.join_next().await.is_some() {}
     }
 
@@ -9190,16 +9195,16 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
-    /// The session drops the running issue tab walk, or quits: give back
-    /// the walk's claim on the tab's slot, if it made one and it is still
+    /// The session drops the running issue tab walks, or quits: give back
+    /// each walk's claim on its tab's slot, if it made one and it is still
     /// that one (NEX-422 follow-up). Else the tab, on screen again within
     /// the claim, meets this walk's claim and waits for the next poll.
-    async fn release_issue_claim(&mut self) {
-        let Some((cache, scope, claimed)) = self.issue_claim.take() else {
-            return;
-        };
-        let until = claimed.load(std::sync::atomic::Ordering::Relaxed);
-        if until != 0 {
+    async fn release_issue_claims(&mut self) {
+        for (_, (cache, scope, claimed)) in std::mem::take(&mut self.issue_claims) {
+            let until = claimed.load(std::sync::atomic::Ordering::Relaxed);
+            if until == 0 {
+                continue;
+            }
             self.queue_claim_write(async move {
                 if let Err(e) = cache.release_scope(scope, until).await {
                     tracing::warn!("cannot give back the issue tab's claim: {}", e.log_text());
@@ -9650,7 +9655,7 @@ async fn run_loop<P, C, F>(
         events_claim: None,
         events_claiming: false,
         claim_writes: tokio::task::JoinSet::new(),
-        issue_claim: None,
+        issue_claims: Vec::new(),
         state_dir,
         prepared: None,
         rerun_prepared: None,
@@ -9771,6 +9776,8 @@ async fn run_loop<P, C, F>(
     // The issue tab a sync reads (NEX-422), and the cache it writes to.
     let mut issues_pending: Option<Pending<'_, P>> = None;
     let mut issues_for: Option<PathBuf> = None;
+    // The syncs of `IssueTabs::beside`, by tab (#70), for the same cache.
+    let mut issues_beside: Vec<(usize, Pending<'_, P>)> = Vec::new();
     // Its pages as they are stored: the session sends the tab on screen.
     let (issue_pages, mut issue_pages_came) =
         tokio::sync::mpsc::unbounded_channel::<(PathBuf, usize)>();
@@ -10023,15 +10030,22 @@ async fn run_loop<P, C, F>(
                 .is_none_or(|(cache, _)| cache.path() != path)
         }) {
             issues_pending = None;
+            issues_beside.clear();
             issues_for = None;
-            s.release_issue_claim().await;
+            s.release_issue_claims().await;
+        }
+        // The user waits for a tab while another one is read (#70).
+        if issues_pending.is_some()
+            && let Some(tab) = s.issue_tabs.make_room()
+        {
+            issues_beside.extend(issues_pending.take().map(|sync| (tab, sync)));
         }
         // An issue tab waits to sync (NEX-422): start it.
         if issues_pending.is_none() && s.issue_tabs.wants_start() {
             issues_pending = s.start_issue_sync(&issue_pages).await;
-            issues_for = issues_pending
-                .as_ref()
-                .and_then(|_| s.shown.as_ref().map(|(c, _)| c.path().to_owned()));
+            if issues_pending.is_some() {
+                issues_for = s.shown.as_ref().map(|(c, _)| c.path().to_owned());
+            }
         }
         let issues_wake = if issues_pending.is_none() {
             s.issues_wake_ms()
@@ -11198,11 +11212,17 @@ async fn run_loop<P, C, F>(
                 }
             },
             Some((cache, index)) = issue_pages_came.recv() => s.issue_page_stored(cache, index).await,
+            (at, done) = first_of(&mut issues_beside), if !issues_beside.is_empty() => {
+                let _ = issues_beside.remove(at);
+                match done {
+                    Done::IssuesSynced(cache, index, result) => {
+                        s.issue_synced(cache, index, result).await
+                    }
+                    _ => unreachable!("only issue tab syncs run here"),
+                }
+            }
             done = async { issues_pending.as_mut().expect("guarded").await }, if issues_pending.is_some() => {
                 issues_pending = None;
-                issues_for = None;
-                // The walk ended: its claim is the tab's schedule now.
-                s.issue_claim = None;
                 match done {
                     Done::IssuesSynced(cache, index, result) => {
                         s.issue_synced(cache, index, result).await

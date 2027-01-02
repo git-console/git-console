@@ -525,6 +525,8 @@ actionable.
   its section it takes the slot again. So two syncs can end in any order:
   `Done::Synced` names its section. Ask for no slot of a section in
   `beside`: it would be read twice (`next_of_round`).
+  Issue tabs do the same (#70, `IssueTabs::make_room`); only an ask of
+  the user's moves a running read.
 - The approval check of a sync (NEX-310) is `Approvals` (what it asked,
   no head twice). `Walk::default()` does not go first; use `Walk::new()`.
   Measured on cli/cli, 59 PRs: the six queries cost 1 point and 1 to 2 s
