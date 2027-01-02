@@ -1995,6 +1995,7 @@ fn test_log(start_ms: i64, end_ms: i64, broken: &Broken, cors: &[&str]) -> crate
     );
     at("##[endgroup]", 0);
     at("##[group]Run cargo test --locked --all-features", 0);
+    at("##[endgroup]", 0);
     at(
         "[command]/home/runner/.cargo/bin/cargo test --locked --all-features",
         0,

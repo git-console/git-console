@@ -42,9 +42,9 @@ pub struct LogRows {
     /// Rows that show an error: marked ones and a few well-known markers
     /// of test and build tools.
     pub errors: Vec<usize>,
-    /// Where to open: the first error. The runner's closing "Process
-    /// completed with exit code …" says only that a step failed; a tool's
-    /// own failure comes before it, so the first error is the cause.
+    /// How much each of `errors` says about why the job failed.
+    pub weights: Vec<Weight>,
+    /// Where to open: the first of the errors that say most.
     pub first_error: Option<usize>,
     /// The whole log's size, and how many of its first bytes were not
     /// read (a big log is read from its end).
@@ -52,10 +52,60 @@ pub struct LogRows {
     pub skipped: u64,
 }
 
-/// Markers of a failure in tool output, at the start of a line (Go,
-/// cargo, rustc, git and common test tools).
-const MARKERS: &[&str] = &[
-    "--- FAIL", "FAIL:", "panic:", "error:", "error[", "Error:", "fatal:", "FAILED",
+/// How much an error row says about why the job failed, the most first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Weight {
+    /// A test tool's own word that a test failed. It goes before any other
+    /// error text, because tests that pass print such texts too.
+    Verdict,
+    /// Any other error in a step that failed.
+    Error,
+    /// The runner's closing line: it says only that a step failed.
+    ExitCode,
+    /// Any error in a step that did not fail.
+    Passed,
+}
+
+/// Starts of a line that say a test failed: Go and gotestsum, Jest,
+/// Vitest, nextest and LLVM (`FAIL `, `FAIL:`), pytest and unittest
+/// (`FAILED`), Jest in its list (`✕`), testify, Pester.
+const VERDICTS: &[&str] = &[
+    "--- FAIL",
+    "=== FAIL",
+    "FAIL:",
+    "FAIL ",
+    "FAILED",
+    "✕ ",
+    "Error Trace:",
+    "[-] ",
+];
+
+/// Starts of a line that say something went wrong.
+const ERRORS: &[&str] = &[
+    "panic:",
+    "error:",
+    "error[",
+    "Error:",
+    "ERROR:",
+    "fatal:",
+    "fatal error:",
+    "Fatal error:",
+    "FATAL ERROR:",
+    "PHP Fatal error:",
+    "[ERROR] ",
+    "[error] ",
+    "* [ERROR] ",
+    "npm error ",
+    "npm ERR! ",
+    "ERR_PNPM_",
+    "Traceback (most recent call last)",
+    "FAILURE:",
+    "BUILD FAILED",
+    "Build FAILED",
+    "curl: (",
+    "❌",
+    "✖ ",
+    "✗ ",
 ];
 
 impl LogRows {
@@ -70,12 +120,25 @@ impl LogRows {
         }
         let mut rows = Vec::new();
         let mut errors = Vec::new();
+        let mut weights = Vec::new();
+        // Each step starts with a group that shows what it runs.
+        let mut shows_run = false;
+        // The errors before the current step, and whether it failed.
+        let mut step = 0;
+        let mut failed = false;
         for line in body.split('\n') {
             let line = line.strip_suffix('\r').unwrap_or(line);
             let (time, rest) = split_time(line);
             let (kind, rest) = if let Some(r) = rest.strip_prefix("##[group]") {
+                shows_run = r.starts_with("Run ");
+                if shows_run {
+                    end_step(&mut weights[step..], failed);
+                    step = weights.len();
+                    failed = false;
+                }
                 (Kind::Group, r)
             } else if rest.starts_with("##[endgroup]") {
+                shows_run = false;
                 continue;
             } else if let Some(r) = rest.strip_prefix("##[error]") {
                 (Kind::Error, r)
@@ -87,9 +150,17 @@ impl LogRows {
                 (Kind::Plain, rest)
             };
             let text = shown_code(&strip_escapes(rest));
-            let marked = kind == Kind::Error || (kind == Kind::Plain && says_failed(&text));
-            if marked {
+            let weight = match kind {
+                Kind::Error if text.starts_with(EXIT_CODE) => Some(Weight::ExitCode),
+                Kind::Error => Some(Weight::Error),
+                // The step's own script is not its output.
+                Kind::Plain if !shows_run => says_failed(&text),
+                _ => None,
+            };
+            failed |= kind == Kind::Error;
+            if let Some(w) = weight {
                 errors.push(rows.len());
+                weights.push(w);
             }
             rows.push(LogRow {
                 kind,
@@ -103,17 +174,34 @@ impl LogRows {
             .is_some_and(|r| r.text.is_empty() && r.time.is_none())
         {
             rows.pop();
+            // An `##[error]` with no text can be that row.
+            if errors.pop_if(|e| *e == rows.len()).is_some() {
+                weights.pop();
+            }
         }
-        let first_error = errors.first().copied();
+        end_step(&mut weights[step.min(errors.len())..], failed);
+        // With no failed step (GitHub stopped the job, or the read does not
+        // hold the step), the first error is all there is.
+        let first_error = (errors.iter().zip(&weights))
+            .min_by_key(|&(_, w)| *w)
+            .map(|(&e, _)| e);
         let texts = Texts::new(&rows);
         Self {
             rows,
             texts,
             errors,
+            weights,
             first_error,
             total: log.total,
             skipped: log.start,
         }
+    }
+}
+
+/// An error in a step that did not fail did not fail the job.
+fn end_step(weights: &mut [Weight], failed: bool) {
+    if !failed {
+        weights.fill(Weight::Passed);
     }
 }
 
@@ -215,19 +303,126 @@ impl LogRows {
     /// ("Process completed with exit code 1."). Its cause is the output
     /// above it.
     pub fn only_exit_code(&self, row: usize) -> bool {
-        self.rows.get(row).is_some_and(|r| {
-            r.kind == Kind::Error && r.text.starts_with("Process completed with exit code")
-        })
+        self.rows
+            .get(row)
+            .is_some_and(|r| r.kind == Kind::Error && r.text.starts_with(EXIT_CODE))
     }
 }
 
-/// Whether tool output marks a failure: a marker at the line's start, or
-/// a Rust panic (`thread 'name' (12921) panicked at src/x.rs:1:2:`; the
-/// thread ID comes with newer Rust).
-fn says_failed(text: &str) -> bool {
-    let t = text.trim_start();
-    MARKERS.iter().any(|m| t.starts_with(m))
-        || (t.starts_with("thread '") && t.contains(" panicked at "))
+/// How the runner's closing error starts.
+const EXIT_CODE: &str = "Process completed with exit code";
+
+/// What a line of tool output says about a failure. It reads the forms
+/// that common compilers and test tools print, measured on failed jobs of
+/// 79 public repositories (2027-01-02).
+fn says_failed(text: &str) -> Option<Weight> {
+    let t = text.trim();
+    // Go's line for a package, and Deno's count, come after the cause.
+    let summary = t.starts_with("FAIL    ") || t.starts_with("FAILED |");
+    if summary {
+        return Some(Weight::Error);
+    }
+    if VERDICTS.iter().any(|m| t.starts_with(m)) || test_failed(text, t) {
+        return Some(Weight::Verdict);
+    }
+    (ERRORS.iter().any(|m| t.starts_with(m)) || went_wrong(t)).then_some(Weight::Error)
+}
+
+/// Test verdicts that are no fixed start of a line.
+fn test_failed(line: &str, t: &str) -> bool {
+    // pytest: the lines of a failure.
+    if line.starts_with("E   ") {
+        return true;
+    }
+    // TAP (`node --test`); a test that may fail says why after `#`.
+    if t.starts_with("not ok ") {
+        return !t.contains("# TODO") && !t.contains("# SKIP");
+    }
+    // Jest: `● suite › test`. `● Console` is no failure.
+    if t.starts_with("● ") {
+        return t.contains(" › ") || t.ends_with("failed to run");
+    }
+    // Playwright's list and Swift Testing. esbuild prints `✘ [ERROR]`.
+    if let Some(r) = t.strip_prefix("✘ ") {
+        let r = r.trim_start();
+        return r.starts_with("Test ") || numbered(r).is_some();
+    }
+    // PHPUnit: `There was 1 failure:`.
+    if t.starts_with("There was ") || t.starts_with("There were ") {
+        return t.ends_with(':') && (t.contains(" failure") || t.contains(" error"));
+    }
+    match numbered(t) {
+        // Mocha: `2 failing`.
+        Some((' ', rest)) if rest == "failing" => return true,
+        // ExUnit, and Playwright at the end.
+        Some((')', rest)) => {
+            return rest.starts_with(" test ") || (rest.starts_with(" [") && rest.contains(" › "));
+        }
+        _ => {}
+    }
+    // Gradle: `SomeTest > works() FAILED`.
+    (t.ends_with(" FAILED") && t.contains(" > ") && !t.starts_with("> "))
+        // Maven's Surefire.
+        || t.contains(" <<< FAILURE!")
+        || t.contains(" <<< ERROR!")
+        // xUnit and the .NET test runner, Dart.
+        || t.ends_with(" [FAIL]")
+        || t.ends_with(" [E]")
+        || (t.starts_with("Failed ") && t.ends_with("s]"))
+        // RSpec, minitest and test-unit.
+        || t == "Failures:"
+        || t == "Failure:"
+        || t.starts_with("Failure: test")
+}
+
+/// Errors that are no fixed start of a line.
+fn went_wrong(t: &str) -> bool {
+    // A Rust panic: `thread 'name' (12921) panicked at src/x.rs:1:2:`;
+    // the thread ID comes with newer Rust.
+    (t.starts_with("thread '") && t.contains(" panicked at "))
+        || (t.starts_with("make") && t.contains(": *** ["))
+        || (t.starts_with("> Task ") && t.ends_with(" FAILED"))
+        // `TypeError: …`, `java.lang.AssertionError: …`.
+        || (t.split_once(": ")).is_some_and(|(name, _)| {
+            name.ends_with("Error")
+                && (name.bytes()).all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_')
+        })
+        || at_a_place(t)
+}
+
+/// A compiler's error at a place: `a.c:3:7: error: …`, `a.ts(2,28): error
+/// TS2306: …`, `CSC : error CS9057: …`, and ESLint's `60:1  error  …`.
+fn at_a_place(t: &str) -> bool {
+    for (at, _) in t.match_indices(": ") {
+        let rest = &t[at + 2..];
+        let rest = rest.strip_prefix("fatal ").unwrap_or(rest);
+        let Some(rest) = rest.strip_prefix("error") else {
+            continue;
+        };
+        let placed =
+            (t[..at].ends_with(|c: char| c.is_ascii_digit() || c == ')')) || t[..at].ends_with(' ');
+        let code = rest.strip_prefix(' ').and_then(|r| r.split_once(':'));
+        return placed
+            && (rest.starts_with(':')
+                || code.is_some_and(|(c, _)| {
+                    c.ends_with(|c: char| c.is_ascii_digit())
+                        && c.bytes().all(|b| b.is_ascii_alphanumeric())
+                }));
+    }
+    let Some((':', rest)) = numbered(t) else {
+        return false;
+    };
+    numbered(rest).is_some_and(|(sep, rest)| sep == ' ' && rest.trim_start().starts_with("error "))
+}
+
+/// `12) text` → `)` and ` text`: a number, the char after it, the rest.
+fn numbered(t: &str) -> Option<(char, &str)> {
+    let rest = t.trim_start_matches(|c: char| c.is_ascii_digit());
+    if rest.len() == t.len() {
+        return None;
+    }
+    let mut chars = rest.chars();
+    Some((chars.next()?, chars.as_str()))
 }
 
 /// `2026-09-11T05:20:11.2338191Z text` → the time and the text. Only a
@@ -390,6 +585,139 @@ mod tests {
             Some(1),
             "the generic line when it is all there is"
         );
+    }
+
+    /// Lines of real failed jobs in public repositories (2027-01-02), and
+    /// lines that look like them in jobs where they failed nothing.
+    #[test]
+    fn the_forms_of_common_tools_are_read() {
+        use Weight::{Error, Verdict};
+        for (line, want) in [
+            (
+                " FAIL   runtime-runes (1/4)  packages/svelte/tests/runtime-runes/test.ts > hydrate",
+                Some(Verdict),
+            ),
+            (
+                "FAIL Turbopack test/development/next-check/next-check-requests.test.ts (11.266 s)",
+                Some(Verdict),
+            ),
+            ("  ● Console", None),
+            ("  ● Suite › renders the page", Some(Verdict)),
+            (
+                "        FAIL [   5.468s] (5097/9354) fs::integration test_realfs_watch",
+                Some(Verdict),
+            ),
+            (
+                "E       AssertionError: assert ('idle' == 'unavailable'",
+                Some(Verdict),
+            ),
+            (
+                "EventListenerTest[jvm] > [1] Client[jvm] > requestBodyFail()[jvm] FAILED",
+                Some(Verdict),
+            ),
+            ("> Task :okhttp:allTests FAILED", Some(Error)),
+            (
+                "[xUnit.net 00:00:01.48]     Jellyfin.Networking.Tests.GetBindInterface_Success [FAIL]",
+                Some(Verdict),
+            ),
+            (
+                "Passed!  - Failed:     0, Passed:    44, Skipped:     0, Total:    44",
+                None,
+            ),
+            ("There was 1 failure:", Some(Verdict)),
+            (
+                "  1) test remotes computes union of all combinations (Module.Types.ExprTest)",
+                Some(Verdict),
+            ),
+            ("  1 failing", Some(Verdict)),
+            ("  0 failures", None),
+            (
+                "not ok 6 signed-off-by: Commit must have a trailer",
+                Some(Verdict),
+            ),
+            ("not ok 7 flaky # TODO fix it", None),
+            (
+                "    Error Trace:\t/src/dockerfile_cache_test.go:930",
+                Some(Verdict),
+            ),
+            ("FAIL\thelm.sh/helm/v4/cmd/helm [build failed]", Some(Error)),
+            ("FAILED | 0 passed | 1 failed (1 step) (396ms)", Some(Error)),
+            (
+                "[ERROR] Tests run: 3, Failures: 1, Time elapsed: 2 s <<< FAILURE! -- in io.A",
+                Some(Verdict),
+            ),
+            (
+                "  ✘  1 [chromium] › a.spec.ts:3:1 › opens (2.1s)",
+                Some(Verdict),
+            ),
+            ("✘ [ERROR] Could not resolve \"x\"", None),
+            (
+                "langchain_core/utils/uuid.py:54: error: Unexpected keyword argument",
+                Some(Error),
+            ),
+            (
+                "/src/list_column_data.cpp:421:32: error: performing an implicit widening",
+                Some(Error),
+            ),
+            (
+                "typecheck: app/routes.ts(2,28): error TS2306: File 'a.ts' is not a module.",
+                Some(Error),
+            ),
+            (
+                "CSC : error CS9057: Analyzer assembly 'A.dll' cannot be used",
+                Some(Error),
+            ),
+            (
+                "  60:1  error  Expected indentation of 8 spaces but found 14",
+                Some(Error),
+            ),
+            ("TypeError: a.isValid is not a function", Some(Error)),
+            ("npm error code E404", Some(Error)),
+            (
+                "make[1]: *** [uncommon.mk:969: yes-test-all] Error 1",
+                Some(Error),
+            ),
+            ("  digest-mismatch: error", None),
+            ("Suppression of error: see the note", None),
+            ("note: an error: is only a word here", None),
+        ] {
+            let log = rows(
+                &format!("{line}\n##[error]Process completed with exit code 1.\n"),
+                0,
+            );
+            let got = (log.errors[0] == 0).then(|| log.weights[0]);
+            assert_eq!(got, want, "{line}");
+        }
+    }
+
+    /// Git tries a ref that is not there in a step that passes; the script
+    /// of the failed step names an error; a test prints an error and
+    /// passes. None of them is the cause.
+    #[test]
+    fn a_log_opens_at_the_failed_step_and_its_failed_test() {
+        let log = rows(
+            "##[group]Run git fetch\n##[endgroup]\nfatal: couldn't find remote ref\n\
+             ##[group]Run npm test\nerror: in the script\n##[endgroup]\n\
+             Error: printed by a test that passes\nFAIL test/a.test.ts\n\
+             ##[error]Process completed with exit code 1.\n\
+             ##[group]Run upload\n##[endgroup]\nerror: nothing to upload\n",
+            0,
+        );
+        assert_eq!(log.errors, [1, 4, 5, 6, 8]);
+        use Weight::{Error, ExitCode, Passed, Verdict};
+        assert_eq!(log.weights, [Passed, Error, Verdict, ExitCode, Passed]);
+        assert_eq!(log.first_error, Some(5));
+        // No step says that it failed: the first error is all we know.
+        let none = rows("##[group]Run a\n##[endgroup]\nfatal: a\nFAIL b\n", 0);
+        assert_eq!(none.first_error, Some(1));
+    }
+
+    /// An `##[error]` with no text as the last line leaves no row behind.
+    #[test]
+    fn an_empty_last_error_is_no_error() {
+        let log = rows("FAIL a\n##[error]", 0);
+        assert_eq!((log.rows.len(), &log.errors[..]), (1, &[0][..]));
+        assert_eq!(log.weights.len(), 1);
     }
 
     /// Colours and titles are dropped; no escape byte survives.
