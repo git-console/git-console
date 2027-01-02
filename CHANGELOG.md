@@ -20,6 +20,8 @@ tool copies the matching section into the GitHub release notes.
   stays for 14 days.
 
 ### Changed
+- `s` in the diff changes the layout at the first press. On a wide screen with
+  one column it only changed the word in the header.
 - Group names (`WAITING ON ME`, `CHECKS`, `Today`) have more contrast: 4.5:1 or
   better on every theme. Column heads stay as they were (#29).
 
