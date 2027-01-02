@@ -65,6 +65,12 @@ a meaning from `unreleased` on.
 | `closed` | closed without a merge (end) |
 | `merged_elsewhere` | merged into a branch that is not the default (end); only where Landed holds the time of the merge whole (`cache-schema.md`, rule 111), else `main_ci`, `unknown not_landed` |
 
+Some projects land a PR by a push and close it (pytorch/pytorch, curl/curl,
+apache/spark). GitHub calls it closed, and so does `state`. Once Landed
+links a commit to it (`cache-schema.md`, rule 121), its stages go on as
+those of a merged PR, from the time it landed (`journey::landed`). Until
+then it is `closed`.
+
 `track`: `on`, `off` with one `why`, or `unknown` with one `why`. One why:
 the first that holds, in this order.
 
@@ -148,7 +154,8 @@ Rules
   the PR's row and its CI as of now (`PrDetailsView::ci`), the detail of
   the row's head (a detail of another head is no fact of this one), the
   journey (`journey::of`), and the landing's tip (`LandedRow::ci_at`,
-  `placement`, `red`). Its stage, in order: `closed`; merged: no landing
+  `placement`, `red`). Its stage, in order: `closed` (and no landed commit);
+  merged, or closed and landed: no landing
   read is `main_ci` and not read, no landed commit is as the journey says
   (`merged_elsewhere`, not synced, not landed), else `released` (a release
   is placed, also when a later revert is not known; in a repo of
@@ -452,7 +459,9 @@ An issue's fix is `issues::fix_of` of its stored closing PRs, with its
 `sure` and `others`. `FollowedRow::ended` is the one rule of an end. For a
 PR: its stage, or 30 days after its merge or close, which the read sets as
 `past_end` (an issue: its fix's), for a chosen row too: it stays in the
-view, ended, and its repo leaves my world. An issue follows its fix to a
+view, ended, and its repo leaves my world. The repo of a PR that was
+closed stays for one hour: Landed can learn until then that a push landed
+it. An issue follows its fix to a
 release. A fix that was closed
 without a merge, or merged into another branch, fixes nothing: the issue is
 then on the way and says so (`fix #7 · closed without a merge`), until it is
@@ -699,7 +708,8 @@ An open row has one only with a stored detail of its head. With no
 stored detail, or only a detail of an older head, it has none: four
 `?`, never a guess. Following reads a standing from the row alone
 there; `:next` does not. A merged or closed row always has one, as in
-Following: a merged one rests on its landing, a closed one on its row.
+Following: a merged one rests on its landing, a closed one on its row, or
+on its landing when a push landed it.
 An issue stands as its fix, by Following's rule for an issue
 (`issues::fix_of`), and the fix by `:next`'s rule for a PR: a fix that
 is a row of the queue gives its row's standing (none when its row has
@@ -965,7 +975,8 @@ order: released (one group per repo and release), in a prerelease, not
 seen in a release, merged into another branch, merged with its release
 not known, open and waits on you, open with the wait not known, open,
 closed without a merge, and opened with no outcome read (a search that
-did not read every row). The groups add up to the rows. Each row: PR,
+did not read every row). A closed PR that a push landed stays with the
+closed ones, as in GitHub's search, and its row says where it is. The groups add up to the rows. Each row: PR,
 title (of the PR Git Console holds; `title not read` else: the census reads no
 titles), the path cells and words of section 4, and SINCE: since when the
 change is where its words say, by the rule of Following, so one change

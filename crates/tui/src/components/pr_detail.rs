@@ -473,7 +473,7 @@ pub struct PrDetailView {
     wait: super::status::Wait,
     /// What changed since the viewer's latest review, when fetched.
     since_review: Option<SinceReview>,
-    /// Where a merged PR landed, with CI and release (NEX-51).
+    /// Where the PR landed, with CI and release (NEX-51).
     landing: Option<PrLanding>,
     /// The viewer's login: their own comments are not news to them.
     me: Option<String>,
@@ -2304,13 +2304,15 @@ impl PrDetailView {
         });
         let open = p.state == PrState::Open;
         let merged_pr = p.state == PrState::Merged;
+        // A push can land a closed PR too.
+        let landed = journey::landed(p.state, self.landing.as_ref());
         let closed_at = match p.state {
             PrState::Closed => life.closed_at_ms,
             _ => None,
         };
         let release = j.stage(Kind::Release);
-        // Merged, and its release waits: the track runs on to now.
-        let waits = merged_pr && release.state == State::None;
+        // Landed, and its release waits: the track runs on to now.
+        let waits = landed && release.state == State::None;
 
         // An open PR that entered the queue and is not in it now: the
         // last removal took it out (NEX-411).
@@ -2514,7 +2516,7 @@ impl PrDetailView {
         }
 
         // CI on the default branch and the first release (NEX-51): only
-        // a merged PR landed.
+        // of a PR that landed.
         // Only a Landed sync knows the default branch; the base branch is
         // not it (review of #577).
         let branch = self
@@ -2533,7 +2535,7 @@ impl PrDetailView {
             (None, why) => why.map_or(String::new(), |why| format!(" · {why}")),
         };
         match (ci.state, j.ci) {
-            _ if !merged_pr => {}
+            _ if !landed => {}
             (State::Done, Some(Ci::Fail)) => parts.push(Part::Said(vec![
                 Span::styled(format!("{ci_name} "), t.muted),
                 Span::styled(if words { "failed" } else { t.icons.bad }, t.alert),
@@ -2577,7 +2579,7 @@ impl PrDetailView {
         let waiting = self.waiting();
         let releases_read = self.releases_read(ctx);
         match release.state {
-            _ if !merged_pr => {}
+            _ if !landed => {}
             State::Done => {
                 let r = j
                     .release
