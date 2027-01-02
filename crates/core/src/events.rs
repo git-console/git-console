@@ -1014,6 +1014,27 @@ async fn world<P: crate::provider::Provider>(
                 Some(Task::Rest(mut t)) => {
                     let repo_began = std::time::Instant::now();
                     let mut read = true;
+                    // A new repo with more pages: its newest page is stored
+                    // and holds its newest landings. They show now, not
+                    // after the walk and the PRs of 30 days of landings.
+                    if t.first && t.walk.is_some() {
+                        let started = clock();
+                        match first_landings(provider, cache, t.repo, started, clock).await {
+                            Ok(stored) => {
+                                told.note(stored);
+                                told.tell();
+                            }
+                            // Its events are not read whole yet.
+                            Err(e) if e.stops_all() => return stop(e, t.repo, t.started, true),
+                            // The read below asks again, and records it.
+                            Err(e) => tracing::warn!(
+                                code = e.code().as_str(),
+                                "the first landings of repo {}: {}",
+                                t.repo,
+                                e.log_text()
+                            ),
+                        }
+                    }
                     if let Some(mut walk) = t.walk.take() {
                         let got =
                             walk_pages(provider, cache, &mut walk, MAX_PAGES, &mut t, progress)
@@ -1647,6 +1668,24 @@ async fn walk_pages<P: crate::provider::Provider>(
         .await;
     t.early_added += early_added.load(Relaxed);
     got
+}
+
+/// Store the landings of a new repo's newest events page alone, as
+/// `Landings::early` does: what belongs to them is not known, and the repo
+/// not synced. Whether there were any.
+async fn first_landings<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    repo: u64,
+    started: i64,
+    clock: crate::session::Clock,
+) -> crate::Result<bool> {
+    let landings = read_landings(provider, cache, repo, started).await?;
+    let Some(early) = landings.early() else {
+        return Ok(false);
+    };
+    cache.record_early_landings(early, started, clock()).await?;
+    Ok(true)
 }
 
 /// Store a repo's whole new-events read. Whether the feeds change.

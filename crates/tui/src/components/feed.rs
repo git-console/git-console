@@ -88,6 +88,9 @@ pub(crate) struct Unread<'a> {
     pub hidden: [super::Hidden<'a>; 2],
     /// What the first reads bring after each repo's newest events.
     pub then: &'static str,
+    /// The newest landing stored, in words (`3d ago`), while no repo was
+    /// read whole: a new repo's first landings come early.
+    pub newest: Option<String>,
     /// The command that shows this feed of any repo.
     pub any_repo: super::form::Hint,
 }
@@ -177,6 +180,12 @@ fn unread(u: &Unread<'_>) -> Option<Vec<(String, Vec<super::form::Hint>)>> {
         _ if u.repos + u.unsynced == 0 => vec![
             plain("No repo to read yet. gic reads the repos of your pull requests.".to_owned()),
             ("Any other repo".to_owned(), vec![u.any_repo]),
+        ],
+        _ if let (0, Some(ago)) = (u.repos, &u.newest) => vec![
+            plain(format!(
+                "Nothing in this window so far · last landing {ago}"
+            )),
+            plain("gic still reads: CI, releases and sizes come later.".to_owned()),
         ],
         _ if u.repos == 0 => vec![
             plain(format!(

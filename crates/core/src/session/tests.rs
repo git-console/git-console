@@ -10908,7 +10908,8 @@ mod events {
 
     /// NEX-169: a repo's first world sync stores its first page as it
     /// comes and tells the feeds, before its other pages; the whole read is
-    /// told before the landed step. Pages take 2 s, the landed step 5 s.
+    /// told before the landed step. Pages take 2 s, the landed step 5 s;
+    /// the first page's own landings are read before the next page.
     #[tokio::test(start_paused = true)]
     async fn a_first_world_sync_shows_its_first_page_at_once() {
         fresh_clock();
@@ -10935,7 +10936,10 @@ mod events {
         assert!(clock() - start < 4_000, "told after the first page");
         assert_eq!(read_feed(&mut run).await.total, 1, "the first page");
         run.until(|u| matches!(u, Update::EventsChanged)).await;
-        assert!(clock() - start < 6_000, "told before the landed step ended");
+        assert!(
+            clock() - start < 11_000,
+            "told before the landed step ended"
+        );
         assert_eq!(read_feed(&mut run).await.total, 3, "the whole read");
         run.until(|u| matches!(u, Update::Reading(r) if !r.feeds))
             .await;
@@ -12755,9 +12759,11 @@ mod events {
         let page = log.iter().position(|l| l == "events 8 c2");
         let landed = log.iter().position(|l| l == "landed R_8");
         assert!(
-            page < landed,
-            "a repo's events before its landings: {log:?}"
+            landed < page,
+            "a new repo's first landings before its other pages: {log:?}"
         );
+        let landed = log.iter().rposition(|l| l == "landed R_8");
+        assert!(page < landed, "its events before the others: {log:?}");
         log[3..].sort_unstable();
         assert_eq!(
             log[3..],
@@ -12766,6 +12772,7 @@ mod events {
                 "events 8 c2",
                 "landed R_10",
                 "landed R_7",
+                "landed R_8",
                 "landed R_8",
                 "landed R_9"
             ]
@@ -12843,7 +12850,8 @@ mod events {
             "landed R_14",
             "{log:?}"
         );
-        assert_eq!(log.len(), 24, "every repo is read whole: {log:?}");
+        // Two pages, the landings of the first and those of both.
+        assert_eq!(log.len(), 32, "every repo is read whole: {log:?}");
     }
 
     /// Repos never read, each with one push that landed 90 minutes ago and
@@ -12970,6 +12978,57 @@ mod events {
         let ci: Vec<Ci> = f.rows.iter().map(|r| r.ci).collect();
         assert_eq!(ci, [Ci::NoRuns; 6]);
         assert_eq!(f.failing, 0);
+        assert!(f.synced_at_ms.is_some());
+    }
+
+    /// A new repo with more than one page shows the landings of its newest
+    /// page before the walk goes on: a busy repo's first landings came
+    /// after ten pages and the PRs of 30 days. A walk that fails then
+    /// keeps them, with their CI not known and the repo not synced, and
+    /// the next sync reads the rest.
+    #[tokio::test(start_paused = true)]
+    async fn a_new_repos_first_landings_come_before_its_other_pages() {
+        use crate::landed::Ci;
+        fresh_clock();
+        let dir = Dir::new("events-first-landings");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], MIN).await;
+        let state = Arc::new(State::default());
+        landing_repos(&state, 7..=7);
+        // The push is on the newest page, and a second page fails.
+        let more = |state: &State, second: Result<ActivityPage>| {
+            let mut answers = state.activity_of.lock().unwrap();
+            let pages = answers.get_mut(&7).unwrap();
+            pages.truncate(1);
+            let Some(Ok(ActivityPage::Page { next, .. })) = pages.front_mut() else {
+                unreachable!()
+            };
+            *next = Some("c2".into());
+            pages.push_back(second);
+        };
+        let broken = Error::Network {
+            host: "github.com".into(),
+            message: "connection reset".into(),
+        };
+        more(&state, Err(broken));
+        let w = sync_once(&state, &cache).await.unwrap();
+        assert_eq!(w.failed.len(), 1, "{w:?}");
+        let log = state.world_log.lock().unwrap().clone();
+        assert_eq!(log, ["events 7", "landed R_7", "events 7 c2"]);
+        let f = landed_today(&cache, vec![7]).await;
+        let ci: Vec<Ci> = f.rows.iter().map(|r| r.ci).collect();
+        assert_eq!(ci, [Ci::Unknown]);
+        assert_eq!(f.synced_at_ms, None);
+
+        // The next sync reads both pages, and what belongs to the landing.
+        landing_repos(&state, 7..=7);
+        more(&state, page_of(7, 69, 2 * 60 * MIN, None));
+        no_runs(&state, 2);
+        let w = sync_once(&state, &cache).await.unwrap();
+        assert!(w.failed.is_empty(), "{w:?}");
+        let f = landed_today(&cache, vec![7]).await;
+        let ci: Vec<Ci> = f.rows.iter().map(|r| r.ci).collect();
+        assert_eq!(ci, [Ci::NoRuns]);
         assert!(f.synced_at_ms.is_some());
     }
 
