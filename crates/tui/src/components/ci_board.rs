@@ -1205,6 +1205,11 @@ impl CiBoardView {
                     Part::Branches if b.branches == 0 && hidden.is_some() => {
                         ("none in the scope", None)
                     }
+                    // My searches were read, and name no repo.
+                    Part::Branches if b.branches == 0 && mine_read(b) => (
+                        "no repo to read yet",
+                        Some((":landed --repo owner/name", "then r reads one")),
+                    ),
                     Part::Branches if b.branches == 0 => (
                         "not read yet",
                         Some(("r", "reads the repos of your sections and of :next")),

@@ -957,6 +957,7 @@ impl Sent {
             | Command::Sort { .. }
             | Command::Looked { .. }
             | Command::SyncEvents
+            | Command::ReadRepo(_)
             | Command::SyncSections
             | Command::SyncBoard
             | Command::Snooze { .. }

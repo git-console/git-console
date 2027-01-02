@@ -2576,21 +2576,24 @@ is the form for a column or a cut line; wide is the form for text.
 
      Nothing stored for this window yet: 2 of 9 repos wait to be read.
 
-     No events yet.
-     gic reads the repos of your sections, of :next and of [changes] repos.
+     No repo to read yet. gic reads the repos of your pull requests.
+     Any other repo · :activity --repo owner/name shows what happened there
   ```
+  The last form is for an account with no pull request, as on a first day.
+  It never says that a read is to come. The Queue and the CI board name the
+  same way to a repo.
   Landed says `then what landed` in place of `then their history`. A
   `--repo` that the feed covers no repo of says why, and the header
   says `not read` in place of `not all synced`, with no history line
   (never `reading history: 0 of 0 repos`):
   ```
-     gic does not read astral-sh/uv.
-     To read it, add it to [changes] repos in the config (:doctor shows where), then start gic again.
+     gic does not read astral-sh/uv yet · r reads it now
+     It then stays for 14 days. To keep it, add it to [changes] repos in the config (:doctor shows where).
 
-     astral-sh/uv is in [changes] repos: the next sync reads it.
+     astral-sh/uv was not read yet: the next sync reads it.
 
      GitHub did not find org/gone, or this account cannot see it.
-     Check its name in [changes] repos in the config (:doctor shows where), then start gic again.
+     Check the name. If it is in [changes] repos, correct it in the config (:doctor shows where), then start gic again.
   ```
   The summary counts the repos that wait: `Activity · 3 repos`, not
   `0 repos`. A scope that hides repos keeps its own line (NEX-321).

@@ -86,10 +86,24 @@ pub(crate) struct Unread<'a> {
     pub unsynced: u64,
     /// What the scope hides: repos (NEX-321), then rows (NEX-320).
     pub hidden: [super::Hidden<'a>; 2],
-    /// The feed's first line when it covers no repo (`No events yet.`),
-    /// and what the first reads bring after each repo's newest events.
-    pub nothing: &'static str,
+    /// What the first reads bring after each repo's newest events.
     pub then: &'static str,
+    /// The command that shows this feed of any repo.
+    pub any_repo: super::form::Hint,
+}
+
+/// `r` in a feed: read the repo it asks for by name, when gic does not
+/// read it, or did not find it; else read my world's events now.
+pub(crate) fn sync(
+    repo: Option<&str>,
+    asked: gic_core::events::RepoAsked,
+) -> gic_core::session::Command {
+    use gic_core::events::RepoAsked;
+    use gic_core::session::Command;
+    match (repo, asked) {
+        (Some(repo), RepoAsked::NotRead | RepoAsked::NotFound) => Command::ReadRepo(repo.into()),
+        _ => Command::SyncEvents,
+    }
 }
 
 /// A feed with no row in its window: why, in one form (doc 73). `quiet`
@@ -104,70 +118,83 @@ pub(crate) fn empty(
 ) -> Vec<Line<'static>> {
     use super::form;
     let all = u.repos + u.unsynced == 0;
-    let (lines, hints) = match (unread(u), partial) {
-        (Some(lines), _) => (lines, &[][..]),
-        (None, Some(why)) => (vec![why.to_owned()], &[][..]),
-        (None, None) => (vec![quiet], hints),
+    let lines = match (unread(u), partial) {
+        (Some(lines), _) => lines,
+        (None, Some(why)) => vec![(why.to_owned(), vec![])],
+        (None, None) => vec![(quiet, hints.to_vec())],
     };
-    if let Some(text) = super::empty_in_scope(&lines[0], scope, &u.hidden, all) {
-        let mut keys = hints.to_vec();
+    if let Some(text) = super::empty_in_scope(&lines[0].0, scope, &u.hidden, all) {
+        let mut keys = match unread(u) {
+            Some(_) => vec![],
+            None => lines[0].1.clone(),
+        };
         keys.push(form::SCOPE);
         return vec![form::says(&text, &keys, t)];
     }
-    let last = lines.len() - 1;
-    (lines.iter().enumerate())
-        .map(|(i, l)| form::says(l, if i == last { hints } else { &[] }, t))
+    (lines.iter())
+        .map(|(text, keys)| form::says(text, keys, t))
         .collect()
 }
 
-/// Where a repo is added: gic reads the config at its start.
-const IN_CONFIG: &str =
-    "[changes] repos in the config (:doctor shows where), then start gic again.";
+/// How long a repo read on request stays in my world.
+const STAY_DAYS: u64 = gic_core::events::STAY.as_secs() / (24 * 3600);
 
 /// An empty feed's lines while repos are not read (NEX-337): a repo
-/// asked for that gic does not read, and how to add it; repos that wait
-/// for their first read, and what gic reads first. `None`: every repo
-/// was tried; the view says why the window is empty.
-fn unread(u: &Unread<'_>) -> Option<Vec<String>> {
+/// asked for that gic does not read, and the key that reads it; repos
+/// that wait for their first read, and what gic reads first; no repo to
+/// read, and the command for any other. `None`: every repo was tried; the
+/// view says why the window is empty.
+fn unread(u: &Unread<'_>) -> Option<Vec<(String, Vec<super::form::Hint>)>> {
     use gic_core::events::RepoAsked;
     use gic_core::text::clean;
+    let plain = |text: String| (text, vec![]);
     Some(match (u.repo, u.asked) {
         (Some(r), RepoAsked::NotRead) => vec![
-            format!("gic does not read {}.", clean(r)),
-            format!("To read it, add it to {IN_CONFIG}"),
+            (
+                format!("gic does not read {} yet", clean(r)),
+                vec![("r", "reads it now")],
+            ),
+            plain(format!(
+                "It then stays for {STAY_DAYS} days. To keep it, add it to [changes] repos in \
+                 the config (:doctor shows where)."
+            )),
         ],
-        (Some(r), RepoAsked::Queued) => vec![format!(
-            "{} is in [changes] repos: the next sync reads it.",
+        (Some(r), RepoAsked::Queued) => vec![plain(format!(
+            "{} was not read yet: the next sync reads it.",
             clean(r)
-        )],
+        ))],
         (Some(r), RepoAsked::NotFound) => vec![
-            format!(
+            plain(format!(
                 "GitHub did not find {}, or this account cannot see it.",
                 clean(r)
+            )),
+            plain(
+                "Check the name. If it is in [changes] repos, correct it in the config \
+                 (:doctor shows where), then start gic again."
+                    .to_owned(),
             ),
-            format!("Check its name in {IN_CONFIG}"),
         ],
         _ if u.repos + u.unsynced == 0 => vec![
-            u.nothing.to_owned(),
-            "gic reads the repos of your sections, of :next and of [changes] repos.".to_owned(),
+            plain("No repo to read yet. gic reads the repos of your pull requests.".to_owned()),
+            ("Any other repo".to_owned(), vec![u.any_repo]),
         ],
         _ if u.repos == 0 => vec![
-            format!(
+            plain(format!(
                 "Nothing read yet: {} {}.",
                 plural(u.unsynced, "repo", "repos"),
                 if u.unsynced == 1 { "waits" } else { "wait" }
-            ),
-            format!(
+            )),
+            plain(format!(
                 "gic reads the newest events of each repo first, {}.",
                 u.then
-            ),
+            )),
         ],
-        _ if u.unsynced > 0 => vec![format!(
+        _ if u.unsynced > 0 => vec![plain(format!(
             "Nothing stored for this window yet: {} of {} repos {} to be read.",
             u.unsynced,
             u.repos + u.unsynced,
             if u.unsynced == 1 { "waits" } else { "wait" }
-        )],
+        ))],
         _ => return None,
     })
 }

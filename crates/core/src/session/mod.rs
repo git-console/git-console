@@ -1116,6 +1116,10 @@ pub enum Command {
     },
     /// Read my world's events now (`r` in the activity or landed view).
     SyncEvents,
+    /// Read this repo (`owner/name`) too: the user asked a feed for it by
+    /// name, and gic does not read it. It joins my world as a repo of
+    /// `[changes] repos` does, for `events::STAY`.
+    ReadRepo(String),
     /// The feed now on screen (Activity or Landed, and the repo it asks
     /// for), or `None` when no feed is (NEX-337). The world sync reads
     /// that repo first.
@@ -3368,6 +3372,15 @@ const PREFETCH_DWELL: Duration = Duration::from_millis(150);
 /// A commit list older than this is fetched again when opened.
 const COMMITS_ON_OPEN: Duration = Duration::from_secs(30);
 
+/// A repo the user asked a feed for by name (`Command::ReadRepo`).
+struct AskedRepo {
+    name: String,
+    /// The world sync that runs reads it.
+    reading: bool,
+    /// GitHub did not find it, or this account cannot see it.
+    gone: bool,
+}
+
 struct Session<P> {
     /// Every section, in order; `visible` is the one on screen.
     sections: Vec<Section>,
@@ -3554,6 +3567,8 @@ struct Session<P> {
     doctor: Option<crate::doctor::Runner>,
     /// Repos of my world beyond my sections' (NEX-48).
     world_repos: Vec<String>,
+    /// Repos the user asked for by name in this run (`ReadRepo`).
+    asked_repos: Vec<AskedRepo>,
     /// The config's named scopes (NEX-321).
     scopes: Vec<crate::scope::Scope>,
     /// The scope of the account on screen, as the front-end applies it:
@@ -5702,7 +5717,11 @@ impl<P: Provider + Send + Sync> Session<P> {
         if std::mem::take(&mut self.events_manual) {
             self.events_manual_ms = self.events_last_ms;
         }
-        let (extra, clock) = (self.world_repos.clone(), self.clock);
+        let (mut extra, clock) = (self.world_repos.clone(), self.clock);
+        for asked in self.asked_repos.iter_mut().filter(|a| !a.gone) {
+            asked.reading = true;
+            extra.push(asked.name.clone());
+        }
         let progress = self.events_progress.clone();
         let screen = self.feed_screen.clone();
         // What is followed keeps its repos in my world (NEX-438), read
@@ -5870,7 +5889,62 @@ impl<P: Provider + Send + Sync> Session<P> {
                 Vec::new()
             }
         };
-        RepoAsked::of(repo, covered, &self.world_repos, &gone)
+        let asked = (self.asked_repos.iter())
+            .find(|a| repo.is_some_and(|name| a.name.eq_ignore_ascii_case(name)));
+        match asked {
+            Some(a) if a.gone => RepoAsked::NotFound,
+            Some(_) => RepoAsked::Queued,
+            None => RepoAsked::of(repo, covered, &self.world_repos, &gone),
+        }
+    }
+
+    /// The user asks for `name` (`Command::ReadRepo`): the next world sync
+    /// looks it up and reads it. One of the config is read anyway.
+    fn want_repo(&mut self, name: String) {
+        let same = |n: &str| n.eq_ignore_ascii_case(&name);
+        if !crate::grammar::is_repo_name(&name) || self.world_repos.iter().any(|n| same(n)) {
+            return;
+        }
+        // One that GitHub did not find is looked up again.
+        self.asked_repos.retain(|a| !(a.gone && same(&a.name)));
+        if !self.asked_repos.iter().any(|a| same(&a.name)) {
+            self.asked_repos.push(AskedRepo {
+                name,
+                reading: false,
+                gone: false,
+            });
+        }
+    }
+
+    /// A world sync ended: what came of the repos the user asked for. One
+    /// that was found is in my world now, and is not asked for again. One
+    /// that GitHub did not find is not looked up again until the user
+    /// asks. One that failed waits for the next sync. Returns why, for
+    /// those: the config's own faults stay in `w`.
+    fn asked_done(&mut self, w: &mut crate::events::WorldSync) -> Option<String> {
+        use crate::events::ConfigFault;
+        let mut failed = Vec::new();
+        self.asked_repos.retain_mut(|a| {
+            if !std::mem::take(&mut a.reading) {
+                return true;
+            }
+            let fault = (w.unknown_config.iter()).position(|c| c.name == a.name);
+            match fault.map(|i| w.unknown_config.remove(i)) {
+                None => false,
+                Some(c) => match c.fault {
+                    ConfigFault::Renamed => false,
+                    ConfigFault::NotFound => {
+                        a.gone = true;
+                        true
+                    }
+                    ConfigFault::Passing | ConfigFault::Refused => {
+                        failed.push(format!("{} not read: {}", c.name, c.why));
+                        true
+                    }
+                },
+            }
+        });
+        (!failed.is_empty()).then(|| failed.join(" · "))
     }
 
     /// `events_problem` for a feed read now. A stopped world sync no longer
@@ -5901,7 +5975,8 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.events_until = Some(until);
         }
         match result {
-            Ok(w) => {
+            Ok(mut w) => {
+                let asked = self.asked_done(&mut w);
                 tracing::info!(
                     repos = w.repos,
                     ms = self.events_last_ms.map(|t| (self.clock)() - t),
@@ -5913,7 +5988,8 @@ impl<P: Provider + Send + Sync> Session<P> {
                 );
                 self.events_stopped_ms = None;
                 self.events_ended_ms = Some((self.clock)());
-                self.events_problem = w.config_problem();
+                let problems: Vec<String> = asked.into_iter().chain(w.config_problem()).collect();
+                self.events_problem = (!problems.is_empty()).then(|| problems.join(" · "));
                 w.history_left > 0
             }
             Err(e) => {
@@ -5922,6 +5998,9 @@ impl<P: Provider + Send + Sync> Session<P> {
                     "event sync stopped: {}",
                     e.log_text()
                 );
+                for asked in &mut self.asked_repos {
+                    asked.reading = false;
+                }
                 self.events_problem = Some(format!("the last event sync stopped: {e}"));
                 self.events_stopped_ms = Some((self.clock)());
                 if let Error::RateLimited {
@@ -9408,6 +9487,7 @@ async fn run_loop<P, C, F>(
         warm_account: None,
         warm_queue: std::collections::VecDeque::new(),
         world_repos: repos,
+        asked_repos: Vec::new(),
         scopes,
         scope: crate::scope::Active::Off,
         alerts,
@@ -10206,6 +10286,12 @@ async fn run_loop<P, C, F>(
                 Some(Command::SyncEvents) => {
                     s.want_events_sync();
                     s.activity(None).await
+                }
+                Some(Command::ReadRepo(name)) => {
+                    s.want_repo(name);
+                    s.want_events_sync();
+                    // The open feed says at once that the repo waits.
+                    s.send(Update::EventsChanged).await
                 }
                 Some(Command::Context { id, path, colour }) => {
                     // The user waits for the lines (NEX-154). A newer

@@ -15,12 +15,17 @@ tool copies the matching section into the GitHub release notes.
   `pr_write_plan` over MCP takes `path`, `line` and `side`.
 - A pull request that merged long ago says which release had it first. Open it,
   or run `gic pr status <PR> --sync`. Before, only the last 30 days had one.
+- `:landed --repo owner/name` and `:activity --repo owner/name` read any
+  repository: press `r`. It needs no config and no restart, and the repository
+  stays for 14 days.
 
 ### Changed
 - Group names (`WAITING ON ME`, `CHECKS`, `Today`) have more contrast: 4.5:1 or
   better on every theme. Column heads stay as they were (#29).
 
 ### Fixed
+- An account with no pull request sees what it can do. Landed and the CI board
+  said "not read yet", although there was no repository to read.
 - A debug build (`cargo run`) no longer ends with "overflowed its stack" at the
   first read of a repository. The released builds had room and did not crash.
 - Landed links a commit to its pull request also where the project closes the

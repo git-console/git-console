@@ -2941,15 +2941,13 @@ impl Component for LandedView {
             // Short: it must fit the header's usual room after
             // "updating · " (NEX-231).
             no_age: f.map(|f| {
-                if f.filter.repo.is_some() && f.repos + f.unsynced == 0 {
+                if f.repos + f.unsynced == 0 {
                     "not read"
                 } else {
                     "not all synced"
                 }
             }),
-            no_age_short: f
-                .filter(|f| f.filter.repo.is_some() && f.repos + f.unsynced == 0)
-                .map(|_| "not read"),
+            no_age_short: f.filter(|f| f.repos + f.unsynced == 0).map(|_| "not read"),
         }
         .line(ctx)
     }
@@ -3341,7 +3339,10 @@ impl Component for LandedView {
             // New data comes back through `on_events_changed`.
             (SYNC, _) => {
                 self.preview.retry();
-                return Action::Send(Command::SyncEvents);
+                let feed = self.feed.as_ref();
+                let asked = feed.map_or(Default::default(), |f| f.asked);
+                let repo = feed.and_then(|f| f.filter.repo.as_deref());
+                return Action::Send(super::feed::sync(repo, asked));
             }
             // The PR, or the commit when it has none (NEX-70).
             (BROWSE, _) => {
@@ -3609,8 +3610,8 @@ impl Component for LandedView {
                 repos: feed.repos,
                 unsynced: feed.unsynced,
                 hidden: hidden(feed),
-                nothing: "Nothing read yet.",
                 then: "then what landed",
+                any_repo: (":landed --repo owner/name", "shows what landed there"),
             };
             let partial = partial_empty(
                 feed.unsynced > 0 || feed.synced_at_ms.is_none(),

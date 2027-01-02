@@ -511,11 +511,12 @@ pub enum RepoAsked {
     /// The feed covers the repo, or asks for none.
     #[default]
     Read,
-    /// In `[changes] repos`, not read yet: the next world sync looks it
-    /// up and reads it.
+    /// In `[changes] repos`, or asked for by the user
+    /// (`Command::ReadRepo`), and not read yet: the next world sync looks
+    /// it up and reads it.
     Queued,
-    /// In `[changes] repos`, and GitHub did not find it, or this account
-    /// cannot see it.
+    /// One of those, and GitHub did not find it, or this account cannot
+    /// see it.
     NotFound,
     /// Not in my world: gic does not read it.
     NotRead,

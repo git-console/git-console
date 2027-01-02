@@ -13218,6 +13218,99 @@ mod events {
         assert_eq!(asked(&mut run, "astral-sh/uv").await, RepoAsked::NotRead);
     }
 
+    /// A repo the user asks for by name is read at once, with no config
+    /// and no restart, and stays in my world for `STAY`. One that GitHub
+    /// does not find is looked up once, not at each sync, and again when
+    /// the user asks again. One whose lookup fails says why, and the next
+    /// sync tries it again.
+    #[tokio::test(start_paused = true)]
+    async fn a_repo_the_user_asks_for_is_read_now() {
+        use crate::events::RepoAsked;
+        fresh_clock();
+        let dir = Dir::new("events-read-repo");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![]);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        run.sync_done().await;
+        let feed = async |run: &mut Run, repo: &str| {
+            let filter = crate::events::Filter {
+                repo: Some(repo.into()),
+                ..all()
+            };
+            let pinned = Some(None);
+            run.send(Command::Activity { filter, pinned }).await;
+            let Update::Activity(a) = run.until(|u| matches!(u, Update::Activity(_))).await else {
+                unreachable!()
+            };
+            (a.asked, a.total, a.problem.clone())
+        };
+        let read = async |run: &mut Run, repo: &str| {
+            run.send(Command::ReadRepo(repo.into())).await;
+            run.world_synced().await;
+        };
+        assert_eq!(feed(&mut run, "found/9").await.0, RepoAsked::NotRead);
+
+        // Found: read at once. The name in any case is the same repo.
+        answer(&state, 9, vec![page_of(9, 91, MIN, None)]);
+        let asked_at = clock();
+        read(&mut run, "found/9").await;
+        assert!(clock() - asked_at < ms_of(Duration::from_secs(5)));
+        assert_eq!(feed(&mut run, "Found/9").await, (RepoAsked::Read, 1, None));
+        let stay = ms_of(crate::events::STAY);
+        let world = async |ago: i64| cache.world_repos(clock() - ago).await.unwrap();
+        assert_eq!(world(stay).await, [9]);
+        // It is asked for once: no later sync renews its stay.
+        tokio::time::advance(Duration::from_secs(3600)).await;
+        answer(&state, 9, vec![Ok(ActivityPage::NotModified)]);
+        run.send(Command::SyncEvents).await;
+        run.world_synced().await;
+        let half = ms_of(Duration::from_secs(1800));
+        assert_eq!(world(half).await, [0u64; 0], "the stay runs from the ask");
+
+        // Not found: said, and looked up again only when asked again.
+        let lookups = || state.lookups.load(Ordering::SeqCst);
+        let before = lookups();
+        read(&mut run, "org/gone").await;
+        let gone = (RepoAsked::NotFound, 0, None);
+        assert_eq!(feed(&mut run, "org/gone").await, gone);
+        assert_eq!(lookups(), before + 1);
+        run.send(Command::SyncEvents).await;
+        run.world_synced().await;
+        assert_eq!(lookups(), before + 1, "a sync does not look it up again");
+        assert_eq!(feed(&mut run, "org/gone").await, gone);
+        read(&mut run, "org/gone").await;
+        assert_eq!(lookups(), before + 2, "asked again");
+
+        // The lookup fails: why, and the next sync reads it.
+        let reset = Error::Network {
+            host: "github.com".into(),
+            message: "connection reset".into(),
+        };
+        (state.names.lock().unwrap()).insert("found/8".into(), Err(reset));
+        answer(&state, 8, vec![page_of(8, 81, MIN, None)]);
+        read(&mut run, "found/8").await;
+        let (asked, _, why) = feed(&mut run, "found/8").await;
+        assert_eq!(asked, RepoAsked::Queued);
+        let why = why.unwrap();
+        assert!(why.starts_with("found/8 not read: "), "{why}");
+        assert!(
+            !why.contains("[changes]"),
+            "not a name of the config: {why}"
+        );
+        run.send(Command::SyncEvents).await;
+        run.world_synced().await;
+        assert_eq!(feed(&mut run, "found/8").await, (RepoAsked::Read, 1, None));
+
+        // Not `owner/name`: nothing is asked.
+        let before = lookups();
+        run.send(Command::ReadRepo("../etc".into())).await;
+        run.send(Command::SyncEvents).await;
+        run.world_synced().await;
+        assert_eq!(lookups(), before);
+    }
+
     /// Review of #795: one organization's denial of a config repo stops
     /// nothing: the others sync. A refusal promises no other try; a renamed
     /// repo is read, and its new name said.

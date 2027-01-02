@@ -4,7 +4,7 @@ expression: "h.screen(80, 24)"
 ---
 " gic · landed                                                          not read "
 " Landed · last 24 hours · 0 commits in astral-sh/uv                             "
-"   astral-sh/uv is in [changes] repos: the next sync reads it.                  "
+"   astral-sh/uv was not read yet: the next sync reads it.                       "
 "                                                                                "
 "                                                                                "
 "                                                                                "

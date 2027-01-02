@@ -25921,6 +25921,29 @@ mod ci_board {
         insta::assert_snapshot!(h.screen(80, 24));
     }
 
+    /// My searches were read and name no repo: no default branch will be
+    /// read, so the board never says "not read yet" with a key that reads
+    /// nothing. Before they were read, it does.
+    #[test]
+    fn ci_board_of_an_account_with_no_repo() {
+        let mut h = asked(IconSet::Unicode);
+        let told = |h: &mut Harness, mine_sync| {
+            h.app.update(&Update::CiBoard(std::sync::Arc::new(CiBoard {
+                mine_sync,
+                ..CiBoard::default()
+            })));
+            h.screen(120, 24)
+        };
+        let waits = "not read yet · r reads the repos of your sections and of :next";
+        let screen = told(&mut h, None);
+        assert!(screen.contains(waits), "{screen}");
+        let screen = told(&mut h, Some(synced(MIN, None)));
+        assert!(!screen.contains(waits), "{screen}");
+        let none = "no repo to read yet · :landed --repo owner/name then r reads one";
+        assert!(screen.contains(none), "{screen}");
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
     /// NEX-451: a branch that turned red names the PR that landed there,
     /// where it is the only change since green; one of several, or a
     /// commit with no known PR, keeps its hash: a name reads as the cause.
@@ -28632,6 +28655,9 @@ mod next_view {
         let new = empty(Some(0), true, read());
         assert!(new.contains("Nothing waits on you"), "{new}");
         assert!(new.contains(demo), "{new}");
+        // What works at once on real data, after the demo.
+        let any = ":landed --repo owner/name shows what landed there";
+        assert!(new.contains(any), "{new}");
         for (total, complete) in [(Some(3), true), (Some(0), false), (None, true)] {
             assert!(!empty(total, complete, read()).contains(demo));
         }
@@ -49984,13 +50010,13 @@ mod unread_feeds {
     fn a_repo_not_read_has_no_history_line_and_no_heatmap() {
         let screen = activity(IconSet::Unicode, Some("astral-sh/uv"), not_read).screen(200, 50);
         assert!(
-            screen.contains("gic does not read astral-sh/uv."),
+            screen.contains("gic does not read astral-sh/uv yet · r reads it now"),
             "{screen}"
         );
         assert!(
             screen.contains(
-                "To read it, add it to [changes] repos in the config (:doctor shows where), \
-                 then start gic again."
+                "It then stays for 14 days. To keep it, add it to [changes] repos in the config \
+                 (:doctor shows where)."
             ),
             "{screen}"
         );
@@ -50002,7 +50028,7 @@ mod unread_feeds {
         })
         .screen(200, 50);
         assert!(
-            screen.contains("gic does not read denoland/deno."),
+            screen.contains("gic does not read denoland/deno yet · r reads it now"),
             "{screen}"
         );
         assert!(!screen.contains("reading history"), "{screen}");
@@ -50027,7 +50053,7 @@ mod unread_feeds {
             "{screen}"
         );
         assert!(
-            screen.contains("Check its name in [changes] repos in the config (:doctor shows"),
+            screen.contains("Check the name. If it is in [changes] repos, correct it in the"),
             "{screen}"
         );
     }
@@ -50056,14 +50082,66 @@ mod unread_feeds {
             screen.contains("gic reads the newest events of each repo first, then what landed."),
             "{screen}"
         );
-        // No repo at all: where gic takes its repos from.
-        let screen = activity(IconSet::Unicode, None, |_| {}).screen(80, 24);
-        assert!(screen.contains("No events yet."), "{screen}");
+    }
+
+    /// No repo at all, as for an account with no pull request: each feed
+    /// says so, never that a read is to come, and names the command that
+    /// works for any repo.
+    #[test]
+    fn no_repo_to_read_names_what_works_for_any_repo() {
+        let none = "No repo to read yet. gic reads the repos of your pull requests.";
+        let h = activity(IconSet::Unicode, None, |_| {});
+        insta::assert_snapshot!(h.screen(80, 24));
+        let screen = h.screen(120, 24);
+        assert!(screen.contains(none), "{screen}");
         assert!(
             screen
-                .contains("gic reads the repos of your sections, of :next and of [changes] repos."),
+                .contains("Any other repo · :activity --repo owner/name shows what happened there"),
             "{screen}"
         );
+        assert!(!screen.contains("not all synced"), "{screen}");
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('L'));
+        let feed = gic_core::landed::Feed {
+            since_ms: NOW - 24 * HOUR,
+            ..Default::default()
+        };
+        h.app.update(&Update::Landed(Box::new(feed)));
+        let screen = h.screen(120, 24);
+        assert!(screen.contains(none), "{screen}");
+        assert!(
+            screen.contains("Any other repo · :landed --repo owner/name shows what landed there"),
+            "{screen}"
+        );
+        assert!(!screen.contains("not all synced"), "{screen}");
+    }
+
+    /// `r` in a feed of a repo gic does not read asks for this repo; in
+    /// every other feed it syncs my world, as before.
+    #[test]
+    fn r_reads_the_repo_a_feed_asks_for() {
+        let sent = |mut h: Harness| {
+            commands_of(&mut h);
+            h.press(KeyCode::Char('r'));
+            let mut sent = commands_of(&mut h);
+            sent.retain(|c| matches!(c, Command::SyncEvents | Command::ReadRepo(_)));
+            sent
+        };
+        let uv = || Command::ReadRepo("astral-sh/uv".into());
+        for (asked, want) in [
+            (RepoAsked::NotRead, uv()),
+            (RepoAsked::NotFound, uv()),
+            (RepoAsked::Queued, Command::SyncEvents),
+            (RepoAsked::Read, Command::SyncEvents),
+        ] {
+            let name = Some("astral-sh/uv");
+            let a = activity(IconSet::Unicode, name, |f| f.asked = asked);
+            assert_eq!(sent(a), std::slice::from_ref(&want), "activity, {asked:?}");
+            let l = landed(IconSet::Unicode, "astral-sh/uv", |f| f.asked = asked);
+            assert_eq!(sent(l), [want], "landed, {asked:?}");
+        }
+        let every = activity(IconSet::Unicode, None, |_| {});
+        assert_eq!(sent(every), [Command::SyncEvents], "every repo");
     }
 }
 

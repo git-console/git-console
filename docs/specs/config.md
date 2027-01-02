@@ -555,8 +555,11 @@ screen also starts the first sync at once when a repo of
 after Git Console connects.
 
 A `--repo` that is not in my world shows no rows: the feed says that Git Console
-does not read it and that you can add it to `[changes] repos`. A repo
-that GitHub did not find, or that this account cannot see, says so.
+does not read it. `r` reads it now, with no config and no restart. The repo
+then stays in my world for 14 days from that read; to keep it, add it to
+`[changes] repos`. A repo that GitHub did not find, or that this account
+cannot see, says so, and `r` looks it up again. This is for the terminal only:
+a command or an agent does not add a repo to my world.
 
 The newest events show as soon as their page is stored; the rest of a
 sync can continue. The sync timestamp and ETag move only after the whole
