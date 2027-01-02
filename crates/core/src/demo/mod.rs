@@ -34,8 +34,11 @@ use world::Time;
 
 /// On every screen of the demo, in the header.
 pub const MARK: &str = "demo data";
-/// What a write key says in the demo.
+/// What a write says in the demo once its dialog is answered with `y`,
+/// and a write key that has no dialog here.
 pub const NO_WRITE: &str = "demo data: nothing is sent";
+/// The text of a write in the demo: no editor starts there.
+pub const EXAMPLE_TEXT: &str = "An example: with your account, your editor opens for this text.";
 /// What a request says that the demo's world does not hold. Some views put
 /// their own words before it ("cannot read the log: …"): it says that
 /// nothing is broken.
@@ -49,8 +52,6 @@ pub const NOT_SAVED: &str = "demo data: nothing is saved";
 /// each answer of the world.
 pub const DENIED: [&str; 2] = ["torben", "github.com/"];
 
-/// The PR whose write context the world holds.
-const DETAILED: u64 = 4812;
 /// The one query the world holds hits for.
 const QUERY: &str = "lock";
 
@@ -505,38 +506,20 @@ impl Demo {
                 updates.extend(self.next.then(|| self.next()));
                 Answer::of(updates)
             }
-            Command::Activity { filter, .. } => {
-                let default = crate::events::Filter {
-                    limit: filter.limit,
-                    ..Default::default()
-                };
-                match filter == default {
-                    true => Answer::one(Update::Activity(Box::new(crate::events::Feed {
-                        filter,
-                        ..world::activity(now, &self.scope)
-                    }))),
-                    false => Answer::not_held(Update::ActivityFailed {
-                        filter,
-                        message: not_held(),
-                    }),
-                }
-            }
-            Command::Landed { filter, .. } => {
-                let default = crate::landed::Filter {
-                    limit: filter.limit,
-                    ..Default::default()
-                };
-                match filter == default {
-                    true => Answer::one(Update::Landed(Box::new(crate::landed::Feed {
-                        filter,
-                        ..world::landed(now, &self.scope)
-                    }))),
-                    false => Answer::not_held(Update::LandedFailed {
-                        filter,
-                        message: not_held(),
-                    }),
-                }
-            }
+            Command::Activity { filter, .. } => match world::activity(now, &self.scope, &filter) {
+                Some(feed) => Answer::one(Update::Activity(Box::new(feed))),
+                None => Answer::not_held(Update::ActivityFailed {
+                    filter,
+                    message: not_held(),
+                }),
+            },
+            Command::Landed { filter, .. } => match world::landed(now, &self.scope, &filter) {
+                Some(feed) => Answer::one(Update::Landed(Box::new(feed))),
+                None => Answer::not_held(Update::LandedFailed {
+                    filter,
+                    message: not_held(),
+                }),
+            },
             Command::LandingRuns { repo, oid } | Command::PreviewCommit { repo, oid } => {
                 match world::runs(now, &repo, &oid) {
                     Some(runs) => Answer::one(Update::LandingRuns(Arc::new(runs))),
@@ -634,12 +617,17 @@ impl Demo {
                 }),
             },
             Command::Xray { id, .. } => match changed(&id).and_then(|n| changes::xray(now, n)) {
-                Some(stored) => Answer::one(Update::Xray {
-                    id,
-                    stored: Arc::new(stored),
-                    reading: false,
-                    files_of: None,
-                }),
+                // With the PR, as the session opens it: its threads are
+                // the PR's (`T` on a row of the queue opens no PR view).
+                Some(stored) => Answer::of(vec![
+                    Update::Xray {
+                        id: id.clone(),
+                        stored: Arc::new(stored),
+                        reading: false,
+                        files_of: None,
+                    },
+                    Update::Pr(Box::new(world::pr_view(now, id.number))),
+                ]),
                 None => Answer::not_held(Update::XrayFailed {
                     id,
                     oid: None,
@@ -674,12 +662,26 @@ impl Demo {
                 seq,
                 found: Ok(Arc::new(crate::diff::find::search(&rows, &threads, &query))),
             }),
-            Command::Prepare { target, kind } if detailed(&target.pr) => {
-                Answer::one(Update::Prepared {
-                    target,
-                    kind,
-                    context: Box::new(world::context()),
-                })
+            // The dialog of a write is the real one, so it can be learnt
+            // here; what GitHub refuses is refused before it asks. Its
+            // `y` sends nothing: the front-end stops there, and so does
+            // `Write` below.
+            Command::Prepare { target, kind } if world::holds_id(&target.pr) => {
+                let context = world::context(now, target.pr.number);
+                match crate::review::refusal(kind, &context) {
+                    None => Answer::one(Update::Prepared {
+                        target,
+                        kind,
+                        context: Box::new(context),
+                    }),
+                    Some(message) => Answer::one(Update::WriteFailed {
+                        target,
+                        kind,
+                        message,
+                        unknown: false,
+                        refresh_failed: None,
+                    }),
+                }
             }
 
             // ---- issues ----
@@ -928,10 +930,6 @@ impl Demo {
 /// Whole seconds, as a host's times are.
 fn second(ms: i64) -> i64 {
     ms.div_euclid(1_000) * 1_000
-}
-
-fn detailed(id: &PrId) -> bool {
-    id.number == DETAILED && world::holds_id(id)
 }
 
 /// The number of a PR of the world: what `changes` is asked by.

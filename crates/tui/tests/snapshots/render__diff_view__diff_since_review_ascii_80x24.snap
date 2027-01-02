@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
 " gic · #4812 > diff                                               synced 2m ago "
-" org/api-gateway#4812 · since your review (e1e28e4..3f7d57f, 2 commits) · 1 file"
+" org/api-gateway#4812 · since your review (e1e28e4..3f7d57f, 2 commits) · 1 fil~"
 "- M src/session.rs  +2 -1 · 1 thread · file 1/1 --------------------------------"
 "       ~ 82 unchanged lines · lines 83-85 · impl Session {                      "
 "| 83 83           let token = cache.get();                                      "

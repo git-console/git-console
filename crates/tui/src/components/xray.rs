@@ -1320,6 +1320,7 @@ impl XrayView {
     fn diff(&self) -> super::diff::DiffView {
         super::diff::DiffView::new(self.pr.clone(), &self.threads, self.code.clone())
             .with_node_id(self.node_id.clone())
+            .with_viewer(self.me.as_deref())
     }
 
     fn enter(&mut self) -> Action {
