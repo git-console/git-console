@@ -49,6 +49,9 @@ brew install git-console/tap/git-console
 # macOS and Linux, without it
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/git-console/git-console/releases/latest/download/git-console-installer.sh | sh
 
+# macOS and Linux, with mise
+mise use -g github:git-console/git-console
+
 # Windows
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/git-console/git-console/releases/latest/download/git-console-installer.ps1 | iex"
 ```
@@ -91,8 +94,13 @@ gh attestation verify <archive> --repo git-console/git-console \
 
 `gh release verify-asset <tag> <file> --repo git-console/git-console`
 checks any file of a release, the installers too. The shell installer and
-Homebrew check the archive's checksum themselves; the PowerShell installer
-does not, and relies on HTTPS.
+Homebrew check the archive's checksum themselves, and mise checks the
+provenance too; the PowerShell installer does neither, and relies on HTTPS.
+
+**What the shell installer changes.** It puts `gic` in `~/.cargo/bin`, also
+without Rust, and adds that folder to your PATH in `.profile`, `.bashrc`,
+`.zshrc` and fish's `conf.d`. To keep those files as they are, end the
+command with `| INSTALLER_NO_MODIFY_PATH=1 sh`.
 
 **Shell completion.** Homebrew installs it. Else `gic completions zsh`
 (or bash, fish, powershell, elvish) prints the script, and
@@ -133,12 +141,13 @@ the PR and where each thread was written.
 
 <img alt="The :next queue in lanes with a reason per PR, then one PR, then its versions in the x-ray" src="docs/demo/media/next-dark.gif" width="900">
 
-## Review without the browser
+## Review in the terminal
 
 The diff shows word changes and syntax colour, and each review thread
 under its line. `n` and `N` go to the open threads. From 160 columns the
 diff is side by side. You can approve, comment, reply, resolve, merge
 and re-run. Git Console shows each write and sends it only after you confirm.
+A new comment on a line you write on GitHub: `o` opens the PR's files there.
 
 <img alt="A PR's diff with threads under their lines, then the approve dialog that shows what will be sent" src="docs/demo/media/review-dark.gif" width="900">
 
