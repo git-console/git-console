@@ -148,6 +148,11 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
             "search_basic",
             crate::search::basic_query(NO_STACKS.search),
         ),
+        (
+            All,
+            "search_named",
+            crate::search::with_repos(NO_STACKS.search, &[("cli/cli".into(), true)]),
+        ),
         (Cloud, "search_by_ids", WITH_STACKS.by_ids.into()),
         (Server, "search_by_ids", NO_STACKS.by_ids.into()),
         (Cloud, "detail", WITH_STACKS.detail.into()),

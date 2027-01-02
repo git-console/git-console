@@ -391,6 +391,132 @@ pub fn advanced(query: &str) -> String {
     out.join(" ")
 }
 
+/// A `repo:owner/name` that a query names, outside quotes.
+#[derive(Debug, PartialEq, Eq)]
+struct RepoTerm<'a> {
+    name: &'a str,
+    /// Where the name starts in the query.
+    at: usize,
+    /// `-repo:` or `NOT repo:`.
+    excluded: bool,
+}
+
+fn repo_terms(query: &str) -> Vec<RepoTerm<'_>> {
+    let mut terms = Vec::new();
+    let (mut quoted, mut before, mut word) = (false, ' ', 0);
+    let mut last = "";
+    for (i, c) in query.char_indices() {
+        if !quoted && (before.is_whitespace() || before == '(') && !c.is_whitespace() {
+            last = query[word..i].trim();
+            word = i;
+            let term = query[i..].strip_prefix('-');
+            let rest = term.unwrap_or(&query[i..]);
+            if rest
+                .get(..5)
+                .is_some_and(|q| q.eq_ignore_ascii_case("repo:"))
+            {
+                let value = rest[5..].trim_start_matches('"');
+                let end = value.find(|c: char| c.is_whitespace() || matches!(c, ')' | '"'));
+                let name = &value[..end.unwrap_or(value.len())];
+                if crate::files::checked_name(name).is_ok() {
+                    terms.push(RepoTerm {
+                        name,
+                        at: query.len() - value.len(),
+                        excluded: term.is_some() || last == "NOT",
+                    });
+                }
+            }
+        }
+        quoted ^= c == '"';
+        before = c;
+    }
+    terms
+}
+
+/// The most repos of a query that one search asks for beside its rows.
+const MAX_NAMED: usize = 50;
+
+/// The repos a query names, each once, with whether it asks for their rows
+/// (and not only for rows outside them).
+pub(crate) fn repos_named(query: &str) -> Vec<(String, bool)> {
+    let mut named: Vec<(String, bool)> = Vec::new();
+    for t in repo_terms(query) {
+        match named
+            .iter_mut()
+            .find(|(n, _)| n.eq_ignore_ascii_case(t.name))
+        {
+            Some((_, wanted)) => *wanted |= !t.excluded,
+            None => named.push((t.name.to_owned(), !t.excluded)),
+        }
+    }
+    named.truncate(MAX_NAMED);
+    named
+}
+
+/// `query` with each repo name that `now` knows a newer one for.
+pub(crate) fn renamed(query: &str, now: impl Fn(&str) -> Option<String>) -> String {
+    let (mut out, mut from) = (String::with_capacity(query.len()), 0);
+    for t in repo_terms(query) {
+        if let Some(name) = now(t.name) {
+            out.push_str(&query[from..t.at]);
+            out.push_str(&name);
+            from = t.at + t.name.len();
+        }
+    }
+    out.push_str(&query[from..]);
+    out
+}
+
+/// A search document that also asks for the repos its query names (#54).
+/// GitHub's search follows no rename: for an old name it gives 0 rows and
+/// no error, as it does for a repo that does not exist. `repository`
+/// follows one, and says when there is none. In the same request: 1 point
+/// as before, and no time that we could measure (8 runs each, 2027-01-02).
+pub fn with_repos(document: &str, names: &[(String, bool)]) -> String {
+    let mut ask = String::from("{\n");
+    for (i, (name, _)) in names.iter().enumerate() {
+        if let Some((owner, name)) = name.split_once('/') {
+            ask.push_str(&format!(
+                "  {NAMED}{i}: repository(owner: \"{owner}\", name: \"{name}\") {{ nameWithOwner }}\n"
+            ));
+        }
+    }
+    document.replacen("{\n", &ask, 1)
+}
+
+/// The alias of each repo that `with_repos` asks for, before its number.
+pub(crate) const NAMED: &str = "named";
+
+/// A search page and the repos its query names, by alias.
+#[derive(Debug, Deserialize)]
+pub(crate) struct WithRepos<T> {
+    #[serde(flatten)]
+    pub page: T,
+    #[serde(flatten)]
+    named: std::collections::HashMap<String, serde_json::Value>,
+}
+
+impl<T> WithRepos<T> {
+    /// The name now of the `i`th repo.
+    pub fn name(&self, i: usize) -> Option<&str> {
+        self.named
+            .get(&format!("{NAMED}{i}"))?
+            .get("nameWithOwner")?
+            .as_str()
+    }
+}
+
+/// How many rows a search found in all.
+pub(crate) trait Found {
+    fn found(&self) -> u64;
+}
+
+impl Found for SearchData {
+    fn found(&self) -> u64 {
+        self.search.issue_count
+    }
+}
+
 /// The words of a query outside parentheses and quotes. A part in
 /// parentheses, or with a quoted value, is one word.
 fn top_words(query: &str) -> Vec<&str> {
@@ -785,6 +911,28 @@ pub(crate) fn rollup_state(state: Option<&str>) -> (Option<CiState>, bool) {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    /// #54: the repos a query names, wherever they stand, and their new
+    /// names in their place. What is in quotes is text.
+    #[test]
+    fn the_repos_of_a_query_are_found_and_renamed() {
+        let query = "is:pr (repo:a/b OR REPO:\"c/d\") -repo:e/f NOT repo:g/h repo:A/B \
+                     \"see repo:x/y\" label:repo:x/y repo:bad repo:a/b/c xrepo:x/y";
+        let named: Vec<_> = super::repos_named(query);
+        let named: Vec<(&str, bool)> = named.iter().map(|(n, w)| (n.as_str(), *w)).collect();
+        let want = [("a/b", true), ("c/d", true), ("e/f", false), ("g/h", false)];
+        assert_eq!(named, want);
+        let new = super::renamed(query, |n| {
+            (!n.eq_ignore_ascii_case("g/h"))
+                .then(|| format!("new/{}", n.to_lowercase().replace('/', "-")))
+        });
+        assert_eq!(
+            new,
+            "is:pr (repo:new/a-b OR REPO:\"new/c-d\") -repo:new/e-f NOT repo:g/h repo:new/a-b \
+             \"see repo:x/y\" label:repo:x/y repo:bad repo:a/b/c xrepo:x/y"
+        );
+        assert_eq!(super::renamed("is:pr", |_| Some("x/y".into())), "is:pr");
+    }
+
     use std::sync::{Arc, Mutex};
     use tracing::{Event, Metadata, Subscriber, field::Visit, span};
 
