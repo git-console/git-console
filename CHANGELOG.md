@@ -6,6 +6,10 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Changed
+- `o` in the diff opens GitHub at the line on screen, not at the top of the
+  page. `y` there also copies a link to that line.
+
 ## 0.1.1 - 2027-01-02
 
 A section that names several repos is no longer empty. A list that was never
