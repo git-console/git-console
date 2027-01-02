@@ -390,6 +390,18 @@ fn sync_helps(u: &gic_core::next::Unknown, never: usize, old: usize, failed: usi
         || failed > 0
 }
 
+/// The error of a list that GitHub was never read for: an empty list with
+/// exit 0 would say that nothing is there (`gic sync` reads the sections,
+/// not the queue, so `gic next` after it printed no rows). `sync`: the
+/// last try, when there was one.
+pub(crate) fn never_read(what: &str, sync: Option<&gic_core::cache::SyncStatus>) -> Error {
+    let failed = sync
+        .and_then(|s| s.last_error.as_ref())
+        .map(|e| format!("; the last try failed: {}", e.code))
+        .unwrap_or_default();
+    Error::not_cached(format!("{what}: not read from GitHub yet{failed}"))
+}
+
 /// The PRs that wait on me (NEX-64), others first; with `limit`, only
 /// the first rows (NEX-230: an MCP result must stay small).
 pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result<String> {
@@ -434,6 +446,14 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
                 .map(Item::Issue),
         )
         .collect();
+    let searches = || {
+        let prs = q.sources.iter().map(|(_, s)| s.as_ref());
+        prs.chain(q.issue_sources.iter().map(|(_, s)| s.as_ref()))
+    };
+    if items.is_empty() && searches().all(|s| s.is_none_or(|s| s.last_synced_at_ms.is_none())) {
+        let tried = searches().flatten().find(|s| s.last_error.is_some());
+        return Err(never_read("what waits on you", tried));
+    }
     let shown = limit.unwrap_or(usize::MAX).min(items.len());
     // The TUI's snoozes (NEX-120): read, never changed here. A file that
     // cannot be read counts as none: every PR shows as awake, and the
@@ -1914,6 +1934,10 @@ pub async fn pr_list(
     let shown = opts.limit.unwrap_or(usize::MAX).min(matching.len());
     let rows = &matching[..shown];
     let synced = view.sync.as_ref().and_then(|s| s.last_synced_at_ms);
+    if view.prs.is_empty() && synced.is_none() {
+        let what = format!("the section {}", clean(&of.title));
+        return Err(never_read(&what, view.sync.as_ref()));
+    }
     if out == OutputMode::Human {
         let mut lines: Vec<String> = rows
             .iter()
