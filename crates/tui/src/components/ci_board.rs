@@ -1162,7 +1162,7 @@ impl CiBoardView {
                     ),
                     Part::Queue => ("  MERGE QUEUE", READ, !b.queue.is_empty()),
                 };
-                let mut spans = vec![Span::styled(name, t.faint)];
+                let mut spans = vec![Span::styled(name, t.head())];
                 // A branch has no author and no label: a people or a label
                 // term never hides a red one (founder, 2026-11-24).
                 let people = match part {

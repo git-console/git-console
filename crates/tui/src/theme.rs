@@ -397,8 +397,8 @@ pub struct Theme {
     /// Labels and metadata: repo, number, author, age. At least 4.5:1 on
     /// the background and on the selection, where the tones are known.
     pub muted: Style,
-    /// The least important text: column heads, group names, the
-    /// separators between hints. At least 3:1.
+    /// The least important text: column heads, the separators between
+    /// hints. At least 3:1. A group's name takes [`Theme::head`].
     pub faint: Style,
     /// Separators and borders.
     pub rule: Style,
@@ -497,6 +497,13 @@ const MUTED_CONTRAST: f64 = 4.6;
 const FAINT_CONTRAST: f64 = 3.1;
 
 impl Theme {
+    /// A section's or a group's name: `WAITING ON ME`, `CHECKS`, a day's
+    /// head. It says what the rows under it are, so it is read, not only
+    /// seen: at least 4.5:1, as `muted` (#29). Column heads stay `faint`.
+    pub fn head(&self) -> Style {
+        self.muted
+    }
+
     /// `color: false` when `NO_COLOR` is set; glyphs still tell every state.
     pub fn new(set: IconSet, color: bool) -> Self {
         let mut theme = Self {
@@ -1240,7 +1247,7 @@ mod tests {
                 !t.selected.add_modifier.contains(Modifier::REVERSED),
                 "{name}"
             );
-            for (role, target) in [(t.muted, 4.5), (t.faint, 3.0)] {
+            for (role, target) in [(t.muted, 4.5), (t.head(), 4.5), (t.faint, 3.0)] {
                 let c = rgb_of(role, false);
                 for under in [bg, selection] {
                     assert!(contrast(c, under) >= target, "{name}: {c:?} on {under:?}");

@@ -3680,7 +3680,7 @@ impl Component for LandedView {
                         " ".repeat(LEAD),
                         super::feed::day(*d, ctx.now_ms, &self.tz)
                     ),
-                    t.faint,
+                    t.head(),
                 ),
                 Row::Release(repo, tag) => self.release_head(feed, *repo, *tag, ctx, cols),
                 Row::Commit(i) if at == self.list.at() => {

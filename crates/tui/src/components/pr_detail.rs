@@ -1273,9 +1273,9 @@ impl PrDetailView {
             return Vec::new();
         };
         let short: String = mine.commit_oid.chars().take(7).collect();
-        // A section head in faint capitals, as the others (NEX-259).
+        // A section head in muted capitals, as the others (NEX-259).
         let mut out = vec![Line::from(vec![
-            Span::styled(" SINCE YOUR REVIEW ", t.faint),
+            Span::styled(" SINCE YOUR REVIEW ", t.head()),
             Span::styled(
                 format!("({}, on {short})", ago(ctx.now_ms, mine.submitted_at_ms)),
                 t.muted,
@@ -1739,8 +1739,8 @@ impl PrDetailView {
                 head.push(Line::raw(""));
             }
             Some(_) => {
-                // Section heads in faint capitals (NEX-259, founder 2026-11-02).
-                let mut title = vec![Span::styled(" DESCRIPTION", t.faint)];
+                // Section heads in muted capitals (NEX-259, founder 2026-11-02).
+                let mut title = vec![Span::styled(" DESCRIPTION", t.head())];
                 if let Some(tasks) = self.doc.as_ref().and_then(|d| d.tasks) {
                     title.push(Span::raw(format!(
                         " · {} of {} tasks done",
@@ -2137,13 +2137,13 @@ impl PrDetailView {
         let t = ctx.theme;
         let Some(c) = &d.conversation else {
             let line = Line::from(vec![
-                Span::styled(" CONVERSATION ", t.faint),
+                Span::styled(" CONVERSATION ", t.head()),
                 Span::styled("not read yet", t.muted),
             ]);
             return wrap_line(&line, cols);
         };
         let head = Line::from(vec![
-            Span::styled(" CONVERSATION ", t.faint),
+            Span::styled(" CONVERSATION ", t.head()),
             Span::raw(count(c.total as usize, "comment")),
         ]);
         let mut out = wrap_line(&head, cols);
@@ -3195,14 +3195,14 @@ impl PrDetailView {
         let hung = |l: Line<'static>| hang(l, cols);
         if shown.is_empty() && d.requested_reviewers.is_empty() {
             let mut out = vec![Line::from(vec![
-                Span::styled(" REVIEWS ", t.faint),
+                Span::styled(" REVIEWS ", t.head()),
                 Span::raw("none"),
             ])];
             out.extend(requested_cut);
             out.extend(opinions_cut);
             return out.into_iter().flat_map(hung).collect();
         }
-        let mut out = hung(Line::styled(" REVIEWS", t.faint));
+        let mut out = hung(Line::styled(" REVIEWS", t.head()));
         // Each row: who, what, when; as wide as the widest of each.
         let rows: Vec<ReviewRow> = shown
             .iter()
@@ -3310,7 +3310,7 @@ impl PrDetailView {
         let waiting = waits.iter().filter(|w| **w == Some(true)).count();
         let unknown = waits.iter().filter(|w| w.is_none()).count();
         let mut spans = vec![
-            Span::styled(" THREADS ", t.faint),
+            Span::styled(" THREADS ", t.head()),
             Span::raw(format!("{open} open")),
         ];
         if open > 0 {

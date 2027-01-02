@@ -73,8 +73,8 @@ Views take every style from a role in `Theme`, never a literal colour.
 | --- | --- | --- |
 | body | values, row titles, code | the terminal's own |
 | title | a view's title, the title of a pane that has the keys: body in bold | the terminal's own |
-| muted | labels, repo, number, author, age | 4.5:1 |
-| faint | group names, column heads, hints' separators, bots and unknown authors | 3:1 |
+| muted | group names (`Theme::head`), labels, repo, number, author, age | 4.5:1 |
+| faint | column heads, hints' separators, bots and unknown authors | 3:1 |
 | rule | separators and borders | none (decoration) |
 | surface | chips, panels | none |
 | selection | the selected row | body, muted on it: 4.5:1; faint 3:1 |
@@ -1131,7 +1131,7 @@ is the form for a column or a cut line; wide is the form for text.
   list, #643; under it `cancelled` is a tag, as its glyph is also "no
   runs"), time, repo, PR, title, author, release, short ID (from
   160) and size under faint column heads; a bot that wrote the PR as
-  in the PR list; day heads faint; tags (`new`, `retry`, `force push`,
+  in the PR list; day heads muted; tags (`new`, `retry`, `force push`,
   `reverts`, `reverted`) in their own tone after the title, which gives way so the
   tags stay; a change without a PR has no size (`-`), not an unknown one
   (`?`). The size is the merged PR's, as the landed sync reads it
@@ -1347,8 +1347,9 @@ is the form for a column or a cut line; wide is the form for text.
     landing` (`2d 3h` from a day), from a GitHub Release's publish time
     only; never for a tag, and never for a release published before the
     change landed (one cut on another line).
-- Section and group heads in faint capitals everywhere (NEX-259, founder
-  2026-11-02): the PR view's DESCRIPTION, CHECKS, REVIEWS, THREADS,
+- Section and group heads in muted capitals everywhere (NEX-259, founder
+  2026-11-02; muted since #29, founder 2027-01-02: 3:1 was too weak for a
+  name that says what the rows are): the PR view's DESCRIPTION, CHECKS, REVIEWS, THREADS,
   CONVERSATION and SINCE YOUR REVIEW (NEX-286; their counts or details
   after them; a key that leads on ends the line when it has room: `C
   opens the log` after a failed check, `D its diff` after SINCE YOUR
@@ -1356,7 +1357,7 @@ is the form for a column or a cut line; wide is the form for text.
   picker's field groups (AUTHOR KIND, REPO; the terms it adds stay as
   typed, `author-kind:bot`). Keys that mean one thing per view stay so
   (`m`, `p`, `l`): the hints and `?` say what they do.
-- Doctor's sections (PATHS, ACCOUNTS) are faint capitals, as the
+- Doctor's sections (PATHS, ACCOUNTS) are muted capitals, as the
   other views' heads (NEX-259); the report `y` copies keeps its text.
   The x-ray shows the `›` cursor on its chosen row. An empty `:next`
   tab, the overlap map and search name what helps (`z`, `tab`, `r`,
@@ -1410,7 +1411,7 @@ is the form for a column or a cut line; wide is the form for text.
   make no check gone.
 - The CI view and the CI board (NEX-259, part 1) take the list's look:
   the `›` cursor in the accent on the chosen row; Git Console's own group heads
-  in faint capitals (`COMMIT STATUSES`, `OTHER CHECKS`, `MY PRS`,
+  in muted capitals (`COMMIT STATUSES`, `OTHER CHECKS`, `MY PRS`,
   `DEFAULT BRANCHES`, `MERGE QUEUE`), a workflow's name faint as GitHub
   has it; in the CI view faint column heads (NAME, STATE, TIME, AGAINST
   THE MEDIAN from 110 columns when a check has one, WHEN, EVENT when it
@@ -1423,7 +1424,7 @@ is the form for a column or a cut line; wide is the form for text.
 - Activity, search and overlap (NEX-259, part 2) take the list's look
   too: the `›` cursor in the accent on the chosen row (activity's new
   mark comes after it); activity's faint column heads (TIME, REPO,
-  KIND, REF, WHO, COMMITS, PR, TITLE, SIZE) and faint day heads, as landed;
+  KIND, REF, WHO, COMMITS, PR, TITLE, SIZE) and muted day heads, as landed;
   TITLE (NEX-339, founder 2026-11-10) is the PR's stored title, from
   100 columns when some row has one, and when it has `TITLE_MIN` cells
   (#643). A PR whose title Git Console did not store says `title not
@@ -1487,7 +1488,7 @@ is the form for a column or a cut line; wide is the form for text.
   muted `· counts in the last 7 days` (`since you looked` for that
   window), then in warn `· history not whole` while a repo's history
   starts after the window's start, and `· of the newest 2000 events`
-  when the feed holds fewer rows than match. By PR has faint day heads
+  when the feed holds fewer rows than match. By PR has muted day heads
   by each PR's newest event and faint column heads REPO, PR, TITLE,
   WHAT HAPPENED and SIZE. A row: the `›` cursor, the new mark when an
   event of it is new, the repo, `#14437`, the stored title (`title not
@@ -1531,7 +1532,7 @@ is the form for a column or a cut line; wide is the form for text.
   to #4812`. A head GitHub collected says `the old head is gone from
   GitHub (collected after a force push)` in alert, with no `r tries
   again`: a read again finds nothing.
-  Overlap's NOT KNOWN head is faint capitals with its count; a failed
+  Overlap's NOT KNOWN head is muted capitals with its count; a failed
   read while the map stays is in warn. Landed says passing,
   failing and not known; its `ci:` filter keeps its values
   (`ci:pass`), which are grammar.
@@ -1726,7 +1727,7 @@ is the form for a column or a cut line; wide is the form for text.
     The write confirmation names the head (ADR 0019), and `T` lists the
     commits.
 - The PR view's Checked block (#672, doc 68 bet 3) is in the fold (`b`,
-  NEX-449), after the other facts: the faint head `CHECKED ON <head>`, then Review (one row
+  NEX-449), after the other facts: the muted head `CHECKED ON <head>`, then Review (one row
   per reviewer: who, state, the commit (`head`, or a short ID in the
   notable tone) and what came since, `no write access` for an account
   GitHub does not count; then who approved the head, people apart from
@@ -1852,7 +1853,7 @@ is the form for a column or a cut line; wide is the form for text.
   RETURNED TO YOU (review threads wait on your reply, NEX-343, or a
   comment asks you since your last word, NEX-372),
   WORKING (a draft that nothing else blocks: founder, 2026-11-01),
-  MERGING (in the merge queue), READY TO MERGE. A lane's head is faint
+  MERGING (in the merge queue), READY TO MERGE. A lane's head is muted
   capitals with its count (the accent for WAITING ON ME); a lane with
   no row folds. Within a lane, core's order (`next::derive`, NEX-341):
   in YOUR MOVE failed CI and changes requested come before a blocker
@@ -2806,7 +2807,7 @@ is the form for a column or a cut line; wide is the form for text.
   2026-11-02). A list's chosen row has the `›` cursor in the accent.
 - The `?` help (NEX-257): the view's keys by purpose (navigate, act,
   view, go to, as the header's grid), then the keys that work
-  everywhere, then the symbols; heads in faint capitals. It flows into
+  everywhere, then the symbols; heads in muted capitals. It flows into
   columns of 58 cells, up to three, when every line fits at once
   (k9s), a section never split; else one column that scrolls. A line
   wider than its column ends in an ellipsis. Esc clears typed text
@@ -2815,7 +2816,7 @@ is the form for a column or a cut line; wide is the form for text.
   mockup 3): a box up to 80 columns wide, centred, one row under the
   top of the view; the line is its first row and the list follows, so
   the line never moves while the list grows or shrinks. Section heads
-  in faint capitals; an action's key at the box's right edge, so the
+  in muted capitals; an action's key at the box's right edge, so the
   palette teaches the keys; the chosen row has the cursor glyph on the
   selection. A help the row cuts shows whole under a rule. GO TO lists
   the places first, in one order, each with what its view holds and how

@@ -246,7 +246,7 @@ fn with_theme(report: &str, t: &Theme) -> String {
 }
 
 /// One line of the report as rows: the version line in the title style,
-/// a section head in faint capitals as in the other views (NEX-259; the
+/// a section head in muted capitals as in the other views (NEX-259; the
 /// copied report keeps its text), a check's status word in its colour, a
 /// hint dim. Rows after the first start under the text they continue.
 fn styled_rows(line: &str, room: usize, t: &Theme) -> Vec<Line<'static>> {
@@ -258,7 +258,7 @@ fn styled_rows(line: &str, room: usize, t: &Theme) -> Vec<Line<'static>> {
     };
     let rows = grammar::wrap_help_line(&text, room.saturating_sub(1).max(1), width);
     let (lead, style): (Option<(usize, Style)>, Style) = if head {
-        (None, t.faint)
+        (None, t.head())
     } else if !line.starts_with(' ') {
         (None, t.body)
     } else if line.starts_with("        hint: ") {

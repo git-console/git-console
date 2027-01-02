@@ -1497,7 +1497,7 @@ impl IssueView {
         let t = ctx.theme;
         let Some(page) = self.page.as_ref() else {
             return vec![
-                Line::styled(" DESCRIPTION", t.faint),
+                Line::styled(" DESCRIPTION", t.head()),
                 Line::styled(
                     super::form::waiting_part(&self.wait, "the description", ctx),
                     t.muted,
@@ -1507,12 +1507,12 @@ impl IssueView {
         };
         if page.doc.lines.is_empty() {
             return vec![
-                Line::styled(" DESCRIPTION", t.faint),
+                Line::styled(" DESCRIPTION", t.head()),
                 Line::styled(" No description.", t.muted),
                 Line::raw(""),
             ];
         }
-        let mut head = vec![Span::styled(" DESCRIPTION", t.faint)];
+        let mut head = vec![Span::styled(" DESCRIPTION", t.head())];
         if let Some(tasks) = page.doc.tasks {
             head.push(Span::raw(format!(
                 " · {} of {} tasks done",
@@ -1570,7 +1570,7 @@ impl IssueView {
             };
             out.extend(wrap_line(
                 &Line::from(vec![
-                    Span::styled(" CONVERSATION ", t.faint),
+                    Span::styled(" CONVERSATION ", t.head()),
                     Span::styled(words, t.muted),
                 ]),
                 cols,
@@ -1584,7 +1584,7 @@ impl IssueView {
             .filter(|c| self.is_new(c.created_at_ms, c.author_login.as_deref()))
             .count();
         let mut head = vec![
-            Span::styled(" CONVERSATION ", t.faint),
+            Span::styled(" CONVERSATION ", t.head()),
             Span::raw(super::status::count(
                 d.comments_total,
                 "comment",

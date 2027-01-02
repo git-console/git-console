@@ -50,7 +50,7 @@ pub fn block(
         Some(h) => format!(" CHECKED ON {}", short(h)),
         None => " CHECKED ON THE HEAD".to_owned(),
     };
-    out.push(Line::styled(title, t.faint));
+    out.push(Line::styled(title, t.head()));
     let c = match head {
         Some(_) if checked.head.as_deref() == head => checked,
         Some(_) if checked.head.is_some() => return with_none(out, Why::OldRead, t),

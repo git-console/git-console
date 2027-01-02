@@ -8510,7 +8510,7 @@ mod since_review {
             .expect("the head");
         let fg = |x: u16| buf[(x, y)].fg;
         for i in 0..head.len() as u16 {
-            assert_eq!(fg(x + i), t.faint.fg.unwrap(), "the head");
+            assert_eq!(fg(x + i), t.head().fg.unwrap(), "the head");
         }
         let detail = x + head.len() as u16 + 1;
         assert_eq!(buf[(detail, y)].symbol(), "(");
@@ -41797,6 +41797,26 @@ mod list_slice {
                     .contains(text)
             })
             .unwrap_or_else(|| panic!("no row with {text:?}"))
+    }
+
+    /// #29: a group's name says what the rows under it are, so it is as
+    /// easy to read as their details: a lane's head in the queue.
+    /// Column heads stay one step weaker.
+    #[test]
+    fn group_names_read_better_than_column_heads() {
+        let t = toned();
+        assert_ne!(t.head().fg, t.faint.fg);
+        let tone = |screen: &Buffer, text: &str| {
+            let y = row_of(screen, text);
+            screen[(at(screen, y, text), y)].fg
+        };
+        let mut queue = crate::in_theme(t, || crate::next_view::opened(IconSet::Unicode));
+        crate::next_view::answered(&mut queue, crate::next_view::shown(), false, None);
+        let queue = draw(&queue, 120, 30);
+        for name in ["WAITING ON ME", "YOUR MOVE"] {
+            assert_eq!(tone(&queue, name), t.head().fg.unwrap(), "{name}");
+        }
+        assert_eq!(tone(&queue, "WHY IT IS HERE"), t.faint.fg.unwrap());
     }
 
     /// The title is the strongest text; repo, number, author and age are

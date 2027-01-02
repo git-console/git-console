@@ -2375,7 +2375,7 @@ impl NextView {
             t.muted
         };
         let mut spans = vec![
-            Span::styled(format!("  {}", lane_name(lane)), t.faint),
+            Span::styled(format!("  {}", lane_name(lane)), t.head()),
             Span::styled(format!("  {n}"), count),
         ];
         if let Some(at) =

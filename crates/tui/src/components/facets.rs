@@ -191,10 +191,10 @@ impl Picker {
             .enumerate()
         {
             if field != last {
-                // A group head in faint capitals (NEX-259, founder
+                // A group head in muted capitals (NEX-259, founder
                 // 2026-11-02); the term it adds stays as typed.
                 let head = field.replace('-', " ").to_uppercase();
-                lines.push((Line::styled(format!(" {head}"), theme.faint), None));
+                lines.push((Line::styled(format!(" {head}"), theme.head()), None));
                 last = field;
             }
             if !near.contains(&i) {

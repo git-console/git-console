@@ -2843,10 +2843,10 @@ impl Component for ActivityView {
         let lines: Vec<Line> = window
             .map(|at| (at, &self.rows[at]))
             .map(|(at, row)| match row {
-                // A group name: faint, as landed's day heads.
+                // A group name, as landed's day heads.
                 Row::Day(d) => Line::styled(
                     format!(" {}", super::feed::day(*d, ctx.now_ms, &self.tz)),
-                    t.faint,
+                    t.head(),
                 ),
                 Row::Event(i) if at == self.list.at() => {
                     ctx.select_row(body, at - top);
