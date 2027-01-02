@@ -1952,6 +1952,30 @@ impl Cache {
             .await
     }
 
+    /// A merged PR that Landed does not hold, as the read of its first
+    /// release asks for it (#42). `None`: Landed holds it, it did not
+    /// merge, or its merge commit or time is not known.
+    pub async fn first_release_target(
+        &self,
+        id: PrId,
+    ) -> Result<Option<crate::first_release::Target>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| read::first_release_target(conn, &host, &id))
+            .await
+    }
+
+    /// The first release of a merged PR (#42). See
+    /// [`write::record_first_release`].
+    pub async fn record_first_release(
+        &self,
+        id: PrId,
+        merge_oid: String,
+        first: crate::first_release::FirstRelease,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_first_release(conn, &id, &merge_oid, &first))
+            .await
+    }
+
     /// A PR's base drift read (NEX-387). See [`write::record_drift`].
     pub async fn record_drift(&self, id: PrId, facts: crate::drift::Facts) -> Result<bool> {
         self.call(move |conn| write::record_drift(conn, &id, &facts))

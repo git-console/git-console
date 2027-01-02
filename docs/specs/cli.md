@@ -1295,6 +1295,18 @@ and `skills/gic/SKILL.md` teaches agents to use them.
   merge, as DORA's lead time does. A closed PR that a push landed
   (pytorch/pytorch, curl/curl) has `merged` `none`, and `ci_on_base` and
   `release` as a merged one, with no wait: there is no merge to count from.
+  Landed holds 30 days of your repos. For a merged PR that it does not
+  hold, `--sync` asks GitHub for the releases after the merge and which of
+  them hold the merge commit (`first_release`): mostly 3 to 4 requests,
+  and the command then takes 3 to 9 s. The stage then says `done` with the
+  release, `none` when no release holds it yet, or `no_releases`. It stays
+  `unknown` (`not_landed`, or `not_synced` in a repo that is not synced)
+  when that answer is not complete: no release among the first 100 after
+  the merge, more than 500 releases since, or a merge into another branch
+  that no release holds. A release is final; each
+  other answer is asked again after 15 minutes. `ci_on_base` stays unknown,
+  and `reverted_by_unknown` is `true`: Git Console does not look for a
+  later revert of it.
   The stages come from the stored detail (`read_at_ms`); the detail
   read asks for them at no extra cost.
   `drift` says what landed on the PR's base branch since its

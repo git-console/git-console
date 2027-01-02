@@ -971,6 +971,23 @@ impl Provider for GitHub {
         landed::tags(&self.client, repo_node_id, from_ms, moved).await
     }
 
+    async fn releases_from(
+        &self,
+        repo_node_id: &str,
+        from_ms: i64,
+    ) -> Result<gic_core::landed::TagList> {
+        landed::releases_from(&self.client, repo_node_id, from_ms).await
+    }
+
+    async fn holders(
+        &self,
+        repo_node_id: &str,
+        oid: &str,
+        tags: &[String],
+    ) -> Result<gic_core::first_release::Holders> {
+        landed::holders(&self.client, repo_node_id, oid, tags).await
+    }
+
     async fn branch_points(
         &self,
         repo_node_id: &str,

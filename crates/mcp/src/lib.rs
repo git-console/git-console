@@ -371,7 +371,7 @@ const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "pr_status",
         title: "Why a PR waits",
-        description: "Whether a pull request can merge, and what blocks it, in the order to act on.",
+        description: "Whether a pull request can merge, and what blocks it, in order. If merged: its first release.",
         command: &["pr", "status"],
         params: &[PR, SYNC],
         records: &["pr status"],

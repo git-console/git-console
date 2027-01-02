@@ -7105,6 +7105,58 @@ pub(super) fn record_drift(
     Ok(written > 0)
 }
 
+/// The first release of a merged PR (#42), for its merge commit. An
+/// answer that names a release is final: a later one for the same commit
+/// does not replace it, nor does one read before the stored one.
+pub(super) fn record_first_release(
+    conn: &mut Connection,
+    id: &PrId,
+    merge_oid: &str,
+    first: &crate::first_release::FirstRelease,
+) -> Result<()> {
+    use crate::first_release::Answer;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let Some(pk) = pr_pk(&tx, id)? else {
+        return Ok(());
+    };
+    let (tag, is_pre) = match &first.answer {
+        Answer::Released { release, pre } => (Some(release), *pre),
+        Answer::NotYet | Answer::NoReleases | Answer::NotKnown => (None, false),
+    };
+    let pre = first.prerelease.as_ref();
+    tx.execute(
+        "INSERT INTO pr_first_release (pr_pk, merge_oid, answer, tag, tag_at_ms, tag_is_pre,
+                                       pre_tag, pre_at_ms, read_at_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT (pr_pk) DO UPDATE SET
+           merge_oid = excluded.merge_oid, answer = excluded.answer, tag = excluded.tag,
+           tag_at_ms = excluded.tag_at_ms, tag_is_pre = excluded.tag_is_pre,
+           pre_tag = excluded.pre_tag, pre_at_ms = excluded.pre_at_ms,
+           read_at_ms = excluded.read_at_ms
+         WHERE pr_first_release.merge_oid <> excluded.merge_oid
+            OR (pr_first_release.answer <> 'released'
+                AND (excluded.read_at_ms >= pr_first_release.read_at_ms
+                     OR pr_first_release.read_at_ms > excluded.read_at_ms + ?10))",
+        params![
+            pk,
+            merge_oid,
+            first.answer.as_str(),
+            tag.map(|t| &t.name),
+            tag.and_then(|t| t.at_ms),
+            is_pre,
+            pre.map(|t| &t.name),
+            pre.and_then(|t| t.at_ms),
+            first.read_at_ms,
+            CLOCK_STEP_MS
+        ],
+    )
+    .map_err(|e| Error::cache("store a first release", e))?;
+    tx.commit()
+        .map_err(|e| Error::cache("commit a first release", e))
+}
+
 /// A PR's base drift read that failed (NEX-387): `code` is the error's
 /// code, for the head and base it asked about (NEX-410). The facts read
 /// before stay; an older failure gives way.

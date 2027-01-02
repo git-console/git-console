@@ -91,7 +91,7 @@ the first that holds, in this order.
 | `not_synced`, `not_landed`, `cut` | as the journey says |
 | `hidden` | hidden from this token |
 | `release_not_known` | release not known (the stage stays `unreleased`: read it as not known); the placement's reasons: `not_placed`, `revert_reverted`, `revert_undone_not_known`, `revert_release_not_known` |
-| `revert_not_known` | released, or landed in a repo with no releases; whether a commit reverted it later is not known: "released in v1 · revert not known" |
+| `revert_not_known` | released, in a prerelease, or landed in a repo with no releases; whether a commit reverted it later is not known: "released in v1 · revert not known". Also a PR that Landed does not hold, once GitHub named its release (`cache-schema.md`, rule 122) |
 | `ci_not_known` | merged, and its CI on main was read and is not known (it can have expired, or its runs were not read whole): "its CI on main is not known" |
 | `branch_rewritten` | merged, and a later force push dropped its commit from the default branch: the CI and the release Git Console holds are of a commit the branch lost. Stage `main_ci`; never off, never "not released": "its default branch was rewritten" |
 

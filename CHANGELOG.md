@@ -6,6 +6,10 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Added
+- A pull request that merged long ago says which release had it first. Open it,
+  or run `gic pr status <PR> --sync`. Before, only the last 30 days had one.
+
 ### Changed
 - Group names (`WAITING ON ME`, `CHECKS`, `Today`) have more contrast: 4.5:1 or
   better on every theme. Column heads stay as they were (#29).

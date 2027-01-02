@@ -3971,6 +3971,111 @@ pub(super) fn pr_drift_kind(
     })
 }
 
+/// A merged PR with no landing, as the read of its first release asks for
+/// it (#42), by the facts its standing rests on.
+pub(super) fn first_release_target(
+    conn: &Connection,
+    host: &Host,
+    id: &PrId,
+) -> Result<Option<crate::first_release::Target>> {
+    let found = with_summary(conn, host, id, "first_release", |conn, summary, pk| {
+        let facts = &mut RowFacts::default();
+        let (detail, landing) = standing_facts(conn, id, summary, pk, Words::Standing, facts)?;
+        let (Some(detail), Some(landing)) = (detail, landing) else {
+            return Ok(None);
+        };
+        let merged_at_ms = detail.life.as_ref().and_then(|l| l.merged_at_ms);
+        let (Some(Some(merge_oid)), Some(merged_at_ms)) = (detail.merge_oid, merged_at_ms) else {
+            return Ok(None);
+        };
+        if !landing.commits.is_empty() {
+            return Ok(None);
+        }
+        let repo = to_i64(id.repo_db_id, "repo ID")?;
+        let repo_node_id = conn
+            .prepare_cached("SELECT node_id FROM repos WHERE repo_db_id = ?1")
+            .and_then(|mut s| s.query_row([repo], |r| r.get(0)))
+            .map_err(|e| Error::cache("read a repo", e))?;
+        Ok(Some(crate::first_release::Target {
+            id: id.clone(),
+            repo_node_id,
+            merge_oid,
+            merged_at_ms,
+            stored: landing.first_release,
+        }))
+    })?;
+    Ok(found.and_then(|(_, target)| target))
+}
+
+/// The stored first releases of merged PRs (#42): `?1` is a JSON list of
+/// `[repo ID, number, merge commit]`. A row for another merge commit is
+/// not this PR's.
+const FIRST_RELEASES_SQL: &str = "
+SELECT p.repo_db_id, p.number, f.answer, f.tag, f.tag_at_ms, f.tag_is_pre, f.pre_tag,
+       f.pre_at_ms, f.read_at_ms
+FROM json_each(?1) j
+CROSS JOIN pull_requests p ON p.repo_db_id = j.value ->> 0 AND p.number = j.value ->> 1
+CROSS JOIN pr_first_release f ON f.pr_pk = p.pk AND f.merge_oid = j.value ->> 2";
+
+/// `FIRST_RELEASES_SQL` by repo and number.
+fn first_releases(
+    conn: &Connection,
+    wanted: &[(&PrId, &str)],
+) -> Result<std::collections::HashMap<(u64, u64), crate::first_release::FirstRelease>> {
+    use crate::first_release::{Answer, FirstRelease, Named};
+    let mut out = std::collections::HashMap::new();
+    if wanted.is_empty() {
+        return Ok(out);
+    }
+    let keys = (wanted.iter())
+        .map(|(id, merge)| {
+            let (repo, number) = (id.repo_db_id, id.number);
+            Ok((
+                to_i64(repo, "repo ID")?,
+                to_i64(number, "PR number")?,
+                *merge,
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let keys = serde_json::to_string(&keys).map_err(|e| Error::Internal(e.to_string()))?;
+    let named = |r: &rusqlite::Row<'_>, at: usize| -> rusqlite::Result<Option<Named>> {
+        let name: Option<String> = r.get(at)?;
+        let at_ms = r.get(at + 1)?;
+        Ok(name.map(|name| Named { name, at_ms }))
+    };
+    let rows = conn
+        .prepare_cached(FIRST_RELEASES_SQL)
+        .and_then(|mut s| {
+            s.query_map([keys], |r| {
+                Ok((
+                    (r.get::<_, i64>(0)?, r.get::<_, i64>(1)?),
+                    (r.get::<_, String>(2)?, named(r, 3)?, r.get::<_, bool>(5)?),
+                    (named(r, 6)?, r.get::<_, i64>(8)?),
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read first releases", e))?;
+    for ((repo, number), (answer, tag, pre), (prerelease, read_at_ms)) in rows {
+        let answer = match (answer.as_str(), tag) {
+            ("released", Some(release)) => Answer::Released { release, pre },
+            ("not_yet", None) => Answer::NotYet,
+            ("no_releases", None) => Answer::NoReleases,
+            ("not_known", None) => Answer::NotKnown,
+            _ => return Err(corrupt("first release", &answer)),
+        };
+        out.insert(
+            (positive(repo, "repo ID")?, positive(number, "PR number")?),
+            FirstRelease {
+                answer,
+                prerelease,
+                read_at_ms,
+            },
+        );
+    }
+    Ok(out)
+}
+
 /// A PR's summary and whether it waits for a review (#932): whether
 /// `get_pr` fills `PrView::review_wait`. Its standing comes from the
 /// facts a standing rests on (`Words::Standing`), as Following reads
@@ -5632,7 +5737,12 @@ pub(super) fn pr_landing_in(
             .map(|(read, state)| crate::landed::Rollup::of(read, state.as_deref()))?,
         None => crate::landed::Rollup::NotRead,
     };
+    let first_release = match merge.filter(|_| commits.is_empty()) {
+        Some(merge) => first_releases(conn, &[(id, merge)])?.into_values().next(),
+        None => None,
+    };
     Ok(crate::landed::PrLanding {
+        first_release,
         commits,
         branch: sync.branch,
         synced: sync.read_ms.is_some(),
@@ -5813,8 +5923,15 @@ pub(super) fn pr_landings_in(
             rollups.insert((repo, oid), Rollup::of(read, state.as_deref()));
         }
     }
+    let firsts = {
+        let asked: Vec<(&PrId, &str)> = (wanted.iter().zip(&commits))
+            .filter(|(_, commits)| commits.is_empty())
+            .filter_map(|(&(id, merge), _)| Some((id, merge?)))
+            .collect();
+        first_releases(conn, &asked)?
+    };
     let mut out = Vec::with_capacity(wanted.len());
-    for (&(id, _), commits) in wanted.iter().zip(commits) {
+    for (&(id, merge), commits) in wanted.iter().zip(commits) {
         let repo = to_i64(id.repo_db_id, "repo ID")?;
         let sync = syncs.get(&repo).cloned().unwrap_or_default();
         let rollup = match commits.first() {
@@ -5822,7 +5939,11 @@ pub(super) fn pr_landings_in(
                 .ok_or_else(|| Error::Internal("a landing's tip has no landed row".into()))?,
             None => Rollup::NotRead,
         };
+        let first_release = merge
+            .filter(|_| commits.is_empty())
+            .and_then(|_| firsts.get(&(id.repo_db_id, id.number)).cloned());
         out.push(PrLanding {
+            first_release,
             commits,
             branch: sync.branch,
             synced: sync.read_ms.is_some(),

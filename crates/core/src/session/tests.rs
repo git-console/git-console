@@ -96,6 +96,13 @@ struct State {
     /// asked.
     drift_bases: Mutex<VecDeque<Result<Option<crate::drift::MergeBase>>>>,
     drift_asked: Mutex<Vec<(String, String)>>,
+    /// `releases_from` answers (#42), and the times asked from.
+    old_releases: Mutex<VecDeque<Result<crate::landed::TagList>>>,
+    old_releases_asked: Mutex<Vec<i64>>,
+    /// What `holders` says of each tag, and of the default branch as `""`;
+    /// no entry: it does not hold the commit. And the tags asked.
+    held_by: Mutex<std::collections::HashMap<String, Option<bool>>>,
+    holders_asked: Mutex<Vec<Vec<String>>>,
     review_wait_pages: Mutex<VecDeque<Result<crate::review_wait::Page>>>,
     review_waits_asked: Mutex<Vec<(String, String)>>,
     /// Runs `rerun_failed` was sent for, and its answers.
@@ -1179,6 +1186,32 @@ impl Provider for Fake {
             complete_from_ms: from_ms,
             whole: false,
         }))
+    }
+
+    async fn releases_from(
+        &self,
+        _repo_node_id: &str,
+        from_ms: i64,
+    ) -> Result<crate::landed::TagList> {
+        self.0.old_releases_asked.lock().unwrap().push(from_ms);
+        let next = self.0.old_releases.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no old releases answer".into())))
+    }
+
+    async fn holders(
+        &self,
+        _repo_node_id: &str,
+        oid: &str,
+        tags: &[String],
+    ) -> Result<crate::first_release::Holders> {
+        assert_eq!(oid, "c".repeat(40), "the merge commit");
+        self.0.holders_asked.lock().unwrap().push(tags.to_vec());
+        let held = self.0.held_by.lock().unwrap();
+        let holds = |name: &str| held.get(name).copied().unwrap_or(Some(false));
+        Ok(crate::first_release::Holders {
+            default_branch: holds(""),
+            tags: tags.iter().map(|t| holds(t)).collect(),
+        })
     }
 
     async fn branch_points(
@@ -32206,6 +32239,306 @@ async fn an_open_pr_reads_its_base_drift_after_the_detail() {
     );
     assert_eq!(m.commits, 4, "the facts read before stay");
     assert_eq!(asked().len(), 2);
+}
+
+/// When PR 1 of the tests below merged: long before what Landed holds.
+fn old_merge_ms() -> i64 {
+    clock() - 400 * 86_400_000
+}
+
+/// PR 1 as the host reads it, merged as `cccc…` long ago.
+fn old_merged() -> Result<PrDetailRecord> {
+    let mut d = detail_of(1, "SUCCESS");
+    d.pr.state = PrState::Merged;
+    d.pr.created_at_ms = 1;
+    d.merge_oid = Some("c".repeat(40));
+    d.life = Some(crate::life::Life {
+        merged_at_ms: Some(old_merge_ms()),
+        journey: Some(crate::life::JourneyFacts::default()),
+        ..Default::default()
+    });
+    Ok(d)
+}
+
+/// Releases by name and days after PR 1 merged, read back to before it.
+fn released(tags: &[(&str, i64)]) -> crate::landed::TagList {
+    let day = 86_400_000;
+    let at = |days: i64| old_merge_ms() + days * day;
+    crate::landed::TagList {
+        source: crate::landed::TagSource::Releases,
+        tags: (tags.iter())
+            .map(|&(name, days)| crate::landed::Tag {
+                name: name.into(),
+                commit_oid: "e".repeat(40),
+                at_ms: at(days),
+                prerelease: false,
+                latest: false,
+            })
+            .collect(),
+        complete_from_ms: at(-30),
+        whole: false,
+        bare: None,
+    }
+}
+
+/// #42: what `pr status --sync` says of the release of a PR that Landed
+/// does not hold, as `(release, prerelease, journey state, stage)`, and
+/// how many queries it took.
+async fn first_release_of(
+    dir: &str,
+    lists: Vec<crate::landed::TagList>,
+    held: &[(&str, Option<bool>)],
+) -> (
+    (Option<String>, Option<String>, &'static str, &'static str),
+    usize,
+) {
+    use crate::journey::Kind;
+    let dir = Dir::new(dir);
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    state.by_number.lock().unwrap().push_back(old_merged());
+    (state.old_releases.lock().unwrap()).extend(lists.into_iter().map(Ok));
+    (state.held_by.lock().unwrap()).extend(held.iter().map(|&(n, h)| (n.to_owned(), h)));
+    let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+    crate::agent::fetch_pr_status(&Fake(state.clone()), &cache, &target, clock)
+        .await
+        .unwrap();
+    assert!(
+        state.old_releases.lock().unwrap().is_empty(),
+        "each list read"
+    );
+    let pr = cache.get_pr(pr_id(1)).await.unwrap().unwrap();
+    let j = crate::journey::of_view(&pr, clock());
+    let s = crate::standing::of_view(&pr, clock());
+    assert!(j.reverted_by_unknown, "a later revert is not read");
+    assert_eq!(s.release, j.release.as_ref().map(|(name, _)| name.clone()));
+    let asked = state.holders_asked.lock().unwrap().len();
+    let said = (
+        j.release
+            .as_ref()
+            .map(|(name, pre)| format!("{name} {pre}")),
+        j.prerelease.as_ref().map(|p| p.name.clone()),
+        j.stage(Kind::Release).state.as_str(),
+        s.stage.as_str(),
+    );
+    (said, asked)
+}
+
+/// #42: the first release is the oldest that holds the merge commit, by
+/// ancestry: a later release of an older branch does not hold it, and a
+/// prerelease is a stop on the way. A release from before the merge, and a
+/// name that moves, are not asked.
+#[tokio::test(start_paused = true)]
+async fn an_old_pr_names_the_first_release_that_holds_it() {
+    fresh_clock();
+    let list = released(&[
+        ("v2.1.0", 40),
+        ("v2.0.0", 20),
+        ("nightly", 15),
+        ("v2.0.0-rc.1", 10),
+        ("v1.9.9", 5),
+        ("v1.9.8", -20),
+    ]);
+    let yes = Some(true);
+    let held = [
+        ("v2.1.0", yes),
+        ("v2.0.0", yes),
+        ("nightly", yes),
+        ("v2.0.0-rc.1", yes),
+        ("v1.9.8", yes),
+        ("", yes),
+    ];
+    let (said, asked) = first_release_of("first-release", vec![list], &held).await;
+    let release = Some("v2.0.0 false".to_owned());
+    let pre = Some("v2.0.0-rc.1".to_owned());
+    assert_eq!(said, (release, pre, "done", "released"));
+    assert_eq!(asked, 1);
+    // More than one query: it stops at the one with the release.
+    let names: Vec<String> = (0..90).map(|i| format!("v1.{i}.0")).collect();
+    let list = released(
+        &(names.iter().zip(1..))
+            .map(|(n, d)| (n.as_str(), d))
+            .collect::<Vec<_>>(),
+    );
+    let (said, asked) = first_release_of("first-release-2", vec![list], &[("v1.30.0", yes)]).await;
+    assert_eq!(said.0, Some("v1.30.0 false".to_owned()));
+    assert_eq!(asked, 2);
+}
+
+/// #42: "no release yet" needs a complete answer: every release after the
+/// merge, and a default branch that holds the merge commit. Else gic says
+/// that it does not know.
+#[tokio::test(start_paused = true)]
+async fn an_old_pr_is_unreleased_only_by_a_complete_answer() {
+    use crate::landed::{Tag, TagSource};
+    fresh_clock();
+    let yes = Some(true);
+    let two = || released(&[("v1.1.0", 20), ("v1.0.1", 10)]);
+    let none = |state: &'static str| (None, None, state, "main_ci");
+    let (said, _) = first_release_of("unreleased", vec![two()], &[("", yes)]).await;
+    assert_eq!(said, none("none"));
+    // No release after the merge: one query for the branch.
+    let old = released(&[("v1.0.0", -10)]);
+    let (said, asked) = first_release_of("unreleased-old", vec![old], &[("", yes)]).await;
+    assert_eq!((said, asked), (none("none"), 1));
+    // Merged into another branch: its change can ship as another commit.
+    let (said, _) = first_release_of("unreleased-away", vec![two()], &[]).await;
+    assert_eq!(said, none("unknown"));
+    // A tag that went away can have held it.
+    let held = [("", yes), ("v1.0.1", None)];
+    let (said, _) = first_release_of("unreleased-gone", vec![two()], &held).await;
+    assert_eq!(said, none("unknown"));
+    // The list ends after the merge: an older release can hold it too.
+    let mut cut = two();
+    cut.complete_from_ms = old_merge_ms() + 1;
+    let held = [("", yes), ("v1.1.0", yes)];
+    let (said, asked) = first_release_of("unreleased-cut", vec![cut], &held).await;
+    assert_eq!((said, asked), (none("unknown"), 0));
+    // The repo ships by plain tags now (#1016).
+    let mut bare = two();
+    let at_ms = bare.tags[0].at_ms;
+    bare.bare = Some(Tag {
+        name: "v1.2.0".into(),
+        at_ms,
+        ..bare.tags[0].clone()
+    });
+    let (said, _) = first_release_of("unreleased-bare", vec![bare], &[("", yes)]).await;
+    assert_eq!(said, none("unknown"));
+    // More releases than it may ask.
+    let names: Vec<String> = (0..101).map(|i| format!("v1.{i}.0")).collect();
+    let many = released(
+        &(names.iter().zip(1..))
+            .map(|(n, d)| (n.as_str(), d))
+            .collect::<Vec<_>>(),
+    );
+    let (said, asked) = first_release_of("unreleased-many", vec![many], &[("", yes)]).await;
+    assert_eq!((said, asked), (none("unknown"), 4));
+    // No release and no tag.
+    let mut empty = released(&[]);
+    empty.source = TagSource::None;
+    let (said, asked) = first_release_of("no-releases", vec![empty], &[]).await;
+    assert_eq!((said, asked), (none("no_releases"), 0));
+}
+
+/// #42, #904: in a prerelease only, the change waits for a stable release.
+/// In a repo that has only ever published prereleases, which only the
+/// whole list says, the prerelease is its release. A git tag has no
+/// publish time.
+#[tokio::test(start_paused = true)]
+async fn an_old_pr_in_a_prerelease_waits_unless_the_repo_has_no_other() {
+    fresh_clock();
+    let held = [("v2.0.0-rc.1", Some(true))];
+    let rc = ("v2.0.0-rc.1", 10);
+    let pre = Some("v2.0.0-rc.1".to_owned());
+    let mixed = released(&[rc, ("v1.0.0", -10)]);
+    let (said, _) = first_release_of("pre-mixed", vec![mixed], &held).await;
+    assert_eq!(said, (None, pre.clone(), "none", "prereleased"));
+    // No stable release on the pages read: the whole list decides.
+    let mut all = released(&[rc, ("v1.0.0", -200)]);
+    all.whole = true;
+    let (said, _) = first_release_of("pre-older", vec![released(&[rc]), all], &held).await;
+    assert_eq!(said, (None, pre, "none", "prereleased"));
+    let mut only = released(&[rc, ("v1.0.0-beta.1", -200)]);
+    only.whole = true;
+    only.source = crate::landed::TagSource::Tags;
+    let (said, _) = first_release_of("pre-only", vec![only], &held).await;
+    let release = Some("v2.0.0-rc.1 true".to_owned());
+    assert_eq!(said, (release, None, "done", "released"));
+}
+
+/// #42: an answer with no release is asked again after `FRESH_MS`, and a
+/// read that fails keeps it. One that names a release is final. A rate
+/// limit is stored for the account, and nothing is asked while it holds.
+#[tokio::test(start_paused = true)]
+async fn the_first_release_of_an_old_pr_is_kept() {
+    use crate::journey::Kind;
+    fresh_clock();
+    let dir = Dir::new("first-release-kept");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+    let sync = || async {
+        state.by_number.lock().unwrap().push_back(old_merged());
+        let _ = crate::agent::fetch_pr_status(&Fake(state.clone()), &cache, &target, clock).await;
+        let pr = cache.get_pr(pr_id(1)).await.unwrap().unwrap();
+        let stage = crate::journey::of_view(&pr, clock())
+            .stage(Kind::Release)
+            .state;
+        let asked = state.old_releases_asked.lock().unwrap().len();
+        (stage.as_str(), asked)
+    };
+    let answer = |a| state.old_releases.lock().unwrap().push_back(a);
+    let later = || tokio::time::sleep(Duration::from_millis(crate::first_release::FRESH_MS as u64));
+    (state.held_by.lock().unwrap()).extend([(String::new(), Some(true))]);
+    // The first read fails: not known, and the command still ends well.
+    answer(Err(Error::Internal("no".into())));
+    assert_eq!(sync().await, ("unknown", 1));
+    answer(Ok(released(&[("v1.0.1", 10)])));
+    assert_eq!(sync().await, ("none", 2));
+    assert_eq!(sync().await, ("none", 2), "fresh");
+    later().await;
+    answer(Err(Error::Internal("no".into())));
+    assert_eq!(sync().await, ("none", 3), "a failed read keeps the answer");
+    (state.held_by.lock().unwrap()).extend([("v1.1.0".to_owned(), Some(true))]);
+    answer(Ok(released(&[("v1.1.0", 390), ("v1.0.1", 10)])));
+    assert_eq!(sync().await, ("done", 4));
+    later().await;
+    assert_eq!(sync().await, ("done", 4), "final");
+    // Another PR state of the same commit, read before: it does not win.
+    let older = crate::first_release::FirstRelease {
+        answer: crate::first_release::Answer::NotKnown,
+        prerelease: None,
+        read_at_ms: clock() + 1,
+    };
+    (cache.record_first_release(pr_id(1), "c".repeat(40), older))
+        .await
+        .unwrap();
+    assert_eq!(sync().await.0, "done");
+
+    let dir = Dir::new("first-release-held");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    state.by_number.lock().unwrap().push_back(old_merged());
+    answer(Err(Error::RateLimited {
+        host: "github.com".into(),
+        retry_after_secs: 600,
+    }));
+    crate::agent::fetch_pr_status(&Fake(state.clone()), &cache, &target, clock)
+        .await
+        .unwrap();
+    assert!((cache.world_hold().await.unwrap()).is_some_and(|t| t > clock() + 500_000));
+    crate::first_release::read_for_command(&Fake(state.clone()), &cache, pr_id(1), clock)
+        .await
+        .unwrap();
+    assert_eq!(state.old_releases_asked.lock().unwrap().len(), 5, "held");
+}
+
+/// #42: opening an old merged PR reads its first release after the detail,
+/// in the background, and shows the PR again with it. Opened again, it
+/// asks nothing.
+#[tokio::test(start_paused = true)]
+async fn an_open_old_pr_reads_its_first_release() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("first-release-open").await;
+    for _ in 0..4 {
+        state.details.lock().unwrap().push_back(old_merged());
+    }
+    (state.old_releases.lock().unwrap()).push_back(Ok(released(&[("v2.0.0", 20)])));
+    (state.held_by.lock().unwrap()).extend([("v2.0.0".to_owned(), Some(true))]);
+    run.send(Command::Open(pr_id(1))).await;
+    let read = run
+        .until(|u| {
+            matches!(u, Update::Pr(p) if (p.standing.as_ref())
+                .is_some_and(|s| s.release.as_deref() == Some("v2.0.0")))
+        })
+        .await;
+    let Update::Pr(p) = read else { unreachable!() };
+    let s = p.standing.as_ref().unwrap();
+    assert_eq!(s.stage, crate::standing::Stage::Released);
+    assert_eq!(s.old_at(clock() + 90 * 86_400_000), None, "it stays true");
+    run.send(Command::Refresh).await;
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(state.old_releases_asked.lock().unwrap().len(), 1);
+    assert!(state.drift_asked.lock().unwrap().is_empty());
 }
 
 /// Review of #580: a rate limit met by the drift read binds the account,
