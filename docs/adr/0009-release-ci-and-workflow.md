@@ -31,6 +31,8 @@ older run, never a run on `main`):
   OpenSSF Scorecard (`main`, weekly). Both jobs skip while the repository
   is private (code scanning is paid there), so they cost nothing until
   open-sourcing day.
+  CodeQL leaves test code out (2027-01-02): all its first findings
+  were in tests, and none was a fault.
 - `platforms.yml`: the whole test suite on macOS and Windows
   (`--no-fail-fast`), daily when `main` changed and each Monday.
 - `scheduled.yml`: advisories daily; on Mondays the fixture contract (NEX-92), which opens a Linear issue when

@@ -37,6 +37,11 @@ formula from a tap of its own. Use one to test the pipeline before the first
 release, and after a change to `dist-workspace.toml`. Tag it on a commit that
 does not go to `main`: the notes then stay under `Unreleased` for the release.
 
+`release.yml` runs dist's installer straight from dist's own release. That
+release is immutable, so nobody can change the file behind the link. When you
+take a new version of dist, check that its release is immutable too:
+`gh api repos/axodotdev/cargo-dist/releases/tags/v<version> --jq .immutable`.
+
 GitHub retires its runners. `[dist.github-custom-runners]` names ours: one
 target without a runner stops the whole release.
 

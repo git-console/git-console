@@ -305,7 +305,7 @@ pub struct Input<'a> {
     /// The detail's life facts. `None`: no detail, or one stored before
     /// schema step 52.
     pub life: Option<&'a Life>,
-    /// The merged PR's landed commits (`PrView::landing`).
+    /// The landed commits of a PR that `landed` (`PrView::landing`).
     pub landing: Option<&'a PrLanding>,
     /// The PR's base branch.
     pub base: Option<&'a str>,
@@ -330,6 +330,19 @@ pub fn of_view(pr: &crate::cache::PrView, now_ms: i64) -> Journey {
         merged_at_ms: None,
         now_ms,
     })
+}
+
+/// Whether the PR went to the default branch or another base: GitHub
+/// merged it, or it is closed and Landed holds its commits. Some projects
+/// push the commits and close the PR (pytorch/pytorch, curl/curl,
+/// apache/spark; cache-schema rule 121). `landing`: what the cache knows
+/// of it.
+pub fn landed(state: PrState, landing: Option<&PrLanding>) -> bool {
+    match state {
+        PrState::Open => false,
+        PrState::Merged => true,
+        PrState::Closed => landing.is_some_and(|l| !l.commits.is_empty()),
+    }
 }
 
 /// Done at a time, none, or not known for a reason.
@@ -542,14 +555,15 @@ pub fn of(input: &Input<'_>) -> Journey {
             _ => None,
         })
     });
-    let reverted_by_unknown = input.state == PrState::Merged
+    let landed = landed(input.state, input.landing);
+    let reverted_by_unknown = landed
         && reverted_by.is_none()
         && input.landing.is_none_or(|l| {
             l.commits.is_empty() || (l.commits.iter()).any(|c| c.reverted_by == RevertLink::Unknown)
         });
-    let (ci_on_base, released) = match (input.state, input.landing) {
-        (PrState::Merged, None) => (NOT_READ, NOT_READ),
-        (PrState::Merged, Some(l)) => match l.commits.first() {
+    let (ci_on_base, released) = match (landed, input.landing) {
+        (true, None) => (NOT_READ, NOT_READ),
+        (true, Some(l)) => match l.commits.first() {
             None => {
                 let at = life.and_then(|l| l.merged_at_ms).or(input.merged_at_ms);
                 let away = matches!((input.base, &l.branch), (Some(b), Some(m)) if b != m)
@@ -631,7 +645,7 @@ pub fn of(input: &Input<'_>) -> Journey {
                 (ci_stage, release_stage)
             }
         },
-        _ => (NONE, NONE),
+        (false, _) => (NONE, NONE),
     };
 
     let parts = [
@@ -646,7 +660,11 @@ pub fn of(input: &Input<'_>) -> Journey {
     ];
     let mut stages: Vec<Stage> = Vec::with_capacity(parts.len());
     for (kind, (state, at_ms)) in parts {
-        let wait = at_ms.and_then(|at| wait_to(&stages, kind, at));
+        // With no merge, a wait on main has no start: an approval is none.
+        let on_main = matches!(kind, Kind::CiOnBase | Kind::Release);
+        let wait = at_ms
+            .filter(|_| !on_main || input.state != PrState::Closed)
+            .and_then(|at| wait_to(&stages, kind, at));
         stages.push(Stage {
             kind,
             state,
@@ -1209,6 +1227,21 @@ mod tests {
             (Some(Ci::Pass), Some(("v1.2.0".into(), false)))
         );
         assert_eq!(j.ci_no_time, None);
+        // Closed, and a push landed it: no merge, so no wait from one.
+        let j = of(&Input {
+            state: PrState::Closed,
+            landing: Some(&landed),
+            ..input(PrState::Closed, Some(&life))
+        });
+        assert_eq!(
+            shape(&j)[5..],
+            [
+                ("merged", "none", None, None),
+                ("ci_on_base", "done", Some(11), None),
+                ("release", "done", Some(40), None),
+            ]
+        );
+        assert_eq!(j.merged_by, None);
 
         // Done with no Actions time: why, also in JSON (re-check of #711, C).
         // Past the host's retention it has none, as its row (D).

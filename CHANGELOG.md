@@ -16,6 +16,9 @@ tool copies the matching section into the GitHub release notes.
   said "has not synced yet" or "not found", and a section listed 0 pull requests.
 - A section or an issue tab that names only repositories GitHub does not know
   says so. It listed 0 rows.
+- A pull request that a push landed and GitHub calls closed goes on to its CI on
+  main and its release, in Follow, Shipped and its own view. It read as "closed
+  without a merge", and following it ended there.
 
 ## 0.1.2 - 2027-01-02
 
