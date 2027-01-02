@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Changed
+- `gic landed --repo R --sync` and `gic activity --repo R --sync`, and the MCP
+  tools `landed` and `activity` with `repo`, read only that repo from GitHub.
+  Before, they read every repo of your world first: minutes with a few busy ones.
 - Your own pull request no longer offers approve or request changes, which
   GitHub refuses. Once GitHub can merge it, the footer offers `m merge`.
 - The tab key's hint names the tabs there are (`tab/1-4`), and `z` in the
@@ -19,10 +22,15 @@ tool copies the matching section into the GitHub release notes.
   page. `y` there also copies a link to that line.
 - `gic sync` also reads what `gic next` shows, so one command fills the cache for
   a script or an agent. Its records have a new one, `queue`.
-- `gic sync` of very busy repos ends in about half the time at the first run: the
-  next sync reads the older events, and the output says for how many repos.
+- The first `gic sync` of very busy repos ends minutes sooner: the next sync
+  reads the older events, and the output says for how many repos.
 
 ### Fixed
+- A failed job's log opens at its cause more often. Git Console now knows the
+  failure lines of Jest, Vitest, Playwright, pytest, JUnit, PHPUnit, .NET,
+  TypeScript, npm, make and others, and puts a failed test before error texts
+  that passing tests and passing steps print. `gic ci failures` gives its bytes
+  to those lines first.
 - Issues marks a fix whose reviewer asked for changes with `✗`, as every other
   list does, not with the `◉` of one in review.
 - The command box no longer matches letters from the middle of other words:

@@ -302,8 +302,9 @@ impl Cli {
 pub enum Fetch {
     /// The cache only.
     Nothing,
-    /// My world's events and landings (`activity`, `landed`).
-    World,
+    /// My world's events and landings (`activity`, `landed`), or with
+    /// `--repo` those of this one repo.
+    World(Option<String>),
     /// One PR's detail (`pr status`).
     Pr(gic_core::grammar::PrTarget),
     /// One PR's detail, read once (`pr threads`, NEX-81).
@@ -1267,7 +1268,7 @@ where
         }
         Command::Activity(args) => {
             let query = feeds::query(args.filter.as_deref())?;
-            let src = source(world(cli.feed.sync)).await?;
+            let src = source(world(cli.feed.sync, args.repo.as_deref())).await?;
             feeds::activity(args, query, &cli.options(), out, &src)
                 .await
                 .map(Printed::from)
@@ -1335,7 +1336,7 @@ where
         }
         Command::Landed(args) => {
             let query = feeds::query(args.filter.as_deref())?;
-            let src = source(world(cli.feed.sync)).await?;
+            let src = source(world(cli.feed.sync, args.repo.as_deref())).await?;
             feeds::landed(args, query, &cli.options(), out, &src)
                 .await
                 .map(Printed::from)
@@ -1380,8 +1381,12 @@ where
     }
 }
 
-fn world(sync: bool) -> Fetch {
-    if sync { Fetch::World } else { Fetch::Nothing }
+fn world(sync: bool, repo: Option<&str>) -> Fetch {
+    if sync {
+        Fetch::World(repo.map(str::to_owned))
+    } else {
+        Fetch::Nothing
+    }
 }
 
 #[cfg(test)]

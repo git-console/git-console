@@ -664,12 +664,33 @@ pub async fn sync_world<P: crate::provider::Provider>(
     follows: &crate::follows::Choices,
     clock: crate::session::Clock,
 ) -> crate::Result<WorldSync> {
-    let (told, focus) = (|| {}, || None);
-    let history = Some(HISTORY_WORK_FOR);
-    held_world(
-        provider, cache, extra, follows, clock, &told, &focus, history,
-    )
-    .await
+    let scope = Scope {
+        extra,
+        follows,
+        only: None,
+        history: Some(HISTORY_WORK_FOR),
+    };
+    held_world(provider, cache, scope, clock, &|| {}, &|| None).await
+}
+
+/// `sync_world` for one repo of my world (`owner/name`, any case): what a
+/// command that shows only this repo needs. The others keep what they
+/// have, with its age. A name that is not in my world reads nothing.
+pub async fn sync_repo<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    extra: &[String],
+    follows: &crate::follows::Choices,
+    only: &str,
+    clock: crate::session::Clock,
+) -> crate::Result<WorldSync> {
+    let scope = Scope {
+        extra,
+        follows,
+        only: Some(only),
+        history: Some(HISTORY_WORK_FOR),
+    };
+    held_world(provider, cache, scope, clock, &|| {}, &|| None).await
 }
 
 /// `sync_world`, and `progress` is called after each repo that stored
@@ -689,31 +710,38 @@ pub async fn sync_world_with<P: crate::provider::Provider>(
     progress: &(dyn Fn() + Sync),
     focus: &(dyn Fn() -> Option<String> + Sync),
 ) -> crate::Result<WorldSync> {
-    held_world(
-        provider, cache, extra, follows, clock, progress, focus, None,
-    )
-    .await
+    let scope = Scope {
+        extra,
+        follows,
+        only: None,
+        history: None,
+    };
+    held_world(provider, cache, scope, clock, progress, focus).await
 }
 
-/// `world`, unless a rate limit holds the account; one it meets is stored.
-#[allow(clippy::too_many_arguments)]
+/// Which repos a world sync reads, and for how long.
+struct Scope<'a> {
+    extra: &'a [String],
+    follows: &'a crate::follows::Choices,
+    /// Only this repo of them.
+    only: Option<&'a str>,
+    /// When it starts no more history; `None`: no limit.
+    history: Option<Duration>,
+}
+
+/// Read, unless a stored rate limit holds the account; store one it meets.
 async fn held_world<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
-    extra: &[String],
-    follows: &crate::follows::Choices,
+    scope: Scope<'_>,
     clock: crate::session::Clock,
     progress: &(dyn Fn() + Sync),
     focus: &(dyn Fn() -> Option<String> + Sync),
-    history: Option<Duration>,
 ) -> crate::Result<WorldSync> {
     if let Some(e) = rate_limit_held(cache, clock).await? {
         return Err(e);
     }
-    let result = world(
-        provider, cache, extra, follows, clock, progress, focus, history,
-    )
-    .await;
+    let result = world(provider, cache, scope, clock, progress, focus).await;
     if let Err(e) = &result {
         hold_rate_limit(cache, e, clock).await;
     }
@@ -774,17 +802,20 @@ pub(crate) async fn hold_rate_limit(
 
 /// `history`: how long after the start the run may still start history
 /// work, the PRs of old pushes and older events. `None`: always.
-#[allow(clippy::too_many_arguments)]
 async fn world<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
-    extra: &[String],
-    follows: &crate::follows::Choices,
+    scope: Scope<'_>,
     clock: crate::session::Clock,
     progress: &(dyn Fn() + Sync),
     focus: &(dyn Fn() -> Option<String> + Sync),
-    history: Option<Duration>,
 ) -> crate::Result<WorldSync> {
+    let Scope {
+        extra,
+        follows,
+        only,
+        history,
+    } = scope;
     let now = clock();
     let run_began = tokio::time::Instant::now();
     let history_over = || history.is_some_and(|h| run_began.elapsed() >= h);
@@ -871,6 +902,10 @@ async fn world<P: crate::provider::Provider>(
         .record_config_lookups(extra.to_vec(), found, not_found)
         .await?;
     cache.mark_world(current, now).await?;
+    if let Some(only) = only {
+        let id = cache.repo_id(only.to_owned()).await?;
+        repos.retain(|r| Some(*r) == id);
+    }
     let world = repos.clone();
     let out = WorldSync {
         repos: repos.len(),
