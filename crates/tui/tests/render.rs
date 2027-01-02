@@ -50082,6 +50082,18 @@ mod unread_feeds {
             screen.contains("gic reads the newest events of each repo first, then what landed."),
             "{screen}"
         );
+        // A new repo's first landings are stored before the rest is read:
+        // the newest one is older than the window.
+        let h = landed(IconSet::Unicode, "found/9", |f| {
+            f.unsynced = 1;
+            f.last_landed_ms = Some(NOW - 3 * 24 * HOUR);
+        });
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("Nothing in this window so far · last landing 3d ago"),
+            "{screen}"
+        );
+        assert!(!screen.contains("Nothing read yet"), "{screen}");
     }
 
     /// No repo at all, as for an account with no pull request: each feed

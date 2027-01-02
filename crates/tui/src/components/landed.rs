@@ -3611,6 +3611,7 @@ impl Component for LandedView {
                 unsynced: feed.unsynced,
                 hidden: hidden(feed),
                 then: "then what landed",
+                newest: feed.last_landed_ms.map(|at| ago(ctx.now_ms, at)),
                 any_repo: (":landed --repo owner/name", "shows what landed there"),
             };
             let partial = partial_empty(

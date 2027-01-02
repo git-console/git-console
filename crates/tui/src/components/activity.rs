@@ -2782,6 +2782,7 @@ impl Component for ActivityView {
                 unsynced: feed.unsynced,
                 hidden: hidden(feed),
                 then: "then their history",
+                newest: None,
                 any_repo: (":activity --repo owner/name", "shows what happened there"),
             };
             let partial = partial_empty(
