@@ -598,7 +598,7 @@ fn the_demo_s_open_prs_stand_the_same_on_both_tabs() {
     let following = l.press(Char('F'));
     let shipped = l.press(Char('4'));
     for (pr, says) in [
-        ("billing#1212", "approved, not merged yet"),
+        ("billing#1212", "ready to merge"),
         ("api-gateway#4815", "in review"),
     ] {
         for screen in [&following, &shipped] {
@@ -625,7 +625,7 @@ fn the_demo_s_open_prs_stand_the_same_on_both_tabs() {
         ("web-app#9935", "3h"),
         ("api-gateway#4815", "1d"),
         ("infra#318", "4m"),
-        ("billing#1212", "?"),
+        ("billing#1212", "1h"),
     ];
     for (pr, time) in mine {
         assert_eq!(
@@ -949,6 +949,7 @@ fn a_ready_pr_has_one_time_on_every_tab() {
         let words = words.join(" ");
         assert!(words.contains("ready to merge 1h"), "{screen}");
     }
+}
 
 /// Two first-time readers could not get from a failing check to its
 /// log, nor to what changed since their review, and at 80 columns the log

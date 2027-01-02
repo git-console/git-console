@@ -1705,12 +1705,126 @@ mod tests {
         }
     }
 
+    /// The row of a PR with one approval, GitHub's `decision`, and as many
+    /// approvals by bots as `bots`.
+    fn details(decision: gic_proto::ReviewDecision, bots: u64) -> gic_core::cache::PrDetailsView {
+        use gic_core::review::{Bots, Opinions};
+        gic_core::cache::PrDetailsView {
+            review_decision: Some(decision),
+            review_known: true,
+            opinions: Some(Opinions {
+                approved: 1,
+                changes_requested: 0,
+                bots: Some(Bots {
+                    approved: bots,
+                    changes_requested: 0,
+                }),
+            }),
+            runs: None,
+            stack: None,
+            read_by_viewer: None,
+            base_ref: None,
+            head_ref: None,
+            my_review: None,
+            ci_state: None,
+            head_sha: None,
+            fetched_at_ms: NOW,
+            ci_known: true,
+            ci_at_ms: NOW,
+            waiting: None,
+            waiting_not_known: None,
+            asked_at_ms: None,
+            since: None,
+            links: None,
+            head_at_ms: None,
+            retention: Default::default(),
+            size: None,
+            mergeable: None,
+            areas: None,
+            auto_merge: None,
+        }
+    }
+
+    /// The queue knows a PR ready to merge: its words and its time, for
+    /// that head, while the queue's facts are fresh, and with no other
+    /// reason whose time it could be. Bots' approvals alone stay said.
+    #[test]
+    fn the_queue_says_since_when_a_pr_is_ready() {
+        use gic_core::next::{NextRow, Reason, STALE_MS};
+        use gic_proto::ReviewDecision::Approved;
+        let t = Theme::new(IconSet::Unicode, false);
+        let review = at(Stage::Review, Track::On, 5 * HOUR);
+        let mut row = pr(4801, "api-gateway", "Fix", review);
+        let What::Pr(_, Some(stored)) = &mut row.what else {
+            unreachable!("a stored PR")
+        };
+        stored.details = Some(gic_core::cache::PrDetailsView {
+            head_sha: Some("aaa".into()),
+            ..details(Approved, 0)
+        });
+        let stored = (**stored).clone();
+        let queue = || NextRow {
+            pr: stored.clone(),
+            reasons: vec![Reason::ReadyToMerge],
+            facts_at_ms: Some(NOW - MIN),
+            not_seen_since_ms: None,
+            gates: Vec::new(),
+            looked: None,
+            stale: false,
+            reply_mark: None,
+            ask_mark: None,
+            unsent_mark: None,
+            off_mark: None,
+            move_since_ms: Some(NOW - HOUR),
+            standing: None,
+            approvals: Default::default(),
+        };
+        let said = |queue: NextRow, row: &FollowedRow, now_ms| {
+            let ready = ReadyPrs::of(std::iter::once(&queue));
+            (
+                words(row, &ready, 60, now_ms, &t),
+                since(row, &ready, now_ms),
+            )
+        };
+        let ready = |at: Option<i64>| ("ready to merge".to_owned(), at);
+        let approved = ("approved, not merged yet".to_owned(), None);
+        assert_eq!(said(queue(), &row, NOW), ready(Some(NOW - HOUR)));
+
+        let mut other_head = queue();
+        other_head.pr.details.as_mut().unwrap().head_sha = Some("bbb".into());
+        assert_eq!(said(other_head, &row, NOW), approved);
+        let gone = NextRow {
+            not_seen_since_ms: Some(NOW - HOUR),
+            ..queue()
+        };
+        assert_eq!(said(gone, &row, NOW), approved);
+        let old = NextRow {
+            facts_at_ms: Some(NOW - STALE_MS - 1),
+            ..queue()
+        };
+        assert_eq!(said(old, &row, NOW), approved);
+        let also = NextRow {
+            reasons: vec![Reason::ReadyToMerge, Reason::CiFailedOnMine],
+            ..queue()
+        };
+        assert_eq!(said(also, &row, NOW), ready(None));
+
+        let What::Pr(_, Some(stored)) = &mut row.what else {
+            unreachable!("a stored PR")
+        };
+        stored.details = Some(gic_core::cache::PrDetailsView {
+            head_sha: Some("aaa".into()),
+            ..details(Approved, 1)
+        });
+        let bots = ("approved by bots only".to_owned(), None);
+        assert_eq!(said(queue(), &row, NOW), bots);
+    }
+
     /// Review of NEX-449: an issue says of its fix what the fix's own
     /// stored row says, which its standing rests on. The decision in the
     /// read of the closing PRs is from another time.
     #[test]
     fn an_issues_fix_is_approved_only_by_its_own_row() {
-        use gic_core::review::{Bots, Opinions};
         use gic_proto::ReviewDecision::{Approved, ReviewRequired};
         let t = Theme::new(IconSet::Unicode, false);
         let said = |listed, own: Option<(gic_proto::ReviewDecision, u64)>| {
@@ -1722,40 +1836,7 @@ mod tests {
                 let What::Pr(_, Some(mut pr)) = pr(4801, "api-gateway", "Fix", review).what else {
                     unreachable!("a stored PR")
                 };
-                pr.details = Some(gic_core::cache::PrDetailsView {
-                    review_decision: Some(decision),
-                    review_known: true,
-                    opinions: Some(Opinions {
-                        approved: 1,
-                        changes_requested: 0,
-                        bots: Some(Bots {
-                            approved: bots,
-                            changes_requested: 0,
-                        }),
-                    }),
-                    runs: None,
-                    stack: None,
-                    read_by_viewer: None,
-                    base_ref: None,
-                    head_ref: None,
-                    my_review: None,
-                    ci_state: None,
-                    head_sha: None,
-                    fetched_at_ms: NOW,
-                    ci_known: true,
-                    ci_at_ms: NOW,
-                    waiting: None,
-                    waiting_not_known: None,
-                    asked_at_ms: None,
-                    since: None,
-                    links: None,
-                    head_at_ms: None,
-                    retention: Default::default(),
-                    size: None,
-                    mergeable: None,
-                    areas: None,
-                    auto_merge: None,
-                });
+                pr.details = Some(details(decision, bots));
                 pr
             });
             (
