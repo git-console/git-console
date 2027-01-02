@@ -38,7 +38,7 @@ pub const MARK: &str = "demo data";
 /// and a write key that has no dialog here.
 pub const NO_WRITE: &str = "demo data: nothing is sent";
 /// The text of a write in the demo: no editor starts there.
-pub const EXAMPLE_TEXT: &str = "An example: with your account, your editor opens for this text.";
+pub const EXAMPLE_TEXT: &str = "An example. With your account, you write this in your editor.";
 /// What a request says that the demo's world does not hold. Some views put
 /// their own words before it ("cannot read the log: …"): it says that
 /// nothing is broken.

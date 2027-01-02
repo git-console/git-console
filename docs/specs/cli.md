@@ -411,8 +411,8 @@ lines instead (then h/l scroll sideways) and saves the choice in the
 same prefs file (`diff_no_wrap`). From 160 columns of diff the old and
 the new side show side by side: a hunk's removed and added lines pair
 up, a context line is on both sides, and a file that only adds or only
-removes stays unified. `s` cycles by width, unified and split; the
-diff's header says which, at its end.
+removes stays unified. `s` shows the other layout, then this one again,
+then goes by width; the diff's header says which, at its end.
 
 Hidden characters in code are shown, as GitHub's banner for
 hidden or bidirectional text does: a file's header says `3 hidden

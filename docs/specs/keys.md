@@ -254,7 +254,7 @@ each one.
 | `R` | checks | re-run failed jobs |
 | `s` | list | sort |
 | `s` | PR | resolve or unresolve the chosen thread |
-| `s` | diff | split, unified, or by width |
+| `s` | diff | the other layout (split or unified), then back, then by width |
 | `t` | PR | thread outline |
 | `t` | diff | files pane: from 140 columns it shows beside the diff and `t` hides or shows it (kept per account); from 100 columns `t` opens it beside the diff; below 100 columns `t` shows the tree in place of the diff, with the keys |
 | `t` | log | times |

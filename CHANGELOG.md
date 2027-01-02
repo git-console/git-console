@@ -24,6 +24,8 @@ tool copies the matching section into the GitHub release notes.
   stays for 14 days.
 
 ### Changed
+- `s` in the diff changes the layout at the first press. On a wide screen with
+  one column it only changed the word in the header.
 - Landed shows the first rows of a repository that is new to gic in seconds:
   3 s in place of 10 s for `cli/cli`, about 10 s in place of 26 s for
   `pandas-dev/pandas`.

@@ -257,7 +257,7 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::char('s')],
         hint: "s",
-        label: "split, unified or by width",
+        label: "the other layout: split or unified, then by width",
         priority: 4,
         group: Group::View,
         short: "split",
@@ -2290,9 +2290,29 @@ impl DiffView {
     /// NEX-295).
     fn splits(&self, cols: usize) -> bool {
         match self.mode {
-            Mode::Auto => cols + usize::from(self.rail_on.get()) + HUNK_RAIL >= SPLIT_FROM,
+            Mode::Auto => self.wide(cols),
             Mode::Unified => false,
             Mode::Split => true,
+        }
+    }
+
+    /// `Mode::Auto` shows the lines side by side at `cols` columns.
+    fn wide(&self, cols: usize) -> bool {
+        cols + usize::from(self.rail_on.get()) + HUNK_RAIL >= SPLIT_FROM
+    }
+
+    /// The layout after this one. The first press changes what is on
+    /// screen, the second one changes it back, and the third one goes by
+    /// width again.
+    fn next_mode(&self) -> Mode {
+        let (by_width, other) = match self.wide(self.cols.get()) {
+            true => (Mode::Split, Mode::Unified),
+            false => (Mode::Unified, Mode::Split),
+        };
+        match self.mode {
+            Mode::Auto => other,
+            mode if mode == other => by_width,
+            _ => Mode::Auto,
         }
     }
 
@@ -4707,11 +4727,7 @@ impl DiffView {
                 return Action::Send(Command::DiffWrap(self.wrap));
             }
             (LAYOUT, _) => {
-                self.mode = match self.mode {
-                    Mode::Auto => Mode::Unified,
-                    Mode::Unified => Mode::Split,
-                    Mode::Split => Mode::Auto,
-                };
+                self.mode = self.next_mode();
                 self.reshow();
                 self.note(match self.mode {
                     Mode::Auto => "split from 160 columns, else unified",
@@ -10055,6 +10071,23 @@ mod tests {
 
     fn head_text() -> String {
         (1..=61).map(|n| format!("l{n}\n")).collect()
+    }
+
+    /// `s`: the first press changes what is on screen at every width, the
+    /// second one changes it back, and the third one goes by width.
+    #[test]
+    fn the_first_s_changes_the_layout_at_every_width() {
+        for (cols, by_width) in [(80, false), (SPLIT_FROM - 2, false), (SPLIT_FROM, true)] {
+            let mut v = gapped(cols);
+            let mut seen = vec![v.splits(cols)];
+            for _ in 0..3 {
+                press(&mut v, KeyCode::Char('s'));
+                seen.push(v.splits(cols));
+            }
+            let other = !by_width;
+            assert_eq!(seen, [by_width, other, by_width, by_width], "{cols}");
+            assert_eq!(v.mode, Mode::Auto, "{cols}");
+        }
     }
 
     fn gapped(cols: usize) -> DiffView {
