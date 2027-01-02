@@ -1231,6 +1231,53 @@ fn a_read_with_no_cache_and_no_token_is_an_auth_error() {
     }
 }
 
+/// A cache that another command filled says nothing about the queue, a
+/// section or an issue tab that GitHub was never read for. Such a list is
+/// `not_found` (4), with what to run: no rows and exit 0 read as "nothing
+/// waits" (after `gic sync`, which does not read the queue). Once it was
+/// read, no rows mean none.
+#[test]
+fn a_list_never_read_is_not_an_empty_list() {
+    let sb = Sandbox::new("list-never-read");
+    let ev = fixture::Events::new(&sb.root.join("cache"), &sb.root.join("state"));
+    let lists = [
+        &["next"][..],
+        &["pr", "list"],
+        &["issue", "list"],
+        &["issue", "triage"],
+    ];
+    for args in lists {
+        let out = sb.run(args, &[]);
+        assert_eq!(out.status.code(), Some(4), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+        let err = json_error(&out);
+        assert_eq!(err["error"]["code"], "not_found", "{args:?}");
+        let said = err["error"]["message"].as_str().unwrap();
+        assert!(said.ends_with("not read from GitHub yet"), "{said}");
+        let hint = err["error"]["remediation"].as_str().unwrap();
+        assert!(hint.contains("--sync"), "{args:?}: {hint}");
+    }
+    let now = gic_core::time::now_ms();
+    ev.rt_block(
+        ev.cache
+            .record_section_fetch(gic_core::cache::SectionFetch {
+                section_key: gic_core::next::Source::Mine.section().key.clone(),
+                started_ms: now,
+                finished_ms: now,
+                complete: true,
+                total: 0,
+                prs: vec![],
+                hidden: None,
+                read_all: true,
+            }),
+    )
+    .unwrap();
+    let out = sb.run(&["next"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["items"].as_array().unwrap().len(), 0);
+}
+
 #[test]
 fn doctor_runs_with_a_broken_config_and_names_it() {
     let sb = Sandbox::new("doctor-cfg");

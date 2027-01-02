@@ -25,6 +25,10 @@ tool copies the matching section into the GitHub release notes.
   none. The title of the x-ray keeps its margin when it wraps.
 
 ### Fixed
+- `gic next`, `gic pr list`, `gic issue list` and `gic issue triage` exit with 4
+  and say what to run when GitHub was never read for that list. Before, they
+  printed no rows with exit 0, which a script or an agent reads as "nothing
+  waits".
 - A section or an issue tab that names several repos, organizations or authors
   (`repo:cli/cli repo:astral-sh/uv`) lists the items of all of them. Before, it
   was empty, also after `gic config import-gh-dash`.
