@@ -8866,6 +8866,53 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
         v
     }
 
+    /// A repo asked for by the name it had before a rename gives the same
+    /// answer as by its name now, and the feeds say that name. They said
+    /// that the repo had not synced yet.
+    #[test]
+    fn a_repo_is_found_by_its_old_name() {
+        let sb = Sandbox::new("old-repo-name");
+        let config = "[[issues.tabs]]\ntitle = \"Mine\"\nquery = \"is:issue author:@me\"\n";
+        std::fs::write(sb.root.join("config/config.toml"), config).unwrap();
+        let store = fixture::Events::new(&sb.root.join("cache"), &sb.root.join("state"));
+        let now = gic_core::time::now_ms();
+        store.store_issue_ships("is:issue author:@me", now);
+        store
+            .rt_block(store.cache.record_old_name("org/was".into(), 7, now))
+            .unwrap();
+        let run = |args: &[&str]| -> serde_json::Value {
+            let out = sb.run(args, &[]);
+            assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+            serde_json::from_slice(&out.stdout).unwrap()
+        };
+        for command in [&["activity"][..], &["landed"], &["issue", "list"]] {
+            let ask = |repo| run(&[command, &["--repo", repo, "--json"]].concat());
+            let (new, old) = (ask("org/app"), ask("org/was"));
+            assert!(!new["items"].as_array().unwrap().is_empty(), "{command:?}");
+            assert_eq!(old["items"], new["items"], "{command:?}");
+            assert_eq!(new["meta"]["repo_hint"], serde_json::Value::Null);
+            if command != ["issue", "list"] {
+                assert_eq!(old["meta"]["repo_status"], "read", "{command:?}");
+                let says = "org/was is now org/app: use its new name";
+                assert_eq!(old["meta"]["repo_hint"], says, "{command:?}");
+            }
+        }
+        // The TUI's feed keeps the name asked for: a view compares it.
+        let filter = gic_core::events::Filter {
+            repo: Some("org/was".into()),
+            ..Default::default()
+        };
+        let window = gic_core::cache::Window {
+            now_ms: now,
+            ..Default::default()
+        };
+        let feed = store.cache.event_feed(filter.clone(), window, vec![7, 8]);
+        let feed = store.rt_block(feed).unwrap();
+        assert_eq!((feed.rows.len(), &feed.filter), (3, &filter));
+        let show = |issue| run(&["issue", "show", issue, "--json"])["items"].clone();
+        assert_eq!(show("org/was#101"), show("org/app#101"));
+    }
+
     /// #645: the daily prune forgets the issue tabs the config has no more;
     /// not a command that connects with another config (review of #679),
     /// and not a config that does not load.

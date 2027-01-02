@@ -142,10 +142,11 @@ pub async fn list(
     }
     let host = src.cache.account().host.clone();
     let vis = src.cache.visibility().await?;
+    let repo = name_now(args.repo.as_deref(), src).await?;
     let records = ir::issue_list_records(
         &src.account,
         &tab,
-        args.repo.as_deref(),
+        repo.as_deref(),
         &view,
         limit,
         src.now_ms,
@@ -221,6 +222,18 @@ fn triage_line(r: &Value, now_ms: i64) -> String {
         text(r, "title"),
         why.join(" · ")
     )
+}
+
+/// The name that the rows of `--repo` hold: its name now, also when it was
+/// asked for by an old one.
+async fn name_now(asked: Option<&str>, src: &Source) -> Result<Option<String>> {
+    let Some(asked) = asked else {
+        return Ok(None);
+    };
+    let known = src.cache.named_repo(asked.to_owned()).await?;
+    Ok(Some(
+        known.map_or_else(|| asked.to_owned(), |r| r.full_name),
+    ))
 }
 
 /// `gic issue triage`: the triage queue as stored (NEX-424).

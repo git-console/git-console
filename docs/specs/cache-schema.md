@@ -277,12 +277,13 @@ CREATE TABLE meta (
 CREATE TABLE repos (
   repo_db_id    INTEGER PRIMARY KEY,  -- unique within one host; one host per file
   node_id       TEXT NOT NULL UNIQUE,
-  full_name     TEXT NOT NULL,        -- mutable
+  full_name     TEXT NOT NULL,        -- mutable; each read of the default branch stores it
   is_private    INTEGER NOT NULL CHECK (is_private IN (0, 1)),
   fetched_at_ms INTEGER NOT NULL
 ) STRICT;
 
-CREATE TABLE repo_names (             -- resolves old owner/repo refs (ADR 0006)
+CREATE TABLE repo_names (             -- resolves old owner/repo refs (ADR 0006): each
+                                      -- name the host gave, or answered with the repo
   full_name     TEXT NOT NULL COLLATE NOCASE,
   repo_db_id    INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
   first_seen_ms INTEGER NOT NULL,

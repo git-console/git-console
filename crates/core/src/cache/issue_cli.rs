@@ -7,7 +7,7 @@ use super::Cache;
 use crate::{Error, Result};
 
 impl Cache {
-    /// The stored issue `owner/name#number`, by the repo's stored name
+    /// The stored issue `owner/name#number`, by a name the repo has or had
     /// (any case); `None`: not in the cache.
     pub async fn find_issue(
         &self,
@@ -21,7 +21,10 @@ impl Cache {
                 .query_row(
                     "SELECT i.repo_db_id FROM issues i
                      JOIN repos r ON r.repo_db_id = i.repo_db_id
-                     WHERE r.full_name = ?1 COLLATE NOCASE AND i.number = ?2",
+                     JOIN repo_names n ON n.repo_db_id = i.repo_db_id
+                     WHERE n.full_name = ?1 COLLATE NOCASE AND i.number = ?2
+                     ORDER BY r.full_name = ?1 COLLATE NOCASE DESC, n.last_seen_ms DESC
+                     LIMIT 1",
                     params![full_name, number],
                     |r| r.get(0),
                 )

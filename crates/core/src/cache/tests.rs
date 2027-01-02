@@ -10441,7 +10441,10 @@ mod events {
             full_name: "cli/cli".into(),
             is_private: false,
         };
-        cache.record_config_repo(repo, NOW - 20, NOW).await.unwrap();
+        cache
+            .record_config_repo("cli/cli".into(), repo, NOW - 20, NOW)
+            .await
+            .unwrap();
         let pruned = cache.prune_if_due(NOW, vec!["s".into()]).await.unwrap();
         assert!(pruned.is_some(), "the first prune of a new cache runs");
         assert_eq!(cache.repo_id("cli/cli".into()).await.unwrap(), Some(3));

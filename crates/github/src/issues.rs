@@ -211,6 +211,12 @@ pub struct SearchData {
     pub search: Search,
 }
 
+impl crate::search::Found for SearchData {
+    fn found(&self) -> u64 {
+        self.search.issue_count
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Search {

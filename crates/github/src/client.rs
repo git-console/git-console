@@ -248,7 +248,9 @@ pub struct Answer<T> {
     /// Host paths of explicit access errors. A caller can identify missing
     /// rows without treating the number of errors as a row count.
     pub denied_paths: Vec<Vec<serde_json::Value>>,
-    /// `graphql_nodes` only: the places of the IDs GitHub has no node for.
+    /// `graphql_nodes`: the places of the IDs GitHub has no node for.
+    /// `graphql_partial`: those of the repos a search names
+    /// (`search::with_repos`) that GitHub does not know.
     pub gone: Vec<usize>,
 }
 
@@ -1381,6 +1383,18 @@ impl GqlError {
             .is_some_and(|names| matches!(names[..], [.., "checkSuite", "app"]))
     }
 
+    /// The number of the repo that a search names (`search::with_repos`).
+    fn named_repo(&self) -> Option<usize> {
+        let [alias] = self.path.as_deref()? else {
+            return None;
+        };
+        alias
+            .as_str()?
+            .strip_prefix(crate::search::NAMED)?
+            .parse()
+            .ok()
+    }
+
     /// The whole rollup refused: the token lacks "Commit statuses". Its
     /// `null` would read as "no checks", so the read fails.
     fn withholds_rollup(&self) -> bool {
@@ -1626,6 +1640,20 @@ fn decode<T: DeserializeOwned>(
     if let Some(e) = limit.filter(|_| asked != Asked::Mutation) {
         return Err(error_of(host, headers, e, asked));
     }
+    // The repos a search names, asked for beside it: what GitHub says of
+    // one tells nothing of the rows.
+    let mut unknown = Vec::new();
+    if asked == Asked::Partial {
+        (env.errors).retain(|e| match e.named_repo() {
+            None => true,
+            Some(i) => {
+                if e.kind.as_deref() == Some("NOT_FOUND") {
+                    unknown.push(i);
+                }
+                false
+            }
+        });
+    }
     // Nodes an organization kept from the token (NEX-63).
     let deny = |e: &GqlError| {
         let saml = e
@@ -1673,7 +1701,11 @@ fn decode<T: DeserializeOwned>(
                 scopes: scopes(headers),
                 denied,
                 denied_paths,
-                gone,
+                gone: if partial && gone.is_empty() {
+                    unknown
+                } else {
+                    gone
+                },
             }),
             (_, _, Some(d)) => Err(d.error(host)),
             (_, _, None) => Err(bad("answer has no data".into())),
@@ -1695,7 +1727,7 @@ fn decode<T: DeserializeOwned>(
         scopes: scopes(headers),
         denied: Vec::new(),
         denied_paths: Vec::new(),
-        gone: Vec::new(),
+        gone: unknown,
     })
 }
 

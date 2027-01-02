@@ -41,6 +41,7 @@ fn host(prs: Vec<PrRecord>) -> Arc<State> {
     let quiet = || Ok(ActivityPage::NotModified);
     (state.activity.lock().unwrap()).extend(std::iter::repeat_with(quiet).take(5000));
     let tip = crate::landed::DefaultTip {
+        repo: None,
         branch: "main".into(),
         committed_at_ms: clock() - ms_of(24 * 60 * MIN),
     };

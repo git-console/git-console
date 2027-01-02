@@ -4166,6 +4166,7 @@ pub(super) fn record_repo(conn: &Connection, repo: &RepoRecord, started_ms: i64)
 /// between the two writes, and the world mark then failed.
 pub(super) fn record_config_repo(
     conn: &mut Connection,
+    asked: &str,
     repo: &RepoRecord,
     started_ms: i64,
     now_ms: i64,
@@ -4174,8 +4175,42 @@ pub(super) fn record_config_repo(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin write", e))?;
     upsert_repo(&tx, repo, started_ms)?;
+    if !asked.eq_ignore_ascii_case(&repo.full_name) {
+        record_name(&tx, asked, repo.db_id, started_ms)?;
+    }
     mark_in_world(&tx, repo.db_id, now_ms)?;
     tx.commit().map_err(|e| Error::cache("commit repo", e))
+}
+
+/// A repo's name and visibility as the host says them now. The same as
+/// the stored ones: nothing is written.
+pub(super) fn record_repo_now(
+    conn: &mut Connection,
+    repo_db_id: u64,
+    now: crate::landed::RepoNow,
+    started_ms: i64,
+) -> Result<()> {
+    let stored: Option<(String, String, bool)> = conn
+        .query_row(
+            "SELECT node_id, full_name, is_private FROM repos WHERE repo_db_id = ?1",
+            [to_i64(repo_db_id, "repo ID")?],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read a repo's name", e))?;
+    let Some((node_id, full_name, is_private)) = stored else {
+        return Ok(());
+    };
+    if full_name == now.full_name && is_private == now.is_private {
+        return Ok(());
+    }
+    let repo = RepoRecord {
+        db_id: repo_db_id,
+        node_id,
+        full_name: now.full_name,
+        is_private: now.is_private,
+    };
+    record_repo(conn, &repo, started_ms)
 }
 
 /// A repo and its name, inside the caller's transaction.
@@ -4198,16 +4233,26 @@ pub(super) fn upsert_repo(tx: &Connection, repo: &RepoRecord, started_ms: i64) -
         ],
     )
     .map_err(|e| Error::cache(format!("store repo {}", repo.db_id), e))?;
-    // Its name, so an old name still finds it (ADR 0006, NEX-53).
-    tx.execute(
+    record_name(tx, &repo.full_name, repo.db_id, started_ms)
+}
+
+/// A name that the host answers with this repo, now or before a rename: it
+/// still finds the repo (ADR 0006, NEX-53).
+pub(super) fn record_name(
+    conn: &Connection,
+    full_name: &str,
+    repo_db_id: u64,
+    started_ms: i64,
+) -> Result<()> {
+    conn.execute(
         "INSERT INTO repo_names (full_name, repo_db_id, first_seen_ms, last_seen_ms)
          VALUES (?1, ?2, ?3, ?3)
          ON CONFLICT (full_name, repo_db_id) DO UPDATE SET
            first_seen_ms = min(first_seen_ms, excluded.first_seen_ms),
            last_seen_ms = max(last_seen_ms, excluded.last_seen_ms)",
-        params![repo.full_name, to_i64(repo.db_id, "repo ID")?, started_ms],
+        params![full_name, to_i64(repo_db_id, "repo ID")?, started_ms],
     )
-    .map_err(|e| Error::cache(format!("store the name of repo {}", repo.db_id), e))?;
+    .map_err(|e| Error::cache(format!("store the name of repo {repo_db_id}"), e))?;
     Ok(())
 }
 
