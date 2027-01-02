@@ -686,7 +686,7 @@ fn repo_name(text: &str) -> std::result::Result<String, String> {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
 pub struct LandedArgs {
-    /// Only this repo (owner/name).
+    /// Only this repo (owner/name); --sync then reads only it.
     #[arg(long, value_name = "OWNER/NAME", value_parser = repo_name)]
     pub repo: Option<String>,
     /// How far back: 30m, 12h or 7d, at most 30d, or `last` (mapped
@@ -701,7 +701,7 @@ pub struct LandedArgs {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
 pub struct ActivityArgs {
-    /// Only this repo (owner/name).
+    /// Only this repo (owner/name); --sync then reads only it.
     #[arg(long, value_name = "OWNER/NAME", value_parser = repo_name)]
     pub repo: Option<String>,
     /// Only this person (login).

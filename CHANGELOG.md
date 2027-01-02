@@ -6,6 +6,11 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Changed
+- `gic landed --repo R --sync` and `gic activity --repo R --sync`, and the MCP
+  tools `landed` and `activity` with `repo`, read only that repo from GitHub.
+  Before, they read every repo of your world first: minutes with a few busy ones.
+
 ## 0.1.1 - 2027-01-02
 
 A section that names several repos is no longer empty. A list that was never

@@ -1561,6 +1561,8 @@ and `skills/gic/SKILL.md` teaches agents to use them.
   that is not a terminal, get none of these lines.
   The sync of my world also reads up to 20 older pages of each repo whose
   events do not reach back 30 days yet; `new_events` counts only new ones.
+  `activity --sync` and `landed --sync` sync my world the same way; with
+  `--repo` they read only that repo, and the others keep their age.
 - **`sync --full [--repo R]`** also reads my world's history again: for
   each repo (or only `R`, which must be in the cache), its events (as far
   back as a first sync reads: 10 pages; later syncs read on, back to 30
