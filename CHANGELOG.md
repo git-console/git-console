@@ -6,6 +6,12 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Fixed
+- Landed links a commit to its pull request also where the project closes the
+  pull request and does not merge it, as curl, PyTorch, Apache Spark, Node.js,
+  OpenSSL, PHP and Go do. Every such change read as a direct push that skipped
+  review. Where the pull request is not certain, `pr` says `unknown`.
+
 ## 0.1.2 - 2027-01-02
 
 `gic sync` now also fills the queue, and a first sync of busy repos ends minutes
@@ -94,10 +100,6 @@ or failed. CI, reverts and merges on main are known in many more cases.
 - CI on the default branch says failed or cancelled for far more commits of a
   busy repo. It was `unknown` until the failed checks were read by name, a few
   per sync: 391 of the 502 landings of home-assistant/core.
-- Landed links a commit to its pull request also where the project closes the
-  pull request and does not merge it, as curl, PyTorch, Apache Spark, Node.js,
-  OpenSSL, PHP and Go do. Every such change read as a direct push that skipped
-  review. Where the pull request is not certain, `pr` says `unknown`.
 
 ## 0.1.1 - 2027-01-02
 
