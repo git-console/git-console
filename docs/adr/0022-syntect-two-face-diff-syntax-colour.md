@@ -47,8 +47,9 @@ its theme apply.
 - `cargo deny` reports RUSTSEC-2025-0141 (bincode 1.x unmaintained).
   syntect uses bincode only to read the syntax and theme data built into
   the binary, never host data. `deny.toml` ignores it with that reason;
-  review by 2027-03-27, and drop the ignore when syntect ships PR #694
-  (serde-wincode).
+  review by 2027-03-27. syntect closed its PR #694 and merged #705
+  (serde-wincode) in its place. No release has it yet (5.3.0 is the
+  newest): drop the ignore with the first one that does.
 - +2.7 MB of binary for 213 languages. syntect alone would save 0.7 MB but
   lacks TypeScript and TOML.
 - A file whose text GitHub cuts (about 512 KB) stays plain, as does a
