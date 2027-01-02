@@ -13,6 +13,8 @@ tool copies the matching section into the GitHub release notes.
   Snoozed tab says `wake`.
 - A filter that hides every row names the command that looks everywhere, such as
   `:search lock`. The command box says when nothing matches.
+- `gic demo`: approve, comment, merge and the other writes of a pull request
+  open their real dialog, so you can learn them. `y` sends nothing, and says so.
 - `o` in the diff opens GitHub at the line on screen, not at the top of the
   page. `y` there also copies a link to that line.
 
@@ -24,6 +26,8 @@ tool copies the matching section into the GitHub release notes.
 - A diff title cut at the edge of the screen ends in `⋯`.
 - `gic demo`: the x-ray of a pull request opened from the queue knows its
   threads.
+- `gic demo`: Enter on a red branch of the CI board leads to the failing log, and
+  `:landed` and `:activity` take their filters.
 
 ## 0.1.1 - 2027-01-02
 
