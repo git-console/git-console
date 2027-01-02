@@ -302,6 +302,9 @@ const KIND_PARAMS: &[(&str, &[&str])] = &[
             "issue_comment",
         ],
     ),
+    ("path", &["comment"]),
+    ("line", &["comment"]),
+    ("side", &["comment"]),
     ("thread", &["reply", "resolve", "unresolve"]),
     ("login", &["request_review"]),
     ("add", &["issue_label", "issue_assign"]),
@@ -766,6 +769,9 @@ const TOOLS: &[ToolDef] = &[
             WRITE_PR,
             WRITE_ISSUE,
             THREAD,
+            PATH,
+            LINE,
+            SIDE,
             LOGIN,
             BODY,
             ADD,
@@ -802,6 +808,24 @@ const WRITE_ISSUE: Param = param(
     Place::Positional,
     "An issue: owner/repo#123, a URL or an issue: ID.",
 );
+const PATH: Param = param(
+    "path",
+    Kind::Text,
+    Place::Flag("--path"),
+    "Comment on this file of the diff; needs `line`.",
+);
+const LINE: Param = param(
+    "line",
+    Kind::Text,
+    Place::Flag("--line"),
+    "Its line in the diff, or a range: 42 or 40-42.",
+);
+const SIDE: Param = param(
+    "side",
+    Kind::Choice(diff_sides),
+    Place::Flag("--side"),
+    "old: `line` is one the PR removes. Default: new.",
+);
 const ADD: Param = param(
     "add",
     Kind::Texts,
@@ -826,6 +850,15 @@ const DUPLICATE_OF: Param = param(
     Place::Flag("--duplicate-of"),
     "The issue it duplicates.",
 );
+
+/// `pr comment --side`'s values, as clap names them.
+fn diff_sides() -> Vec<String> {
+    gic_core::grammar::DiffSide::value_variants()
+        .iter()
+        .filter_map(|v| v.to_possible_value())
+        .map(|v| v.get_name().to_owned())
+        .collect()
+}
 
 /// `issue close --reason`'s values, as clap names them.
 fn close_reasons() -> Vec<String> {
@@ -864,6 +897,9 @@ const SEND: ToolDef = ToolDef {
         WRITE_PR,
         WRITE_ISSUE,
         THREAD,
+        PATH,
+        LINE,
+        SIDE,
         LOGIN,
         BODY,
         ADD,

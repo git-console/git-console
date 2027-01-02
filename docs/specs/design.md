@@ -2831,6 +2831,14 @@ is the form for a column or a cut line; wide is the form for text.
   more than one, then the section (`impl Session {`) muted.
   The lines it skips come first, muted: `⋯ 81 unchanged lines`. A head
   that does not parse shows as is.
+  The line cursor (`J` `K`, founder 2027-01-02) is the cursor of every
+  list: `›` in the first column and the selection tone over the chosen
+  lines, a range with the cursor at the end that moves. In the split view
+  only the chosen side has the tone, so the side is seen and not told.
+  Three rows stay between it and the screen's edge. While it is on, the
+  current hunk is the cursor's, the footer starts with `esc leave`,
+  `j/k move`, `c comment` and `J/K more lines`, and a range says its
+  length in the header (`12 lines chosen`).
   The current hunk (NEX-295, founder 2026-11-03: D1 a, diff v3 mockup)
   is the one under the first row below the sticky file header; when
   that row is in no hunk (a file header, the generated files' fold), the

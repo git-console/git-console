@@ -507,7 +507,7 @@ pub enum Did {
     Open,
     /// It closes; the entry the cursor was on, for the next opening.
     Closed(Option<Last>),
-    Chosen(Last, Action),
+    Chosen(Last, Box<Action>),
 }
 
 impl GoTo {
@@ -567,7 +567,8 @@ impl GoTo {
                     kind: e.kind,
                     what: e.what.clone(),
                 };
-                Did::Chosen(last, act(&e.open, now_ms, tz, queries))
+                let action = act(&e.open, now_ms, tz, queries);
+                Did::Chosen(last, Box::new(action))
             }
         }
     }

@@ -2588,12 +2588,17 @@ pub struct WriteMeta {
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct WriteRow {
-    /// `approve`, `request_changes`, `comment`, `reply`, `resolve`,
-    /// `unresolve`, `ready`, `draft`, `request_review`, `merge`, `close`
-    /// or `reopen`.
+    /// `approve`, `request_changes`, `comment`, `line_comment`, `reply`,
+    /// `resolve`, `unresolve`, `ready`, `draft`, `request_review`,
+    /// `merge`, `close` or `reopen`.
     pub action: &'static str,
     /// The review thread's ID, for thread writes.
     pub thread: Option<String>,
+    /// The lines of the diff a `line_comment` is on. Left out, never
+    /// `null`, for other writes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "WritePlace")]
+    pub place: Option<WritePlace>,
     /// The login asked for a review, for `request_review`.
     pub reviewer: Option<String>,
     /// For `merge`: `queue` (the base's merge queue), `auto_merge`
@@ -2617,6 +2622,20 @@ pub struct WriteRow {
     pub outcome: &'static str,
     pub message: Option<String>,
     pub trust: Trust,
+}
+
+/// Lines of a PR's diff.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct WritePlace {
+    pub path: String,
+    /// The line, or the last one of a range.
+    pub line: u32,
+    /// `new`: the line's number in the file at the head. `old`: in the
+    /// file before the PR.
+    pub side: &'static str,
+    /// The first line of a range; `null`: one line.
+    pub start_line: Option<u32>,
+    pub start_side: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]

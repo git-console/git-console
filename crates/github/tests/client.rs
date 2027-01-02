@@ -2267,6 +2267,7 @@ mod writes {
                 },
                 node_id: "PR_1".into(),
                 thread: Some("PRRT_1".into()),
+                place: None,
                 seen_head: None,
             },
             kind,
@@ -2383,6 +2384,67 @@ mod writes {
             .unwrap();
         mock1.assert_async().await;
         mock2.assert_async().await;
+    }
+
+    /// A comment on the diff is one review with one thread, for the
+    /// commit the user saw. With a pending review the thread joins it.
+    /// The answers are GitHub's (sandbox PR, 2027-01-02): with a pending
+    /// review, a line outside the diff answers `thread: null` and no
+    /// error, which is no comment.
+    #[tokio::test]
+    async fn a_comment_on_the_diff_is_one_thread() {
+        use gic_core::web::DiffLine;
+        let on = |start, line, pending| {
+            let mut w = write(WriteKind::LineComment, pending);
+            w.target.thread = None;
+            w.target.place = Some(gic_core::review::Place {
+                path: "lc.txt".into(),
+                start,
+                line,
+                code: vec![],
+                lines: 1,
+            });
+            w
+        };
+        let pending = || {
+            Some(PendingReview {
+                id: "PRR_9".into(),
+                comments: 1,
+                commit_oid: None,
+            })
+        };
+        let sent = |variables: serde_json::Value, answer: serde_json::Value, w: Write| async move {
+            let (server, gh) = setup().await;
+            let mock = server
+                .mock_async(|when, then| {
+                    when.method("POST")
+                        .json_body_includes(json!({ "variables": variables }).to_string());
+                    then.status(200).json_body(json!({ "data": answer }));
+                })
+                .await;
+            let said = gh.write(&w).await;
+            mock.assert_async().await;
+            said
+        };
+        let review = json!({ "addPullRequestReview": { "pullRequestReview": { "id": "PRR_2" } } });
+        let one = json!({ "id": "PR_1", "event": "COMMENT", "commit": OID, "threads": [
+            { "path": "lc.txt", "line": 12, "side": "LEFT", "body": "looks good" }] });
+        sent(one, review.clone(), on(None, DiffLine::Old(12), None))
+            .await
+            .unwrap();
+        let range = json!({ "event": "COMMENT", "threads": [
+            { "path": "lc.txt", "startLine": 10, "startSide": "LEFT", "line": 11, "side": "RIGHT" }] });
+        let w = on(Some(DiffLine::Old(10)), DiffLine::New(11), None);
+        sent(range, review, w).await.unwrap();
+
+        let joins = json!({ "review": "PRR_9", "path": "lc.txt", "line": 11, "side": "RIGHT" });
+        let thread = json!({ "addPullRequestReviewThread": { "thread": { "id": "PRRT_kwDOU-ySdc7LT_eh" } } });
+        let w = on(None, DiffLine::New(11), pending());
+        sent(joins, thread, w).await.unwrap();
+        let none = json!({ "addPullRequestReviewThread": { "thread": null } });
+        let w = on(None, DiffLine::New(30), pending());
+        let err = sent(json!({ "line": 30 }), none, w).await.unwrap_err();
+        assert!(err.to_string().contains("made no change"), "{err}");
     }
 
     /// A write is sent once: a 502 or a timeout is reported, never retried

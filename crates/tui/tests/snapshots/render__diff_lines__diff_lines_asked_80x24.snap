@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/support/diff_lines.rs
+expression: screen
+---
+" gic · #4812 › diff                                               synced 2m ago "
+" org/api-gateway#4812 · 5 files · +40006 −40001 · on 3f7d57f · 0/3 seen         "
+"─ M src/session.rs  +2 −1 · 1 thread · not seen · file 1/5 ────────────────────┃"
+"       ⋯ 81 unchanged lines · lines 82-86 · impl Session { · ◦ not seen        ┃"
+"▌ 82 82       fn refresh(&mut self) {                                          ┃"
+"▌ 83 83           let token = cache.get();                                     ┃"
+"▌ 84┌ confirm · nothing is sent without y ─────────────────────────────────┐   ┃"
+"▌◉  │ Comment on the diff of org/api-gateway#4812                          │   ┃"
+"▌   │ as torben@github.com                                                 │   ┃"
+"›   │ head commit 3f7d57f23ba5                                             │   ┃"
+"▌ 85│ src/session.rs, old line 84 to line 85                               │   ┃"
+"▌   │   -        let _guard = lock.lock();                                 │   ┃"
+"─ R │   +        let guard = lock.lock();                                  │───┃"
+"    │   +        drop(guard);                                              │   ┃"
+"╎  1│                                                                      │   ┃"
+"╎  2│ │ Why no lock here?                                                  │   ┃"
+"╎   └ y send · n/q/esc/enter cancel ───────────────────────────────────────┘   ┃"
+"─ M fixtures/big.json  +40000 −40000 · file 3/5 ───────────────────────────────┃"
+"   too large to show here (80000 changed lines) · not checked for moves        ┃"
+"─ D assets/logo.png  +0 −0 · file 4/5 ─────────────────────────────────────────┃"
+"   binary file                                                                 ┃"
+"─ A src/lock.rs  +3 −0 · not seen · file 5/5 ──────────────────────────────────+"
+"       new file · 3 lines · ◦ not seen                                         +"
+"                                                                                "

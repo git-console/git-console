@@ -478,6 +478,7 @@ fn every_write_is_refused_and_says_nothing_is_sent() {
         pr_ref: pr_ref.clone(),
         node_id: "PR_demo".into(),
         thread: None,
+        place: None,
         seen_head: Some(world::head(4812)),
     };
     let plan = crate::viewed::Plan {

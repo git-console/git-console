@@ -13,7 +13,7 @@ expression: screen
 " -│   overlap                 Show the open PRs that change the same files   │d "
 " ?│   approve          write  Approve the pull request, for its head commit  │w "
 "  │   request-changes  write  Request changes, with a text                   │  "
-"  │   comment          write  Comment on the pull request, not on a line     │  "
+"  │   comment          write  Comment on the pull request or on its diff     │  "
 "  │ ──────────────────────────────────────────────────────────────────────── │  "
 "  │ Go to the list, a --section, or your PRs with --mine                     │  "
 "  └ up/down choose · tab accept · enter run · esc close ─────────────────────┘  "

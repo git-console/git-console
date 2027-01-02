@@ -141,6 +141,7 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | `x` in PR view (ADR 0019) | `tool pr close\|reopen <id> [--confirm <plan_id>]` (built, NEX-167) | `pr_write_plan` / `pr_write_send`, kinds `close`, `reopen` (built, NEX-167) | write, confirmed |
 | `R` in PR view (ADR 0019) | `tool pr request-review <id> <login> [--confirm <plan_id>]` (built, NEX-45; anyone the repo can assign: NEX-167) | `pr_write_plan` / `pr_write_send`, kind `request_review` | write, confirmed |
 | The other review keys in the PR view (ADR 0019) | `tool pr request-changes\|comment\|reply\|unresolve\|ready\|draft <id> … [--confirm <plan_id>]` (built, NEX-45) | `pr_write_plan` / `pr_write_send` (built, NEX-174) | write, confirmed |
+| `J`/`K` then `c` in the diff (ADR 0019, amended 2027-01-02) | `tool pr comment <id> --path <file> --line <n[-m]> [--side new\|old] [--confirm <plan_id>]` | `pr_write_plan` / `pr_write_send`, kind `comment` with `path`, `line`, `side` | write, confirmed |
 | `R` on a failed job in `:ci <pr>` (ADR 0024) | `tool ci rerun <id> [--confirm <plan_id>]` (built, NEX-31) | `pr_write_plan` / `pr_write_send`, kind `ci_rerun` | write, confirmed |
 | `:activity` (`A`) | `tool activity --ndjson [--after <cursor>]` | `activity` (built, NEX-174) | read, built (NEX-49, NEX-62) |
 | `:landed` (`L`) | `tool landed --ndjson` | `landed` (built, NEX-174) | read, built (NEX-50, NEX-62) |
@@ -183,7 +184,7 @@ Each box ends with a gate; the dogfood phase is the one that decides whether the
 
 P0 order (founder, 2026-09-25, after `docs/research/engineering/19-change-flow-and-correlation.md`; Linear is the source of truth). Next, in order (founder, 2026-09-26, after `20-flow-market-and-inbox.md`): `:landed` (NEX-50), correlation links (NEX-51), `gic activity|landed --ndjson` with an agent skill (NEX-62, moved from P1), then diff highlighting (NEX-47).
 
-Direction (founder, 2026-09-25): Git Console is not a full review tool. Its focus is a stellar overview of change flow: what changed, merged, was committed or pushed, when, and how it correlates, designed for an agentic future. Line comments stay in the browser; merge came back as one guarded key (NEX-163, NEX-167).
+Direction (founder, 2026-09-25): Git Console is not a full review tool. Its focus is a stellar overview of change flow: what changed, merged, was committed or pushed, when, and how it correlates, designed for an agentic future. New line comments were to stay in the browser; the founder took them back on 2027-01-02 as one more guarded write (`J`/`K` and `c` in the diff, `gic pr comment --path --line`). Merge came back as one guarded key (NEX-163, NEX-167).
 
 - Sync worker with backoff and a shared schedule, "last synced" indicator (done: ADR 0015)
 - PR detail: checks, reviews, review threads with code context (done: ADR 0017)
@@ -191,7 +192,7 @@ Direction (founder, 2026-09-25): Git Console is not a full review tool. Its focu
 - `:` command bar, aliases, `/` filter, `?` help overlay, breadcrumbs (done: NEX-28, NEX-41 to NEX-44)
 - Quick review actions without a diff: approve, request changes, comment, reply, resolve, re-request review, draft/ready, each behind a confirmation (done: NEX-37, ADR 0019). Dogfooding can start here.
 - Changes since my last review (done: NEX-38)
-- Diff view (done: NEX-29); word-level and syntax highlighting (NEX-47). Line comments: dropped (NEX-30); merge: back as one guarded key (NEX-167); approve, comment, reply and resolve from the diff, through the same dialog (NEX-231)
+- Diff view (done: NEX-29); word-level and syntax highlighting (NEX-47). Comments on lines: dropped (NEX-30), back on 2027-01-02 with a line cursor; merge: back as one guarded key (NEX-167); approve, comment, reply and resolve from the diff, through the same dialog (NEX-231)
 - Change flow: event store (done: NEX-48), `:activity` (done: NEX-49), `:landed` (done: NEX-50; its release column: done, NEX-65), correlation links PR ↔ merge commit ↔ CI ↔ release (NEX-51; "what broke main" is NEX-68, reverts NEX-69). A release is a published GitHub Release, else a tag; CI on main is GitHub's rollup of every check and commit status (NEX-333), with the `push` and `merge_group` workflow runs for retries, run links and the red line.
 - `gic activity|landed --ndjson` with a cursor, and an agent skill (NEX-62)
 - CI: runs, jobs, logs of finished jobs, re-run (NEX-31; GitHub has no live log API)

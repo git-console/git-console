@@ -3322,7 +3322,10 @@ async fn context_text<P: Provider + Send + Sync>(
 /// PR's files change although its head does not. An unknown base checks
 /// the head only. A diff stored before NEX-72 names no blobs: it is fetched
 /// again once, for syntax colour.
-fn diff_current(details: Option<&crate::cache::PrDetailsView>, diff: &crate::diff::PrDiff) -> bool {
+pub(crate) fn diff_current(
+    details: Option<&crate::cache::PrDetailsView>,
+    diff: &crate::diff::PrDiff,
+) -> bool {
     let head = details.and_then(|d| d.head_sha.as_deref());
     let base = details.and_then(|d| d.base_ref.as_ref());
     head == Some(diff.head_oid.as_str())
@@ -4815,7 +4818,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let clock = self.clock;
         Ok(Box::pin(as_user(async move {
-            let result = match same_base(&*provider, &w).await {
+            let result = match still_so(&*provider, &w).await {
                 Ok(()) => provider.write(&w).await,
                 Err(e) => Err(e),
             };
@@ -11849,32 +11852,42 @@ impl Ticket {
     }
 }
 
-/// Before a confirmed merge: the PR still goes into the base branch that
-/// the question named. The question can stay open for long, the PR's
-/// author can change the base, and GitHub takes no expected base (security
-/// audit 2026-12-30). Another write reads nothing.
-async fn same_base<P: crate::provider::Provider>(provider: &P, w: &Write) -> Result<()> {
-    let Some(asked) = w
-        .context
-        .merge
-        .as_ref()
-        .filter(|_| w.kind == WriteKind::Merge)
-    else {
-        return Ok(());
-    };
+/// Before a confirmed write goes out: what GitHub does not check itself is
+/// still as the question said. The question can stay open for long. Most
+/// writes need no read here.
+async fn still_so<P: crate::provider::Provider>(provider: &P, w: &Write) -> Result<()> {
     let refused = |why: String| Error::WriteRefused(format!("{why}; nothing was sent"));
-    let now = provider
-        .write_context(&w.target.node_id, None)
-        .await
-        .map_err(|e| refused(format!("cannot read the PR's base branch again ({e})")))?;
-    match now.merge {
-        Some(now) if now.base == asked.base => Ok(()),
-        Some(now) => Err(refused(format!(
-            "the PR now goes into {}, not {}",
-            crate::text::clean(&now.base),
-            crate::text::clean(&asked.base)
-        ))),
-        None => Err(refused("cannot read the PR's base branch again".into())),
+    let again = |what: &'static str| async move {
+        let now = provider.write_context(&w.target.node_id, None).await;
+        now.map_err(|e| refused(format!("cannot read {what} again ({e})")))
+    };
+    match (w.kind, &w.context.merge, &w.context.pending) {
+        // The PR's author can change the base, and GitHub takes no expected
+        // base (security audit 2026-12-30).
+        (WriteKind::Merge, Some(asked), _) => match again("the PR's base branch").await?.merge {
+            Some(now) if now.base == asked.base => Ok(()),
+            Some(now) => Err(refused(format!(
+                "the PR now goes into {}, not {}",
+                crate::text::clean(&now.base),
+                crate::text::clean(&asked.base)
+            ))),
+            None => Err(refused("cannot read the PR's base branch again".into())),
+        },
+        // A comment that joins a pending review names no commit: GitHub
+        // counts its lines at the newest one.
+        (WriteKind::LineComment, _, Some(asked)) => {
+            let now = again("the PR's newest commit").await?;
+            if now.head_oid != w.context.head_oid {
+                Err(refused(
+                    "the PR has new commits, and the line can be another one there".into(),
+                ))
+            } else if now.pending.is_none_or(|p| p.id != asked.id) {
+                Err(refused("your pending review is not there any more".into()))
+            } else {
+                Ok(())
+            }
+        }
+        _ => Ok(()),
     }
 }
 

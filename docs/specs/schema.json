@@ -17481,10 +17481,51 @@
           ],
           "type": "object"
         },
+        "WritePlace": {
+          "description": "Lines of a PR's diff.",
+          "properties": {
+            "line": {
+              "description": "The line, or the last one of a range.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path": {
+              "type": "string"
+            },
+            "side": {
+              "description": "`new`: the line's number in the file at the head. `old`: in the\nfile before the PR.",
+              "type": "string"
+            },
+            "start_line": {
+              "description": "The first line of a range; `null`: one line.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "start_side": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "path",
+            "line",
+            "side",
+            "start_line",
+            "start_side"
+          ],
+          "type": "object"
+        },
         "WriteRow": {
           "properties": {
             "action": {
-              "description": "`approve`, `request_changes`, `comment`, `reply`, `resolve`,\n`unresolve`, `ready`, `draft`, `request_review`, `merge`, `close`\nor `reopen`.",
+              "description": "`approve`, `request_changes`, `comment`, `line_comment`, `reply`,\n`resolve`, `unresolve`, `ready`, `draft`, `request_review`,\n`merge`, `close` or `reopen`.",
               "type": "string"
             },
             "body": {
@@ -17524,6 +17565,10 @@
             "outcome": {
               "description": "`would_send`, `sent` or `unknown` (the answer was lost: read the\nPR before you try again).",
               "type": "string"
+            },
+            "place": {
+              "$ref": "#/$defs/WritePlace",
+              "description": "The lines of the diff a `line_comment` is on. Left out, never\n`null`, for other writes."
             },
             "reviewer": {
               "description": "The login asked for a review, for `request_review`.",

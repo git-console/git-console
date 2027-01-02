@@ -10,7 +10,9 @@ use gic_core::checks::Outcome;
 use gic_core::landed::{BranchUnreleased, PrLanding, Unreleased};
 use gic_core::markdown::{BodiesCode, HiddenCode};
 use gic_core::merge::{Blocker, Verdict};
-use gic_core::review::{FileChangeKind, Opinions, ReviewNow, SinceReview, WriteKind, WriteTarget};
+use gic_core::review::{
+    FileChangeKind, Opinions, Place, ReviewNow, SinceReview, WriteKind, WriteTarget,
+};
 use gic_core::seen::{News, Opened};
 use gic_core::session::{Command, Update};
 use gic_core::web::Page;
@@ -1443,7 +1445,7 @@ impl PrDetailView {
             None
         };
         let seen = self.pr.details.as_ref().and_then(|d| d.head_sha.clone());
-        prepare(&self.pr, self.node_id.as_deref(), kind, thread, seen)
+        prepare(&self.pr, self.node_id.as_deref(), kind, thread, None, seen)
     }
 
     /// Where a merged PR went (NEX-51): the branch, when, as which
@@ -4078,7 +4080,11 @@ pub(super) fn offered(kind: WriteKind, pr: &PrSummary, me: Option<&str>) -> bool
             pr.state == PrState::Open
         }
         WriteKind::Close | WriteKind::Reopen => pr.state != PrState::Merged,
-        WriteKind::Comment | WriteKind::Reply | WriteKind::Resolve | WriteKind::Unresolve => true,
+        WriteKind::Comment
+        | WriteKind::LineComment
+        | WriteKind::Reply
+        | WriteKind::Resolve
+        | WriteKind::Unresolve => true,
     }
 }
 
@@ -4096,6 +4102,7 @@ pub(super) fn prepare(
     node_id: Option<&str>,
     kind: WriteKind,
     thread: Option<String>,
+    place: Option<Place>,
     seen_head: Option<String>,
 ) -> Action {
     let Some(node_id) = node_id else {
@@ -4106,6 +4113,7 @@ pub(super) fn prepare(
         pr_ref: pr.pr_ref.clone(),
         node_id: node_id.to_owned(),
         thread,
+        place,
         seen_head,
     };
     Action::Send(Command::Prepare { target, kind })

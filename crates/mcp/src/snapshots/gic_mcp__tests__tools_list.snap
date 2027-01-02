@@ -2084,8 +2084,16 @@ expression: now
             ],
             "type": "string"
           },
+          "line": {
+            "description": "Its line in the diff, or a range: 42 or 40-42.",
+            "type": "string"
+          },
           "login": {
             "description": "The login to ask: a past reviewer or anyone the repo can assign.",
+            "type": "string"
+          },
+          "path": {
+            "description": "Comment on this file of the diff; needs `line`.",
             "type": "string"
           },
           "pr": {
@@ -2107,6 +2115,14 @@ expression: now
               "type": "string"
             },
             "type": "array"
+          },
+          "side": {
+            "description": "old: `line` is one the PR removes. Default: new.",
+            "enum": [
+              "new",
+              "old"
+            ],
+            "type": "string"
           },
           "thread": {
             "description": "The thread ID (PRRT_…) from pr_threads.",

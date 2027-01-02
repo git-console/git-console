@@ -8,6 +8,7 @@ use crate::grammar::PrTarget;
 use crate::provider::Provider;
 use crate::review::{self, Write, WriteContext, WriteKind, WriteTarget};
 use crate::sent_plans::{self, Before, Known, SentPlans};
+use crate::web::DiffLine;
 use crate::{Error, Result};
 use gic_proto::{AccountId, PrRef};
 
@@ -21,6 +22,17 @@ pub struct Request {
     pub login: Option<String>,
     /// The text, as given (checked here).
     pub body: Option<String>,
+    /// The lines to comment on, for a comment on the diff.
+    pub place: Option<Lines>,
+}
+
+/// Lines of the PR's diff, as the command names them: looked up in the
+/// diff of the head before anything is planned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lines {
+    pub path: String,
+    pub start: Option<DiffLine>,
+    pub line: DiffLine,
 }
 
 /// Longest text file read for a body: GitHub's limit in 4-byte characters.
@@ -78,6 +90,8 @@ pub struct Report {
     pub head: String,
     pub kind: WriteKind,
     pub thread: Option<String>,
+    /// The lines a comment on the diff is on.
+    pub place: Option<review::Place>,
     pub reviewer: Option<String>,
     pub body: Option<String>,
     /// Odd spaces made plain spaces in `body` (NEX-242).
@@ -109,7 +123,7 @@ pub fn command(kind: WriteKind) -> &'static str {
     match kind {
         WriteKind::Approve => "pr approve",
         WriteKind::RequestChanges => "pr request-changes",
-        WriteKind::Comment => "pr comment",
+        WriteKind::Comment | WriteKind::LineComment => "pr comment",
         WriteKind::Reply => "pr reply",
         WriteKind::Resolve => "pr resolve",
         WriteKind::Unresolve => "pr unresolve",
@@ -166,6 +180,12 @@ pub fn plan_id(account: &AccountId, w: &Write) -> String {
     if let Some(how) = &how {
         parts.push(how);
     }
+    // Only a comment on the diff has a place.
+    let place = w.target.place.as_ref().map(review::Place::key);
+    if let Some(place) = &place {
+        parts.push("on the diff");
+        parts.push(place);
+    }
     crate::plan::id(&w.context.head_oid, &parts)
 }
 
@@ -173,12 +193,18 @@ pub fn plan_id(account: &AccountId, w: &Write) -> String {
 /// text is known by that text too: with a pending review, sending it
 /// changes the plan.
 fn key(account: &AccountId, w: &Write) -> sent_plans::Key {
+    // The same text on another line is another comment.
+    let place = w
+        .target
+        .place
+        .as_ref()
+        .map_or(String::new(), review::Place::key);
     let text = w.body.as_deref().map(|body| {
         sent_plans::text_key(&[
             &crate::plan::account(account),
             command(w.kind),
             &w.target.pr.to_string(),
-            w.target.thread.as_deref().unwrap_or(""),
+            w.target.thread.as_deref().unwrap_or(&place),
             body,
         ])
     });
@@ -197,8 +223,14 @@ pub fn build(target: WriteTarget, req: &Request, context: WriteContext) -> Resul
         return Err(refused(why));
     }
     let body = match (&req.body, req.kind) {
-        (Some(text), WriteKind::Approve | WriteKind::RequestChanges | WriteKind::Comment)
-        | (Some(text), WriteKind::Reply) => Some(review::check_body(text).map_err(refused)?),
+        (
+            Some(text),
+            WriteKind::Approve
+            | WriteKind::RequestChanges
+            | WriteKind::Comment
+            | WriteKind::LineComment
+            | WriteKind::Reply,
+        ) => Some(review::check_body(text).map_err(refused)?),
         (None, kind) if kind.needs_body() => {
             return Err(Error::Usage(format!(
                 "`{}` needs a text: --body TEXT or --body-file PATH (- reads stdin)",
@@ -287,9 +319,36 @@ pub async fn run<P: Provider>(
             }
         }
     }
-    let mut context = provider
-        .write_context(&pr.node_id, req.login.as_deref())
-        .await?;
+    let (mut context, diff) = match &req.place {
+        None => (
+            provider
+                .write_context(&pr.node_id, req.login.as_deref())
+                .await?,
+            None,
+        ),
+        Some(_) => {
+            let (context, diff) = tokio::join!(
+                provider.write_context(&pr.node_id, None),
+                diff_of(provider, cache, &pr, clock)
+            );
+            (context?, Some(diff?))
+        }
+    };
+    // The lines, in the diff of the head the comment goes to.
+    let lines = match (&req.place, diff) {
+        (Some(at), Some(diff)) => {
+            if diff.head_oid != context.head_oid {
+                return Err(Error::WriteRefused(
+                    "the PR moved while gic read its diff: try again; nothing was sent".into(),
+                ));
+            }
+            Some(
+                review::place(&diff, &at.path, at.start, at.line)
+                    .map_err(|why| Error::WriteRefused(format!("{why}; nothing was sent")))?,
+            )
+        }
+        _ => None,
+    };
     // The merge line of the PR just read (NEX-167): a merge goes only
     // when it says ready.
     if req.kind == WriteKind::Merge {
@@ -301,6 +360,7 @@ pub async fn run<P: Provider>(
             pr_ref: pr.summary.pr_ref.clone(),
             node_id: pr.node_id.clone(),
             thread: req.thread.clone(),
+            place: lines,
             seen_head: None,
         },
         req,
@@ -347,6 +407,7 @@ pub async fn run<P: Provider>(
         head: write.context.head_oid.clone(),
         kind: write.kind,
         thread: write.target.thread.clone(),
+        place: write.target.place.clone(),
         reviewer: write.reviewer.as_ref().map(|r| r.login.clone()),
         body: write.body.clone(),
         spaces_replaced: write.spaces_replaced,
@@ -370,6 +431,27 @@ pub async fn run<P: Provider>(
     })
 }
 
+/// The PR's diff at its head: the stored one when it is, else GitHub's.
+async fn diff_of<P: Provider>(
+    provider: &P,
+    cache: &Cache,
+    pr: &crate::cache::PrView,
+    clock: crate::session::Clock,
+) -> Result<crate::diff::PrDiff> {
+    let id = pr.summary.id.clone();
+    if let Some(stored) = cache.get_pr_diff(id.clone()).await?
+        && crate::session::diff_current(pr.summary.details.as_ref(), &stored)
+    {
+        return Ok(stored);
+    }
+    let started = clock();
+    let diff = provider
+        .pr_diff(&pr.summary.pr_ref.full_name, id.number, started)
+        .await?;
+    cache.record_pr_diff(id, started, diff.clone()).await?;
+    Ok(diff)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,6 +472,7 @@ mod tests {
             },
             node_id: "PR_7".into(),
             thread: thread.map(str::to_owned),
+            place: None,
             seen_head: None,
         }
     }
@@ -458,6 +541,7 @@ mod tests {
 
     fn req(kind: WriteKind, body: Option<&str>) -> Request {
         Request {
+            place: None,
             kind,
             thread: None,
             login: None,

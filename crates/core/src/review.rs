@@ -17,6 +17,18 @@
 //!   hidden until it is submitted: the confirmation says so.
 //! - `convertPullRequestToDraft` on a draft answers `null` with no error.
 //!
+//! Line comments (live, private sandbox repo, 2027-01-02):
+//! - One `addPullRequestReview` with the event COMMENT and one thread
+//!   sends the comment at once, or nothing: a line outside the diff fails
+//!   ("Line could not be resolved") and leaves no empty review.
+//! - It takes a context line by either side's number, a range across
+//!   hunks, and a range from a removed line to an added one; the first
+//!   line must come before the last.
+//! - With a review pending it fails: the thread joins that review
+//!   (`addPullRequestReviewThread`), by the line numbers of the PR's head
+//!   now, not of the commit the review was started on. A line outside the
+//!   diff then answers `thread: null` with no error.
+//!
 //! Merge, close, reopen and review requests (NEX-167, private sandbox
 //! repo on the Free plan, 2026-10-07):
 //! - `mergePullRequest` with an `expectedHeadOid` that is not the head
@@ -34,7 +46,9 @@
 //!   leaves it off) and no merge queue; both mutations then fail with the
 //!   host's words.
 
+use crate::diff::PrDiff;
 use crate::merge::{Blocker, Verdict};
+use crate::web::DiffLine;
 use gic_proto::{PrId, PrRef, PrState, ReviewDecision};
 
 /// What reviewers with write access said last (NEX-151): GitHub's
@@ -317,6 +331,9 @@ pub enum WriteKind {
     RequestChanges,
     /// A comment on the PR (not on a line).
     Comment,
+    /// A comment on lines of the PR's diff (`WriteTarget::place`): it
+    /// starts a review thread.
+    LineComment,
     Reply,
     Resolve,
     Unresolve,
@@ -336,7 +353,10 @@ pub enum WriteKind {
 impl WriteKind {
     /// Whether the write needs a text the user writes.
     pub fn needs_body(self) -> bool {
-        matches!(self, Self::RequestChanges | Self::Comment | Self::Reply)
+        matches!(
+            self,
+            Self::RequestChanges | Self::Comment | Self::LineComment | Self::Reply
+        )
     }
 
     /// Whether it acts on one review thread.
@@ -350,6 +370,7 @@ impl WriteKind {
             Self::Approve => "approve",
             Self::RequestChanges => "request changes on",
             Self::Comment => "comment on",
+            Self::LineComment => "comment on the diff of",
             Self::Reply => "reply to a thread on",
             Self::Resolve => "resolve a thread on",
             Self::Unresolve => "unresolve a thread on",
@@ -586,9 +607,160 @@ pub struct WriteTarget {
     pub node_id: String,
     /// The thread's node ID, for thread writes.
     pub thread: Option<String>,
+    /// The lines a [`WriteKind::LineComment`] is on.
+    pub place: Option<Place>,
     /// The head commit the user saw when choosing the write (NEX-60): the
     /// confirmation says if the PR moved since.
     pub seen_head: Option<String>,
+}
+
+/// Lines of one file of the PR's own diff, for a new comment. Made only by
+/// [`place`], which finds them in the diff.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// The file's path at the head (host text).
+    pub path: String,
+    /// The first line of a range; `None`: one line.
+    pub start: Option<DiffLine>,
+    /// The line, or the last one of a range.
+    pub line: DiffLine,
+    /// The lines as the diff has them, with their sign (host text): the
+    /// first [`PLACE_CODE`].
+    pub code: Vec<String>,
+    /// How many lines of the diff it covers.
+    pub lines: usize,
+}
+
+/// The lines of code a confirmation shows at most.
+pub const PLACE_CODE: usize = 4;
+
+impl Place {
+    /// "src/lib.rs, line 42", "src/lib.rs, lines 40 to 42", and for a
+    /// line the PR removes "src/lib.rs, old line 12".
+    pub fn words(&self) -> String {
+        let path = crate::text::clean(&self.path);
+        match (self.start, self.line) {
+            (None, DiffLine::New(n)) => format!("{path}, line {n}"),
+            (None, DiffLine::Old(n)) => format!("{path}, old line {n}"),
+            (Some(DiffLine::New(a)), DiffLine::New(b)) => format!("{path}, lines {a} to {b}"),
+            (Some(DiffLine::Old(a)), DiffLine::Old(b)) => format!("{path}, old lines {a} to {b}"),
+            (Some(DiffLine::Old(a)), DiffLine::New(b)) => {
+                format!("{path}, old line {a} to line {b}")
+            }
+            (Some(DiffLine::New(a)), DiffLine::Old(b)) => {
+                format!("{path}, line {a} to old line {b}")
+            }
+        }
+    }
+
+    /// The place as an ID's part: the path and both lines with their side.
+    pub fn key(&self) -> String {
+        let end = |l: DiffLine| match l {
+            DiffLine::Old(n) => format!("old {n}"),
+            DiffLine::New(n) => format!("new {n}"),
+        };
+        format!(
+            "{} {} {}",
+            self.start.map_or("one line".into(), end),
+            end(self.line),
+            self.path
+        )
+    }
+}
+
+/// Lines `start` to `line` of `path` in `diff`, or why GitHub would not
+/// take a comment there: it takes only lines the diff shows.
+pub fn place(
+    diff: &PrDiff,
+    path: &str,
+    start: Option<DiffLine>,
+    line: DiffLine,
+) -> Result<Place, String> {
+    let shown = crate::text::clean(path);
+    let Some(file) = diff.files.iter().find(|f| f.path == path) else {
+        return Err(if diff.complete() {
+            format!("the PR does not change {shown}")
+        } else {
+            format!(
+                "{shown} is not among the {} of {} changed files that GitHub lists",
+                diff.files.len(),
+                diff.files_total
+            )
+        });
+    };
+    let Some(patch) = &file.patch else {
+        let why = file.no_patch_reason().unwrap_or_default();
+        return Err(format!("the diff shows no line of {shown}: {why}"));
+    };
+    let hunks = crate::diff::parse_patch(patch).map_err(|e| {
+        // The error can quote the patch.
+        let why = crate::text::clean(&e.to_string());
+        format!("gic cannot read the diff of {shown}: {why}")
+    })?;
+    let all: Vec<&crate::diff::DiffLine> = hunks.iter().flat_map(|h| &h.lines).collect();
+    let find = |want: DiffLine| {
+        all.iter()
+            .position(|l| match want {
+                DiffLine::Old(n) => l.old == Some(n),
+                DiffLine::New(n) => l.new == Some(n),
+            })
+            .ok_or_else(|| {
+                let (n, side) = match want {
+                    DiffLine::Old(n) => (n, "old line"),
+                    DiffLine::New(n) => (n, "line"),
+                };
+                let spans = hunks
+                    .iter()
+                    .filter_map(|h| crate::diff::Span::of(&h.header));
+                let shows: Vec<String> = spans
+                    .filter_map(|s| {
+                        let (len, from, to) = match want {
+                            DiffLine::Old(_) => (s.old_len, s.old_start, s.old_end()),
+                            DiffLine::New(_) => (s.new_len, s.new_start, s.new_end()),
+                        };
+                        (len > 0).then(|| format!("{from} to {to}"))
+                    })
+                    .collect();
+                let (list, more) = match shows.len() {
+                    0 => ("none".to_owned(), String::new()),
+                    n if n > 8 => (shows[..8].join(", "), format!(" and {} more parts", n - 8)),
+                    _ => (shows.join(", "), String::new()),
+                };
+                format!(
+                    "{side} {n} of {shown} is not in the diff, and GitHub takes a comment only \
+                     on lines it shows ({side}s {list}{more})"
+                )
+            })
+    };
+    let last = find(line)?;
+    let first = start.map(find).transpose()?.unwrap_or(last);
+    if first > last {
+        return Err("the range ends before it starts".into());
+    }
+    let covered: Vec<&&crate::diff::DiffLine> = all[first..=last]
+        .iter()
+        .filter(|l| l.kind != crate::diff::LineKind::NoNewline)
+        .collect();
+    let code = covered
+        .iter()
+        .take(PLACE_CODE)
+        .map(|l| {
+            let sign = match l.kind {
+                crate::diff::LineKind::Added => '+',
+                crate::diff::LineKind::Removed => '-',
+                _ => ' ',
+            };
+            format!("{sign}{}", l.text)
+        })
+        .collect();
+    Ok(Place {
+        path: path.to_owned(),
+        // A range of one line is that line.
+        start: start.filter(|_| first < last),
+        line,
+        code,
+        lines: covered.len(),
+    })
 }
 
 /// The viewer's review that is pending on the host (started on the web,
@@ -922,6 +1094,17 @@ pub fn describe(w: &Write) -> Vec<String> {
             short(&w.context.head_oid)
         ));
     }
+    if let Some(place) = &w.target.place {
+        lines.push(place.words());
+        let clean = |l: &String| format!("  {}", crate::text::clean(l));
+        lines.extend(place.code.iter().map(clean));
+        if place.lines > place.code.len() {
+            lines.push(match place.lines - place.code.len() {
+                1 => "  and 1 more line".into(),
+                n => format!("  and {n} more lines"),
+            });
+        }
+    }
     if let Some(r) = &w.reviewer {
         lines.push(format!("reviewer {}", r.login));
     }
@@ -952,6 +1135,11 @@ pub fn describe(w: &Write) -> Vec<String> {
         )),
         (Some(_), WriteKind::Reply) => lines.push(
             "You have a pending review on GitHub: this reply joins it and stays hidden \
+             until you submit that review."
+                .into(),
+        ),
+        (Some(_), WriteKind::LineComment) => lines.push(
+            "You have a pending review on GitHub: this comment joins it and stays hidden \
              until you submit that review."
                 .into(),
         ),
@@ -1102,6 +1290,7 @@ mod tests {
                 },
                 node_id: "PR_1".into(),
                 thread: None,
+                place: None,
                 seen_head: None,
             },
             kind,
@@ -1110,6 +1299,114 @@ mod tests {
             spaces_replaced: 0,
             reviewer: None,
         }
+    }
+
+    /// The sandbox PR of 2027-01-02: two hunks, with lines 10 to 12
+    /// replaced by two.
+    fn sandbox_diff() -> PrDiff {
+        let patch = "@@ -9,5 +9,4 @@ section\n line 9\n-line 10\n-line 11\n-line 12\n\
+                     +line ten\n+line eleven\n line 13\n@@ -49,3 +48,3 @@\n line 49\n\
+                     -line 50\n+line fifty\n line 51\n\\ No newline at end of file";
+        let file = |path: &str, patch: Option<&str>| crate::diff::FileDiff {
+            path: path.into(),
+            previous_path: None,
+            status: crate::diff::FileStatus::Modified,
+            additions: 0,
+            deletions: 0,
+            patch: patch.map(str::to_owned),
+            blob_oid: None,
+        };
+        PrDiff {
+            head_oid: "h".into(),
+            base_oid: "b".into(),
+            base_ref: None,
+            files: vec![file("lc.txt", Some(patch)), file("logo.png", None)],
+            files_total: 2,
+            fetched_at_ms: 0,
+            blob_oids_known: true,
+        }
+    }
+
+    /// A comment goes only on lines the diff shows, as GitHub takes them
+    /// (each case live on the sandbox PR): a new, a removed or a context
+    /// line, a range from the old side to the new one, also across hunks.
+    #[test]
+    fn a_place_is_found_in_the_diff() {
+        use DiffLine::{New, Old};
+        let d = sandbox_diff();
+        let at = |start, line| place(&d, "lc.txt", start, line);
+        let words = |start, line| at(start, line).unwrap().words();
+        assert_eq!(words(None, New(10)), "lc.txt, line 10");
+        assert_eq!(words(None, Old(12)), "lc.txt, old line 12");
+        assert_eq!(at(None, New(9)).unwrap().code, [" line 9"]);
+        assert_eq!(at(None, Old(9)).unwrap().code, [" line 9"]);
+        let range = at(Some(New(10)), New(11)).unwrap();
+        assert_eq!(range.words(), "lc.txt, lines 10 to 11");
+        assert_eq!(range.code, ["+line ten", "+line eleven"]);
+        let sides = at(Some(Old(11)), New(10)).unwrap();
+        assert_eq!(sides.words(), "lc.txt, old line 11 to line 10");
+        assert_eq!(sides.code, ["-line 11", "-line 12", "+line ten"]);
+        // Across hunks, and past the note on the last line's end.
+        let long = at(Some(New(9)), New(50)).unwrap();
+        assert_eq!((long.lines, long.code.len()), (11, PLACE_CODE));
+        // A range of one line is that line.
+        let one = at(Some(New(10)), New(10)).unwrap();
+        assert_eq!((one.start, one.words().as_str()), (None, "lc.txt, line 10"));
+
+        for (start, line, why) in [
+            (None, New(30), "line 30 of lc.txt is not in the diff"),
+            (None, New(30), "(lines 9 to 12, 48 to 50)"),
+            (None, Old(30), "(old lines 9 to 13, 49 to 51)"),
+            (Some(New(1)), New(10), "line 1 of lc.txt is not in the diff"),
+            (Some(New(11)), New(10), "ends before it starts"),
+            // The removed lines come before the added ones.
+            (Some(New(10)), Old(11), "ends before it starts"),
+        ] {
+            let err = at(start, line).unwrap_err();
+            assert!(err.contains(why), "{err}");
+        }
+        let err = place(&d, "nope.txt", None, New(1)).unwrap_err();
+        assert_eq!(err, "the PR does not change nope.txt");
+        let err = place(&d, "logo.png", None, New(1)).unwrap_err();
+        assert!(err.ends_with("binary file"), "{err}");
+        // GitHub did not list every file: gic does not know this one.
+        let cut = PrDiff {
+            files_total: 9,
+            ..sandbox_diff()
+        };
+        let err = place(&cut, "nope.txt", None, New(1)).unwrap_err();
+        assert!(err.contains("2 of 9 changed files"), "{err}");
+    }
+
+    /// The confirmation of a comment on the diff shows its lines, so the
+    /// wrong line is seen before it is sent.
+    #[test]
+    fn a_comment_on_the_diff_shows_its_lines() {
+        let at = |start, line| place(&sandbox_diff(), "lc.txt", start, line).unwrap();
+        let mut w = write(WriteKind::LineComment, ctx());
+        w.target.place = Some(at(Some(DiffLine::New(9)), DiffLine::New(50)));
+        assert_eq!(
+            describe(&w),
+            [
+                "Comment on the diff of o/r#7",
+                "head commit 0123456789ab",
+                "lc.txt, lines 9 to 50",
+                "   line 9",
+                "  -line 10",
+                "  -line 11",
+                "  -line 12",
+                "  and 7 more lines",
+            ]
+        );
+        w.target.place = Some(at(None, DiffLine::New(10)));
+        w.context.pending = Some(PendingReview {
+            id: "PRR_1".into(),
+            comments: 2,
+            commit_oid: None,
+        });
+        let lines = describe(&w);
+        assert_eq!(lines[2..4], ["lc.txt, line 10", "  +line ten"]);
+        assert!(lines[4].contains("stays hidden until"), "{lines:?}");
     }
 
     /// NEX-38: threads and replies by others after the review; the

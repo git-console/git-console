@@ -14,7 +14,8 @@ same change as a key.
   `J`, `K`, `P`, `S` and the diff's `V` act and open no view. `N` and `G` go the other way of `n`
   and `g`; `J` and `K` scroll the preview while `j` and `k` move the
   list (landed and activity too, founder 2026-11-05; `:next`,
-  search, overlap and the CI board too); `P` is the CI board's old key
+  search, overlap and the CI board too), and in the diff they choose lines
+  (founder 2027-01-02); `P` is the CI board's old key
   of the preview, for one release; `V` marks a file Viewed, as the pane's `V` mark
   says it (founder 2026-11-03, D3); `S` opens the scope picker, which acts on every
   view (founder 2026-11-08); the others came before the rule
@@ -124,7 +125,7 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | `F` | Following, tab 3 of `:next`, on the row of the issue or the PR under the cursor, or the issue's fix, when it is followed. A place of its own, as `L` and `M`: `Q` still opens the tab that you chose last by a digit or Tab. Only once the session sent what is followed (then the tabs' hint is `tab/1-4`: Shipped is tab 4); after `M` the last key in the grid and footer |
 | `*` | follow or mute the change of the row; once the whole set is read, its label says what it will do there: `follow`, `unfollow`, `mute` or `unmute`, by core's rule (`follows::after_toggle`), each in the same cells: on a Following row its own change, also when it is not stored; elsewhere the issue under the cursor, else its stored PR, in every view. Mine are followed by themselves: `*` mutes one, and again follows it again. Another's: `*` follows it, and again no longer. The session decides it against the follow file, so a second press always undoes the first, and the header says what it did (`#4812 muted`). Kept per account in the follow file (`docs/specs/follow.md`, section 2); `gic demo` keeps it for the run. Only once the session sent what is followed; while the follow file cannot be read, `*` says so and changes nothing. In the grid's act column, after the view's own keys. On a row that names its PR by number only, and that is not followed, `*` says to open the PR first. |
 | `y` `Y` | copy menu, copy the ref (views with `o`). On a PR the menu's last row is `agent context`: the command `gic agent-context '<the PR's URL>'`, never host text; with `--account login@host` when a second account of the host has a cache on this machine. In the diff, `this line` after it is the link that `o` opens |
-| `o` | open in the browser (views with a page on GitHub). In the diff: GitHub's page of that diff at the place on screen, where a new line comment is written: the line of the chosen thread, else the first line on screen, else the file. In activity's By PR: the PR's page; on a ref whose PR is not known, its newest event's page |
+| `o` | open in the browser (views with a page on GitHub). In the diff: GitHub's page of that diff at the place on screen: the line cursor's line, else the line of the chosen thread, else the first line on screen, else the file. In activity's By PR: the PR's page; on a ref whose PR is not known, its newest event's page |
 | `j` `k`, arrows | move or scroll |
 | PgDn PgUp, Space | page |
 | `g` `G`, Home End | first, last |
@@ -194,7 +195,7 @@ each one.
 | `b` | checks | every check, or the checks of a group that passed as one row (founder, 2026-12-10). While a check needs a look they start folded; the choice stays while the view is open. Offered when a group has two or more; `/` with a text looks into the folds, so it is not offered then |
 | `b` | diff | all thread text, or folded: the text of every thread the diff shows, resolved ones too; again, none of it |
 | `B` | PR | base moved: the PRs merged into the base since the PR's merge base, those that touch its files first (`✦`: the same files, not a conflict check; `?`: not sure, a file list is cut). Enter opens the chosen PR, `d` its diff, `/` filters (below), Esc or `q` closes; it opens again on the PR it was on, also after a read sorts it again. A bot is `renovate b`, as in the list. Offered when the Base line lists PRs (`· B`; also from the `:` bar's list of actions) |
-| `c` | PR, diff | comment on the PR |
+| `c` | PR, diff | comment on the PR; in the diff with chosen lines (`J` `K`), on those lines |
 | `c` | x-ray | on a version: compare it with another one |
 | `i` | PR, landed | goes in the next release (doc 73 rule 7): the issue the PR closes is in go to (`.`). Until then `i` still opens it (the Fixes line, the `closes` tag; a picker with several) and says once a session `i opens the issue until the next release: use .`. The footer no longer offers it; `?` lists it as `the issue it closes (now .)` |
 | `i` | Triage tab, issue | needs info |
@@ -238,6 +239,7 @@ each one.
 | `p` | diff | why this line: a card under the first line below the sticky rows, in the current hunk first. It names the merged PR the line came with, its threads on the file's path, the commit, its release, and the commit the blame is of (the PR's merge base). A removed or context line is asked by its old number; a line the PR adds has no line at the base, and the card says so. The card reads only now, one part at a time, and a second line of the same file does not ask for the blame again. With the card open: Enter opens the PR (blank with none or several), `y` `Y` `o` act on the PR (else the commit), `.` lists the merged PRs that hold the commit; any other key closes it and then does its own work, and Esc, `q` and `p` only close it. Not offered in one commit (`C`), the change since your review (`i`) or a versions diff, where it says why |
 | `P` | `:ci` | deprecated: the preview, as `p`. It goes in the next release; `?` lists it, and it says so |
 | `J` `K` | list, landed, activity, `:next`, search, overlap, `:ci` | scroll the preview |
+| `J` `K` | diff | choose lines: the first press puts a cursor on the first line on screen, then each press adds a line below or above (below, "Lines in the diff") |
 | `r` | list, PR, diff, checks, activity, landed, a landing's runs, `:next`, log | sync; in Activity and Landed, also permits one failed preview fetch to retry after a cache read |
 | `r` | x-ray | reads the x-ray and the PR's detail from GitHub |
 | `r` | issue | reads the issue from GitHub: description, comments, events, sub-issues and blockers |
@@ -321,6 +323,32 @@ sticky file header: its lines have the rail `▌`. Enter, `a`
 and `e` act on what is below the sticky rows, so on the current hunk's
 thread or gap first. A diff that opens at the first hunk not seen says
 so; `g` goes to the top.
+
+### Lines in the diff
+
+`J` or `K` puts a line cursor (`›`) on the first line on screen. While it
+is on:
+
+| Key | What it does |
+|---|---|
+| `j` `k`, arrows | move the cursor; a range ends |
+| `J` `K` | choose more or fewer lines, in one file; the header says how many |
+| `h` `l` | where the lines show side by side: the old or the new side |
+| `c` | comment on the chosen lines: the editor, then the dialog with the file, the lines and their code |
+| `p` `o` `y` `a` `e` Enter | act from the cursor's line |
+| Esc | the cursor goes, the view stays |
+
+The cursor is always on a line you see: a page, a hunk, a file or a
+thread key takes it along. The coloured lines are those the comment
+covers. Side by side, a range stays on its side, and passes over a row
+with no line there. When `_` or `/` hides one end of a range, one line is
+chosen. New commits and another file order (`O`) end the choice. So does a
+key that leaves no line on screen. Each says so. The
+cursor also works in the change since your review (`i`), on lines that
+the PR's diff has too. Commit steps (`C`) and the line diff of two
+versions have no cursor: their line numbers are not the PR's. GitHub takes
+a comment only on lines of its diff, so lines that `e` added are refused
+in words.
 
 In the diff, Tab gives the files pane the keys. The pane's
 title goes bold, a `›` cursor shows (ascii `>`), and the header offers

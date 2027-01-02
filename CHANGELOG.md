@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Comment on lines of a diff. In the diff, `J` puts a cursor on a line, `j` and
+  `k` move it, `J` and `K` choose more lines, and `c` writes the comment. The
+  question shows the file, the lines and their code before anything is sent.
+- `gic pr comment --path FILE --line N` (or `N-M`, and `--side old` for removed
+  lines) does the same in a shell, with the dry run of every write, and
+  `pr_write_plan` over MCP takes `path`, `line` and `side`.
 - A pull request that merged long ago says which release had it first. Open it,
   or run `gic pr status <PR> --sync`. Before, only the last 30 days had one.
 

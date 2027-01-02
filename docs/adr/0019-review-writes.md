@@ -190,3 +190,38 @@ mcp`) now stores the plan ID before it sends, in the account's
 
 The hash stays FNV-1a. SHA-256 needs a new direct dependency, and helps
 only someone who approves an ID without reading the text.
+
+## Amended 2027-01-02: comments on lines of the diff
+
+Founder, 2027-01-02. It takes back the decision of 2026-09-25 that new line
+comments belong in the browser: a reviewer reads the diff here, and every
+comment sent them away from it. The same three steps.
+
+- **In the diff**, `J` and `K` choose lines with a cursor, and `c` comments
+  on them. Shift and a move extend a choice in every editor, so there is no
+  mode key to learn. **In the shell and over MCP**, `pr comment` takes
+  `--path`, `--line N[-M]` and `--side`.
+- **Prepare** finds the lines in the PR's own diff at the head it read, and
+  refuses a line the diff does not show. **Confirm** shows the file, the
+  lines and up to 4 lines of their code. **Send** is one mutation:
+  `addPullRequestReview` with the event COMMENT, the commit and one thread.
+  GitHub sends it whole or not at all.
+- With a review pending on GitHub, the thread joins it
+  (`addPullRequestReviewThread`) and stays hidden until that review is
+  submitted; the question says so. That mutation takes no commit, so the
+  session reads the head and the pending review again after `y`. It sends
+  nothing when one of them changed.
+
+Checked on github.com with a private sandbox repo (2027-01-02):
+- It takes an unchanged line by either side's number, a range across hunks,
+  and a range from a removed to an added line or back. A line outside the diff:
+  "Line could not be resolved", and no empty review stays behind. A range
+  that ends before it starts: "Start position could not be resolved".
+- A second review while one is pending: "User can only have one pending
+  review per pull request".
+- `addPullRequestReviewThread` counts lines at the PR's head now, also when
+  the review was started on an older commit. A line outside the diff answers
+  `thread: null` with no error: gic reports that as a failure.
+
+Not built: to start a review and submit it from gic. A comment goes out at
+once, or joins a review that GitHub's page started.

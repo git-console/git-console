@@ -8017,6 +8017,7 @@ mod writes {
             },
             node_id: "PR_1".into(),
             thread: None,
+            place: None,
             seen_head: None,
         }
     }
@@ -8281,6 +8282,75 @@ mod writes {
             }
         }
         assert_eq!(*state.writes.lock().unwrap(), [WriteKind::Merge]);
+    }
+
+    /// A comment on a line that joins a pending review names no commit, so
+    /// GitHub counts its line at the newest one: a push while the user
+    /// writes sends nothing. Nor does a review that was submitted or
+    /// deleted since.
+    #[tokio::test(start_paused = true)]
+    async fn a_line_comment_waits_for_no_other_commit() {
+        use crate::review::PendingReview;
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("line-comment-again").await;
+        let asked = |head: char, review: Option<&str>| WriteContext {
+            head_oid: head.to_string().repeat(40),
+            state: Some(PrState::Open),
+            pending: review.map(|id| PendingReview {
+                id: id.into(),
+                comments: 1,
+                commit_oid: None,
+            }),
+            ..WriteContext::default()
+        };
+        for (first, then, refused) in [
+            (
+                asked('a', Some("R")),
+                Some(asked('b', Some("R"))),
+                Some("new commits"),
+            ),
+            (
+                asked('a', Some("R")),
+                Some(asked('a', None)),
+                Some("not there any more"),
+            ),
+            (
+                asked('a', Some("R")),
+                Some(asked('a', Some("S"))),
+                Some("not there any more"),
+            ),
+            (asked('a', Some("R")), Some(asked('a', Some("R"))), None),
+            // With no pending review the comment names its commit.
+            (asked('a', None), None, None),
+        ] {
+            let case = format!("{first:?} then {then:?}");
+            state.writes.lock().unwrap().clear();
+            let mut contexts = vec![Ok(first.clone())];
+            contexts.extend(then.map(Ok));
+            state.contexts.lock().unwrap().extend(contexts);
+            run.send(Command::Prepare {
+                target: target(),
+                kind: WriteKind::LineComment,
+            })
+            .await;
+            let u = run.until(is_write_answer).await;
+            assert!(matches!(u, Update::Prepared { .. }), "{u:?}");
+            let mut w = write(WriteKind::LineComment);
+            w.context = first;
+            run.send(Command::Write(w)).await;
+            let u = run.until(is_write_answer).await;
+            match (&u, refused) {
+                (Update::Written { .. }, None) => {}
+                (Update::WriteFailed { message, .. }, Some(why)) => {
+                    assert!(message.contains(why), "{case}: {message}");
+                    assert!(message.contains("nothing was sent"), "{message}");
+                }
+                _ => panic!("{case}: {u:?}"),
+            }
+            let sent = state.writes.lock().unwrap().len();
+            assert_eq!(sent, usize::from(refused.is_none()), "{case}");
+            assert!(state.contexts.lock().unwrap().is_empty(), "{case}");
+        }
     }
 
     /// NEX-154: every write step is a request the user waits for: the
@@ -9005,7 +9075,7 @@ mod diffs {
 
     const HEAD: &str = "2222222222222222222222222222222222222222";
 
-    fn diff(head: &str) -> PrDiff {
+    pub(super) fn diff(head: &str) -> PrDiff {
         PrDiff {
             head_oid: head.into(),
             base_oid: "b".repeat(40),
@@ -9025,7 +9095,7 @@ mod diffs {
         }
     }
 
-    fn with_head(head: &str) -> PrDetailRecord {
+    pub(super) fn with_head(head: &str) -> PrDetailRecord {
         let mut d = detail_of(1, "SUCCESS");
         d.pr.details = Some(PrDetails {
             stack: None,
@@ -24501,6 +24571,7 @@ mod viewed_marks {
             pr_ref: plan.pr_ref.clone(),
             node_id: plan.node_id.clone(),
             thread: None,
+            place: None,
             seen_head: Some(HEAD.into()),
         };
         let kind = WriteKind::Approve;
@@ -27606,6 +27677,7 @@ async fn a_cli_write_is_sent_only_with_its_dry_runs_plan() {
     let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
     let fake = Fake(state.clone());
     let reply = Request {
+        place: None,
         kind: WriteKind::Reply,
         thread: Some("PRRT_1".into()),
         login: None,
@@ -27704,6 +27776,91 @@ async fn a_cli_write_is_sent_only_with_its_dry_runs_plan() {
     assert_eq!(state.writes.lock().unwrap().len(), 2);
 }
 
+/// `gic pr comment --path --line`: the line is looked up in the diff of
+/// the head the comment goes to, before anything is planned. The plan is
+/// of that line: the same text on another line is another plan, and not
+/// "sent before".
+#[tokio::test(start_paused = true)]
+async fn a_cli_line_comment_is_planned_for_a_line_of_the_diff() {
+    use crate::review::{WriteContext, WriteKind};
+    use crate::web::DiffLine;
+    use crate::writes::{Lines, Outcome, Request};
+    fresh_clock();
+    let dir = Dir::new("cli-line-comment");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let plans = crate::sent_plans::SentPlans::new(&dir.0, cache.account());
+    let state = Arc::new(State::default());
+    let fake = Fake(state.clone());
+    let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+    let head = "2".repeat(40);
+    let answer = |context_head: &str| {
+        let detail = || Ok(diffs::with_head(&head));
+        let mut by_number = state.by_number.lock().unwrap();
+        by_number.clear();
+        by_number.extend((0..4).map(|_| detail()));
+        let mut contexts = state.contexts.lock().unwrap();
+        contexts.clear();
+        contexts.push_back(Ok(WriteContext {
+            head_oid: context_head.into(),
+            ..WriteContext::default()
+        }));
+    };
+    let on = |line: DiffLine| Request {
+        kind: WriteKind::LineComment,
+        thread: None,
+        login: None,
+        body: Some("Why?".into()),
+        place: Some(Lines {
+            path: "a.rs".into(),
+            start: None,
+            line,
+        }),
+    };
+    let run = |req: Request, confirm: Option<String>| {
+        let (fake, cache, plans, target) = (&fake, &cache, &plans, &target);
+        async move {
+            crate::writes::run(fake, cache, plans, target, &req, confirm.as_deref(), clock).await
+        }
+    };
+
+    // The diff is read once, then it is the stored one.
+    state
+        .diffs
+        .lock()
+        .unwrap()
+        .push_back(Ok(diffs::diff(&head)));
+    answer(&head);
+    let dry = run(on(DiffLine::New(2)), None).await.unwrap();
+    assert_eq!(dry.outcome, None);
+    assert_eq!(dry.lines[2..], ["a.rs, line 2", "  +b"], "{:?}", dry.lines);
+    answer(&head);
+    let other = run(on(DiffLine::New(1)), None).await.unwrap();
+    assert_ne!(other.plan_id, dry.plan_id, "another line, the same plan");
+    assert_eq!(state.diff_calls.load(Ordering::SeqCst), 1);
+
+    // A line outside the diff, and a head that moved, plan nothing.
+    answer(&head);
+    let err = run(on(DiffLine::New(9)), None).await.unwrap_err();
+    assert_eq!(err.code(), crate::ErrorCode::Usage);
+    assert!(err.to_string().contains("is not in the diff"), "{err}");
+    answer(&"3".repeat(40));
+    let err = run(on(DiffLine::New(2)), None).await.unwrap_err();
+    assert!(err.to_string().contains("the PR moved"), "{err}");
+    assert!(state.writes.lock().unwrap().is_empty());
+
+    answer(&head);
+    let sent = run(on(DiffLine::New(2)), Some(dry.plan_id)).await.unwrap();
+    assert_eq!(sent.outcome, Some(Outcome::Sent));
+    assert_eq!(*state.writes.lock().unwrap(), [WriteKind::LineComment]);
+    // The same text again on that line says so; on another line not.
+    answer(&head);
+    let again = run(on(DiffLine::New(2)), None).await.unwrap();
+    assert!(again.sent_before.is_some());
+    answer(&head);
+    let other = run(on(DiffLine::New(1)), None).await.unwrap();
+    assert_eq!(other.sent_before, None);
+}
+
 /// A stored review thread with GitHub's two permissions (NEX-199).
 fn thread_with(
     id: &str,
@@ -27771,6 +27928,7 @@ async fn a_cli_thread_write_checks_the_permission_of_its_direction() {
     let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
     let fake = Fake(state.clone());
     let req = |kind, thread: &str| Request {
+        place: None,
         kind,
         thread: Some(thread.into()),
         login: None,
@@ -27878,6 +28036,7 @@ async fn a_cli_merge_goes_only_when_ready_and_as_planned() {
     let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
     let fake = Fake(state.clone());
     let merge = Request {
+        place: None,
         kind: WriteKind::Merge,
         thread: None,
         login: None,
@@ -32850,6 +33009,7 @@ async fn only_pr_status_sync_reads_base_drift() {
     }));
     let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
     let comment = crate::writes::Request {
+        place: None,
         kind: WriteKind::Comment,
         thread: None,
         login: None,

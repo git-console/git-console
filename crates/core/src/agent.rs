@@ -3544,7 +3544,7 @@ pub fn rerun_records(
 }
 
 /// Host text in review write records (NEX-45).
-pub const UNTRUSTED_WRITE: &[&str] = &["reviewer", "lines", "message"];
+pub const UNTRUSTED_WRITE: &[&str] = &["place.path", "reviewer", "lines", "message"];
 
 /// The records of a review write (NEX-45): `meta`, one `write`, `end`.
 pub fn write_records(
@@ -3565,6 +3565,7 @@ pub fn write_records(
         K::Approve => "approve",
         K::RequestChanges => "request_changes",
         K::Comment => "comment",
+        K::LineComment => "line_comment",
         K::Reply => "reply",
         K::Resolve => "resolve",
         K::Unresolve => "unresolve",
@@ -3594,6 +3595,21 @@ pub fn write_records(
         WriteRecord::Write(r::WriteRow {
             action,
             thread: report.thread.clone(),
+            place: report.place.as_ref().map(|p| {
+                let side = |l| match l {
+                    crate::web::DiffLine::Old(n) => (n, "old"),
+                    crate::web::DiffLine::New(n) => (n, "new"),
+                };
+                let (line, line_side) = side(p.line);
+                let start = p.start.map(side);
+                r::WritePlace {
+                    path: clean(&p.path),
+                    line,
+                    side: line_side,
+                    start_line: start.map(|s| s.0),
+                    start_side: start.map(|s| s.1),
+                }
+            }),
             reviewer: report.reviewer.as_deref().map(clean),
             merge: report.merge.map(crate::review::MergeHow::code),
             method: report
@@ -9393,10 +9409,27 @@ mod golden {
                     crate::review::MergeMethod::Squash,
                 )),
             ),
+            (
+                crate::review::WriteKind::LineComment,
+                None,
+                None,
+                Some("Why?"),
+                None,
+                None,
+            ),
         ] {
             out.extend(write_records(
                 "me@github.com",
                 &crate::writes::Report {
+                    place: (kind == crate::review::WriteKind::LineComment).then(|| {
+                        crate::review::Place {
+                            path: "src/lib.rs".into(),
+                            start: Some(crate::web::DiffLine::Old(40)),
+                            line: crate::web::DiffLine::New(42),
+                            code: vec!["+let x = 1;".into()],
+                            lines: 3,
+                        }
+                    }),
                     pr_ref: pr_ref.clone(),
                     pr_id: PrId {
                         host: Host::github_com(),
