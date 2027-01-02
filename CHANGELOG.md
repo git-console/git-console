@@ -6,13 +6,14 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Changed
+- `o` in the diff opens GitHub at the line on screen, not at the top of the
+  page. `y` there also copies a link to that line.
+
 ### Fixed
 - A change that was taken back reads as reverted also when the revert names only
   the pull request ("Reverts #12"), or nothing but its title. Before, the first
   was not known, and the second showed the change as released.
-### Changed
-- `o` in the diff opens GitHub at the line on screen, not at the top of the
-  page. `y` there also copies a link to that line.
 
 ## 0.1.1 - 2027-01-02
 
