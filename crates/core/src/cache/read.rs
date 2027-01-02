@@ -9702,6 +9702,23 @@ pub(super) fn landed_work(
             .collect::<rusqlite::Result<Vec<_>>>()
         })
         .map_err(|e| Error::cache("read failed rollups to count", e))?;
+    // Rule 121: new landings whose PR is not known.
+    let again_ms = now_ms - crate::landed::LINKS_AGAIN_FOR.as_millis() as i64;
+    let links_due = tx
+        .prepare(
+            "SELECT c.oid FROM landed_commits c JOIN events e ON e.event_key = c.event_key
+             WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2 AND c.pr_state = 'unknown'
+             ORDER BY e.occurred_at_ms DESC, c.position ASC
+             LIMIT ?3",
+        )
+        .and_then(|mut s| {
+            s.query_map(
+                params![repo, again_ms, crate::landed::LINKS_PER_SYNC as i64],
+                |r| r.get::<_, String>(0),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read landings with no known PR", e))?;
     // #905: the landings after a check's red whose passed checks are due.
     let chain_rollups = tx
         .prepare(
@@ -9780,6 +9797,7 @@ pub(super) fn landed_work(
         rollup_due,
         checks_due,
         counts_due,
+        links_due,
         passed_due,
     })
 }

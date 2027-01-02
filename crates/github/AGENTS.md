@@ -119,6 +119,13 @@ actionable.
   first. Merge-queue runs sit on `gh-readonly-queue/<branch>/…` with the
   commit that lands. A query over several repos with history timed out
   (HTTP 502): one repo per query.
+- Not every landed PR is `merged` (2027-01-02, rule 121): pytorch, curl,
+  spark, openssl, node and php push the commits and close the PR.
+  `associatedPullRequests` is then empty. `ClosedEvent.closer` names the
+  commit whose message closed it, one commit of a push only; `null` where
+  a person closed it. The PR's commits keep their headlines. A message
+  holds many numbers: nodejs/node `54be7cd` closes 18 issues, with its
+  `PR-URL` between them.
 - GitHub notifications need the `repo` or `notifications` scope; fine-grained
   and App tokens cannot read them. Done or saved states are not in the API.
 - A private repo on the Free plan answers 403 for branch protection and
@@ -406,6 +413,10 @@ actionable.
   is no PR fails the whole query with `NOT_FOUND` (HTTP 200, `data` has
   `null` there): read such a batch in halves. Keep a size only for a
   merged PR: an open PR's size still changes.
+  `data` holds the others all the same (live, 2027-01-02): ask with
+  `graphql_nodes`, and a missing `p{i}` is `null`. Do this where the
+  numbers come from text: a fork's commit messages name its upstream's
+  issues, and halves cost two requests for each (#50).
 
 - The PR of a pushed commit (founder report 2026-11-06, cli/cli):
   `object(oid:) { ... on Commit { associatedPullRequests } }` gives

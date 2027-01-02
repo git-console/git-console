@@ -14672,6 +14672,7 @@ mod landed {
             .unwrap();
         let key = format!("activity:{id}");
         let landed = crate::landed::RepoLanded {
+            links: Vec::new(),
             missed: Default::default(),
             repo_db_id: 7,
             branch: None,
@@ -17236,6 +17237,7 @@ mod landed {
         cache
             .record_landed(
                 crate::landed::RepoLanded {
+                    links: Vec::new(),
                     missed: Default::default(),
                     repo_db_id: 8,
                     branch: Some("main".into()),
@@ -17469,6 +17471,7 @@ mod landed {
         s.quit().await;
         // Closed: `c`'s run fails, and a pass stores the event.
         let runs = crate::landed::RepoLanded {
+            links: Vec::new(),
             missed: Default::default(),
             repo_db_id: 7,
             branch: Some("main".into()),
@@ -17705,6 +17708,7 @@ mod landed {
         cache
             .record_landed(
                 crate::landed::RepoLanded {
+                    links: Vec::new(),
                     missed: Default::default(),
                     repo_db_id: repo,
                     branch: Some("main".into()),
@@ -18817,6 +18821,79 @@ mod landed {
             row.ci_at(row.landed_at_ms + 31 * crate::ci::DAY_MS),
             Ci::Unknown
         );
+    }
+
+    /// Rule 121: the host closes a PR seconds after the push that lands it,
+    /// so a sync just then does not know the landing's PR. Each sync of the
+    /// next hour asks again, and a failed answer fails no sync. A link that
+    /// is known stays. An hour on, an unknown PR stays unknown, and a direct
+    /// push is not asked for again.
+    #[tokio::test(start_paused = true)]
+    async fn a_new_landings_unknown_pr_is_asked_for_again() {
+        fresh_clock();
+        for (name, age, first, again) in [
+            ("landed-links-again", 50 * MIN, PrLink::Unknown, true),
+            ("landed-links-old", 61 * MIN, PrLink::Unknown, false),
+            ("landed-links-direct", 50 * MIN, PrLink::None, false),
+        ] {
+            let (_dir, cache, state) = setup(name).await;
+            first_sync(&state);
+            let now = clock();
+            if let Some(Ok(ActivityPage::Page { events, .. })) =
+                state.activity.lock().unwrap().front_mut()
+            {
+                events[0].occurred_at_ms = now - ms_of(MIN);
+                events[2].occurred_at_ms = now - ms_of(age);
+                events[1].occurred_at_ms = now - ms_of(age + MIN);
+            }
+            let down = || {
+                Err(Error::Host {
+                    host: "github.com".into(),
+                    message: "no answer".into(),
+                })
+            };
+            {
+                let mut answers = state.commit_prs.lock().unwrap();
+                answers.clear();
+                answers.push_back(Ok(vec![(o('b'), first)]));
+                if again {
+                    answers.push_back(down());
+                    answers.push_back(Ok(vec![(o('b'), PrLink::Pr(7)), (o('c'), PrLink::None)]));
+                }
+            }
+            let mut seen = Vec::new();
+            for sync in 0..4 {
+                if sync > 0 {
+                    (state.activity.lock().unwrap()).push_back(Ok(ActivityPage::NotModified));
+                    (state.runs.lock().unwrap())
+                        .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+                    tokio::time::sleep(MIN).await;
+                }
+                let w = crate::events::sync_world(
+                    &Fake(state.clone()),
+                    &cache,
+                    &[],
+                    &crate::follows::Choices::new(),
+                    clock,
+                )
+                .await
+                .unwrap();
+                assert!(w.failed.is_empty(), "{name} {sync}: {:?}", w.failed);
+                let feed = feed(&cache).await;
+                assert_eq!(feed.rows[0].pr, PrLink::Pr(42), "{name} {sync}");
+                let title = feed.rows[1].pr_facts.as_ref().map(|f| f.title.clone());
+                seen.push((feed.rows[1].pr, title));
+            }
+            let unknown = (first, None);
+            let found = (PrLink::Pr(7), Some("PR 7".to_owned()));
+            let (want, asked) = match again {
+                true => ([unknown.clone(), unknown, found.clone(), found], 3),
+                false => ([(); 4].map(|()| unknown.clone()), 1),
+            };
+            assert_eq!(seen, want, "{name}");
+            let calls = state.commit_pr_calls.lock().unwrap().clone();
+            assert_eq!(calls, vec![vec![o('b')]; asked], "{name}");
+        }
     }
 
     /// The list of merged PRs begins with the newest: for landings of weeks
@@ -23760,6 +23837,7 @@ mod landing_runs {
     /// The direct push on `org/app`, with its run in this state.
     fn landing(status: &str, conclusion: Option<&str>) -> RepoLanded {
         RepoLanded {
+            links: Vec::new(),
             missed: Default::default(),
             repo_db_id: 7,
             branch: Some("main".into()),

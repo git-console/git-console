@@ -13,6 +13,8 @@
 //! `tip...tag`: the reverse order (`tag...tip`) lists the files of every
 //! change since the tag (835 KB on cli/cli against 10 KB).
 
+use std::collections::HashMap;
+
 use gic_core::events::{PrRead, PushPr, PushPrs, PushToRead};
 use gic_core::landed::{
     BranchPoints, ClosesRead, CommitPr, HistoryPage, MainCommit, MainHistory, Merge, MergedPr,
@@ -389,7 +391,7 @@ struct Author {
     user: Option<Login>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct Login {
     login: String,
     /// `Bot` for an app, `User` for a person (NEX-237).
@@ -447,14 +449,14 @@ fn facts(
 }
 
 /// A PR's last reviews (`reviews!`).
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Reviews {
     total_count: u64,
     nodes: Vec<Option<Review>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct Review {
     author: Option<Login>,
 }
@@ -891,6 +893,8 @@ pub async fn merged_between(
 #[serde(rename_all = "camelCase")]
 struct Associated {
     associated_pull_requests: Option<Nodes<AssocPr>>,
+    message: Option<String>,
+    message_headline: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -916,13 +920,13 @@ pub(crate) fn commit_prs_query(commits: usize) -> String {
     for i in 0..commits {
         vars.push(format!("$o{i}: GitObjectID!"));
         fields.push_str(&format!(
-            "c{i}: object(oid: $o{i}) {{ ... on Commit {{ associatedPullRequests(first: 5) {{ nodes {{ number merged baseRefName mergeCommit {{ oid }} title author {{ __typename login }} authorAssociation {} {} }} }} }} }}\n",
+            "c{i}: object(oid: $o{i}) {{ ... on Commit {{ message messageHeadline associatedPullRequests(first: 5) {{ nodes {{ number merged baseRefName mergeCommit {{ oid }} title author {{ __typename login }} authorAssociation {} {} }} }} }} }}\n",
             merge!(),
             reviews!()
         ));
     }
     format!(
-        "query ({}) {{ node(id: $id) {{ ... on Repository {{\n{fields}}} }} }}",
+        "query ({}) {{ node(id: $id) {{ ... on Repository {{ nameWithOwner\n{fields}}} }} }}",
         vars.join(", ")
     )
 }
@@ -930,8 +934,9 @@ pub(crate) fn commit_prs_query(commits: usize) -> String {
 /// The merged PR of each commit, with its title and author: a PR merged
 /// into `branch`, else a PR whose merge commit is the commit. A stacked PR
 /// merges with the layer below as its base, yet its merge commit lands on
-/// the branch (ratatui#2872, NEX-334). A commit with neither was pushed
-/// directly; a commit the host does not find is unknown. `mergeCommit`
+/// the branch (ratatui#2872, NEX-334). A commit with neither can have
+/// closed its PR (`closed_prs`); else it was pushed directly. A commit the
+/// host does not find is unknown. `mergeCommit`
 /// costs no point and no time we could measure (25 astral-sh/ruff
 /// commits, 8 runs each, 2026-11-10).
 pub async fn commit_prs(
@@ -941,6 +946,7 @@ pub async fn commit_prs(
     oids: &[String],
 ) -> Result<Vec<CommitPr>> {
     let mut out = Vec::new();
+    let mut named: Vec<Named> = Vec::new();
     for chunk in oids.chunks(COMMITS_PER_QUERY) {
         let mut values = serde_json::Map::new();
         values.insert("id".into(), repo_node_id.into());
@@ -960,12 +966,15 @@ pub async fn commit_prs(
             )
             .await?;
         let repo = answer.data.node.ok_or_else(gone)?;
+        let name = repo.get("nameWithOwner").and_then(|n| n.as_str());
         for (i, oid) in chunk.iter().enumerate() {
+            let mut message = (None, None);
             let (link, facts, merge) = match repo.get(&format!("c{i}")) {
                 Some(serde_json::Value::Null) | None => (PrLink::Unknown, None, None),
                 Some(v) => {
                     let a: Associated =
                         serde_json::from_value(v.clone()).map_err(|_| bad(client, "commit PRs"))?;
+                    message = (a.message, a.message_headline);
                     let prs = a
                         .associated_pull_requests
                         .ok_or_else(|| bad(client, "commit PRs"))?;
@@ -994,6 +1003,17 @@ pub async fn commit_prs(
                         })
                 }
             };
+            if link == PrLink::None {
+                let (message, headline) = (message.0.unwrap_or_default(), message.1);
+                let numbers = named_prs(&message, name.unwrap_or_default());
+                if !numbers.is_empty() {
+                    named.push(Named {
+                        at: out.len(),
+                        headline: headline.unwrap_or_default(),
+                        numbers,
+                    });
+                }
+            }
             out.push(CommitPr {
                 oid: oid.clone(),
                 link,
@@ -1002,7 +1022,239 @@ pub async fn commit_prs(
             });
         }
     }
+    closed_prs(client, repo_node_id, &named, &mut out).await?;
     Ok(out)
+}
+
+/// A commit that the host links to no PR, and the numbers it names.
+struct Named {
+    /// Its place in the answer.
+    at: usize,
+    headline: String,
+    numbers: Vec<u64>,
+}
+
+/// Links to PRs, and numbers it says it closes, read from one commit
+/// message at most, from its end: there a message names its own PR
+/// (`PR-URL: …`), under a changelog. A commit can close 18 issues
+/// (nodejs/node `54be7cd`).
+const NAMED_PER_COMMIT: usize = 25;
+
+/// The issues and PRs of repo `name` that a commit message says it closes
+/// (`Closes #12`, `Close GH-12`, `Fixes: owner/name#12`, `Resolved:
+/// https://…/pull/12`), and the PRs of the repo it links to. Only a hint
+/// of what to ask for: anyone can write a number.
+fn named_prs(message: &str, name: &str) -> Vec<u64> {
+    let (mut links, mut closes) = (Vec::new(), Vec::new());
+    let mut closing = false;
+    for word in message.split_whitespace() {
+        let word = word.trim_start_matches(['(', '[', '<']);
+        let url = in_repo(word, name);
+        let link = url.and_then(|rest| rest.strip_prefix("pull/"));
+        let found = match (url, word.rsplit_once('#')) {
+            (Some(rest), _) => link.or_else(|| rest.strip_prefix("issues/").filter(|_| closing)),
+            (None, Some((repo, rest))) if closing => {
+                (repo.is_empty() || repo.eq_ignore_ascii_case(name)).then_some(rest)
+            }
+            _ => word.strip_prefix("GH-").filter(|_| closing),
+        };
+        let number = found.and_then(|rest| {
+            let end = rest.find(|c: char| !c.is_ascii_digit());
+            rest[..end.unwrap_or(rest.len())].parse::<u64>().ok()
+        });
+        let list = if link.is_some() {
+            &mut links
+        } else {
+            &mut closes
+        };
+        if let Some(n) = number.filter(|n| i32::try_from(*n).is_ok() && *n > 0)
+            && !list.contains(&n)
+        {
+            list.push(n);
+        }
+        closing = is_closing(word);
+    }
+    let last = |mut l: Vec<u64>| l.split_off(l.len().saturating_sub(NAMED_PER_COMMIT));
+    let mut out = last(links);
+    for n in last(closes) {
+        if !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    out
+}
+
+/// A URL's path after `/owner/name/`.
+fn in_repo<'a>(word: &'a str, name: &str) -> Option<&'a str> {
+    let path = word.strip_prefix("https://")?.split_once('/')?.1;
+    let (repo, rest) = path.split_at_checked(name.len())?;
+    (!name.is_empty() && repo.eq_ignore_ascii_case(name)).then_some(rest)?;
+    rest.strip_prefix('/')
+}
+
+/// GitHub's closing keywords, with or without a colon, and the trailer that
+/// Gerrit's GitHub bot writes (golang/go).
+fn is_closing(word: &str) -> bool {
+    const KEYWORDS: [&str; 10] = [
+        "close",
+        "closes",
+        "closed",
+        "fix",
+        "fixes",
+        "fixed",
+        "resolve",
+        "resolves",
+        "resolved",
+        "github-pull-request",
+    ];
+    let word = word.strip_suffix(':').unwrap_or(word);
+    KEYWORDS.iter().any(|k| word.eq_ignore_ascii_case(k))
+}
+
+/// The query for what closed `prs` issues or PRs: number `i` is `p{i}`.
+pub(crate) fn closed_prs_query(prs: usize) -> String {
+    let mut vars = vec!["$id: ID!".to_owned()];
+    let mut fields = String::new();
+    for i in 0..prs {
+        vars.push(format!("$n{i}: Int!"));
+        fields.push_str(&format!(
+            "p{i}: issueOrPullRequest(number: $n{i}) {{ ... on PullRequest {{ merged title author {{ __typename login }} authorAssociation {} commits(last: 50) {{ nodes {{ commit {{ messageHeadline }} }} }} timelineItems(last: 10, itemTypes: [CLOSED_EVENT]) {{ nodes {{ ... on ClosedEvent {{ closer {{ ... on Commit {{ oid }} }} }} }} }} }} }}\n",
+            reviews!()
+        ));
+    }
+    format!(
+        "query ({}) {{ node(id: $id) {{ ... on Repository {{\n{fields}}} }} }}",
+        vars.join(", ")
+    )
+}
+
+/// A PR and what closed it. An issue answers `{}`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClosedPr {
+    merged: bool,
+    title: String,
+    author: Option<Login>,
+    author_association: Option<String>,
+    reviews: Option<Reviews>,
+    commits: Nodes<PrCommit>,
+    timeline_items: Nodes<ClosedEvent>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PrCommit {
+    commit: Headline,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Headline {
+    message_headline: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ClosedEvent {
+    /// `{}`: closed by a PR. `null`: by a person.
+    closer: Option<Closer>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Closer {
+    oid: Option<String>,
+}
+
+/// The PR of each commit that the host links to none: some projects land a PR
+/// by a push of its commits (pytorch/pytorch, curl/curl, apache/spark), and
+/// GitHub then links no PR to them. `named`: commits of `out` with the
+/// numbers their messages name. Two facts of GitHub's make the link:
+///
+/// - the commit closed the PR;
+/// - the PR holds a commit with this headline, or has it as its title:
+///   only one commit of a push closes the PR (curl/curl#24664), and some
+///   projects close it by hand (openssl/openssl, nodejs/node).
+///
+/// A commit that names a PR which did not merge, with neither, is unknown.
+/// A merged PR has its own commit, so a mention of it alone says nothing.
+async fn closed_prs(
+    client: &Client,
+    repo_node_id: &str,
+    named: &[Named],
+    out: &mut [CommitPr],
+) -> Result<()> {
+    let mut numbers: Vec<u64> = (named.iter().flat_map(|n| &n.numbers)).copied().collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    let mut prs = HashMap::new();
+    for batch in numbers.chunks(PRS_PER_QUERY) {
+        let mut values = serde_json::Map::new();
+        values.insert("id".into(), repo_node_id.into());
+        for (i, n) in batch.iter().enumerate() {
+            values.insert(format!("n{i}"), (*n).into());
+        }
+        // A number that is no issue and no PR is `null`, and the others
+        // come with it. A fork's messages name its upstream's numbers.
+        let answer = client
+            .graphql_nodes::<NodeData<serde_json::Map<String, serde_json::Value>>>(
+                &closed_prs_query(batch.len()),
+                serde_json::Value::Object(values),
+            )
+            .await?;
+        if let Some(d) = answer.denied.first() {
+            return Err(d.error(client.host()));
+        }
+        let repo = answer.data.node.ok_or_else(gone)?;
+        for (i, n) in batch.iter().enumerate() {
+            let Some(v) = repo.get(&format!("p{i}")) else {
+                continue;
+            };
+            if v.as_object().is_none_or(serde_json::Map::is_empty) {
+                continue;
+            }
+            let p: ClosedPr =
+                serde_json::from_value(v.clone()).map_err(|_| bad(client, "closed PRs"))?;
+            prs.insert(*n, p);
+        }
+    }
+    for Named {
+        at,
+        headline,
+        numbers,
+    } in named
+    {
+        let commit = &mut out[*at];
+        let closed = |n: &&u64| {
+            prs.get(*n).is_some_and(|p| {
+                (p.timeline_items.nodes.iter().flatten())
+                    .filter_map(|e| e.closer.as_ref()?.oid.as_deref())
+                    .any(|oid| oid == commit.oid)
+            })
+        };
+        let holds = |n: &&u64| {
+            prs.get(*n).is_some_and(|p: &ClosedPr| {
+                let commits = p.commits.nodes.iter().flatten();
+                let mut headlines = commits.map(|c| &c.commit.message_headline);
+                !headline.is_empty() && (p.title == *headline || headlines.any(|h| h == headline))
+            })
+        };
+        let found = numbers.iter().find(closed);
+        if let Some(n) = found.or_else(|| numbers.iter().find(holds)) {
+            commit.link = PrLink::Pr(*n);
+            commit.facts = prs.get(n).map(|p| {
+                facts(
+                    p.title.clone(),
+                    p.author.clone(),
+                    p.author_association.clone(),
+                    p.reviews.clone(),
+                )
+            });
+        } else if numbers
+            .iter()
+            .any(|n| prs.get(n).is_some_and(|p| !p.merged))
+        {
+            commit.link = PrLink::Unknown;
+        }
+    }
+    Ok(())
 }
 
 /// PRs per size query: 1 point and about 1 s for 50 merged
@@ -1016,7 +1268,7 @@ pub(crate) fn pr_sizes_query(prs: usize) -> String {
     for i in 0..prs {
         vars.push(format!("$n{i}: Int!"));
         fields.push_str(&format!(
-            "p{i}: pullRequest(number: $n{i}) {{ merged additions deletions changedFiles authorAssociation }}\n"
+            "p{i}: pullRequest(number: $n{i}) {{ closed additions deletions changedFiles authorAssociation }}\n"
         ));
     }
     format!(
@@ -1028,7 +1280,8 @@ pub(crate) fn pr_sizes_query(prs: usize) -> String {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SizeNode {
-    merged: bool,
+    /// True for a merged PR too.
+    closed: bool,
     additions: Option<u64>,
     deletions: Option<u64>,
     changed_files: Option<u64>,
@@ -1036,8 +1289,8 @@ struct SizeNode {
     author_association: Option<String>,
 }
 
-/// The size of each merged PR in `numbers`, and its author's tie to the repo. A PR that is not
-/// merged has none: its size can still change. GitHub fails a whole
+/// The size of each landed PR in `numbers`, and its author's tie to the
+/// repo. An open PR has none: its size can still change. GitHub fails a whole
 /// batch when one number is not a PR (`NOT_FOUND`, HTTP 200): such a
 /// batch is read in halves, and a single number it cannot find has none.
 pub async fn merged_pr_sizes(
@@ -1086,7 +1339,7 @@ pub async fn merged_pr_sizes(
                 Some(v) => {
                     let p: SizeNode =
                         serde_json::from_value(v.clone()).map_err(|_| bad(client, "PR sizes"))?;
-                    let size = match (p.merged, p.additions, p.deletions, p.changed_files) {
+                    let size = match (p.closed, p.additions, p.deletions, p.changed_files) {
                         (true, Some(additions), Some(deletions), Some(changed_files)) => {
                             Some(gic_core::cache::Size {
                                 additions,
@@ -2238,6 +2491,60 @@ pub async fn merge_base(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The lines are of pytorch/pytorch, curl/curl, apache/spark, php/php-src,
+    /// openssl/openssl and golang/go (2027-01-02), or GitHub's documented forms.
+    #[test]
+    fn a_message_names_the_prs_it_closes_or_links_to() {
+        let named = |m: &str| named_prs(m, "pytorch/pytorch");
+        let url = "https://github.com/pytorch/pytorch/pull/208623";
+        assert_eq!(
+            named(&format!("x\n\nPull Request resolved: {url}\nby: a")),
+            [208_623]
+        );
+        assert_eq!(named("x\n\nFixes #24660\nCloses #24664"), [24_660, 24_664]);
+        assert_eq!(named("Closes #53210 from a/b.\n\nAuthored-by: a"), [53_210]);
+        assert_eq!(
+            named("x\n\nFixes GH-25964\nClose GH-25983"),
+            [25_964, 25_983]
+        );
+        assert_eq!(named("fixed: PyTorch/pytorch#12."), [12]);
+        let go = "x\n\nFixes #84277\n\nChange-Id: I6a\nGitHub-Last-Rev: 1f2e\nGitHub-Pull-Request: golang/go#84280";
+        assert_eq!(named_prs(go, "golang/go"), [84_277, 84_280]);
+        assert_eq!(named(&format!("(Merged from {url})")), [208_623]);
+        assert_eq!(
+            named("RESOLVES https://github.com/pytorch/pytorch/issues/7#x"),
+            [7]
+        );
+        // Each number once.
+        assert_eq!(
+            named(&format!("closes #208623, closes #208623 {url}")),
+            [208_623]
+        );
+        // No closing word, another repo, no number.
+        let none = [
+            "Update the pager (#12)",
+            "See #12 and https://github.com/pytorch/pytorch/issues/12",
+            "ghstack dependencies: #208620, #208621",
+            "GH-24203 follow-up, see GH-12",
+            "Closes other/repo#12",
+            "Closes https://github.com/pytorch/pytorch-x/pull/12",
+            "Closes https://github.com/pytorch/pytorch",
+            "Close the socket",
+            "fixes #",
+            "fixes #0",
+            "fixes #99999999999",
+            "prefix #12",
+        ];
+        for m in none {
+            assert_eq!(named(m), [0; 0], "{m}");
+        }
+        assert_eq!(named_prs("Closes https:////pull/12", ""), [0; 0]);
+        let many: String = (1..=99).map(|n| format!("closes #{n}\n")).collect();
+        assert_eq!(named(&many), (75..=99).collect::<Vec<u64>>());
+        // A link to a PR goes first, and no list of issues hides it.
+        assert_eq!(named(&format!("PR-URL: {url}\n{many}"))[..2], [208_623, 75]);
+    }
 
     #[test]
     fn branch_names_are_encoded() {

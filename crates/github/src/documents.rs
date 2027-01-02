@@ -211,6 +211,7 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
         (All, "landed_tags", crate::landed::TAGS.into()),
         (All, "landed_points", crate::landed::points_query(2)),
         (All, "landed_commit_prs", crate::landed::commit_prs_query(2)),
+        (All, "landed_closed_prs", crate::landed::closed_prs_query(2)),
         (All, "landed_pr_sizes", crate::landed::pr_sizes_query(2)),
         (All, "landed_pr_closes", crate::landed::pr_closes_query(2)),
         (All, "push_prs", crate::landed::push_prs_query(2)),
@@ -381,6 +382,11 @@ mod tests {
             "landed.rs",
             "&pr_sizes_query(batch.len())",
             "landed_pr_sizes",
+        ),
+        (
+            "landed.rs",
+            "&closed_prs_query(batch.len())",
+            "landed_closed_prs",
         ),
         (
             "landed.rs",

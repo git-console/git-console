@@ -5654,6 +5654,36 @@ pub(super) fn record_landed(
             }
             added += 1;
         }
+        // Rule 121: a PR found since. A link another sync stored stays.
+        let mut link = tx
+            .prepare_cached(
+                "UPDATE landed_commits SET pr_state = ?3, pr_number = ?4, pr_title = ?5,
+                   pr_author = ?6, pr_author_kind = ?7, pr_person_reviewed = ?8,
+                   pr_author_association = ?9
+                 WHERE repo_db_id = ?1 AND oid = ?2 AND pr_state = 'unknown'",
+            )
+            .map_err(|e| Error::cache("prepare the PRs of landings", e))?;
+        for c in &l.links {
+            let (state, number) = match c.link {
+                PrLink::Pr(n) => ("pr", Some(to_i64(n, "PR number")?)),
+                PrLink::None => ("none", None),
+                PrLink::Unknown => continue,
+            };
+            let facts = c.facts.as_ref().filter(|_| number.is_some());
+            added += link
+                .execute(params![
+                    repo,
+                    c.oid,
+                    state,
+                    number,
+                    facts.map(|f| f.title.as_str()),
+                    facts.and_then(|f| f.author_login.as_deref()),
+                    facts.and_then(|f| kind_param(f.author_login.as_deref(), f.author_kind)),
+                    facts.and_then(|f| f.person_reviewed),
+                    facts.and_then(|f| f.author_association.as_deref())
+                ])
+                .map_err(|e| Error::cache(format!("store the PR of {}", c.oid), e))?;
+        }
         tx.execute(
             "UPDATE meta SET value = CAST(?1 AS TEXT) WHERE key = 'landed_seq'",
             [mapped],
