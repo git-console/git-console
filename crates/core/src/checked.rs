@@ -703,10 +703,11 @@ fn checks(d: &PrDetailView) -> Fact<Checks> {
     })
 }
 
-/// The matcher's budget for all files of a PR, about 2 s. The match runs
+/// The matcher's budget for all files of a PR, and for the one path of
+/// `xray path`, about 2 s. The match runs
 /// on the cache's read thread, and the file is host text: 512 KB of short
 /// patterns took 3.8 s for one path, and a PR has up to 3,000.
-const OWNER_STEPS: usize = 200_000_000;
+pub(crate) const OWNER_STEPS: usize = 200_000_000;
 
 /// Who owns the files of `list` by a CODEOWNERS file; not known when it
 /// takes more than `left` steps.

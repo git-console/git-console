@@ -6956,6 +6956,80 @@ fn a_keystroke_in_a_full_path_view_repaints_within_budget() {
     );
 }
 
+/// #6: a folder with the most CODEOWNERS rules a view holds, all shown.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_folder_with_the_most_rules_repaints_within_budget() {
+    use gic_core::xray::path::{
+        Ask, FOLDER_RULES, OwnersFile, PathKind, Stored, StoredFacts, build,
+    };
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    for c in ":xray path example-org/service crates".chars() {
+        app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let ask = Ask::new("example-org/service", "crates", None).unwrap();
+    let stored = Stored {
+        repo_id: Some(1),
+        facts: Some(StoredFacts {
+            branch: Some("main".into()),
+            kind: Some((PathKind::Folder, queue::NOW)),
+            owners: OwnersFile::Text {
+                place: ".github/CODEOWNERS".into(),
+                text: (0..FOLDER_RULES)
+                    .map(|i| format!("/crates/area_{i}/src/ @org/team-{i} @org/all\n"))
+                    .collect(),
+            },
+            owner_errors: Some(vec![]),
+            fetched_at_ms: queue::NOW,
+        }),
+        ..Stored::default()
+    };
+    let view = std::sync::Arc::new(build(&ask, &stored, queue::NOW + 1));
+    let arrive = gic_core::session::Update::XrayPath {
+        view,
+        reading: false,
+    };
+    app.update(&arrive);
+    // Two headings, the owners' heading and its 5 rules, then the row
+    // that shows all.
+    app.handle_key(KeyEvent::from(KeyCode::Char('g')));
+    for _ in 0..8 {
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+    }
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    assert!(screen.contains("/crates/area_9/src/"), "all show: {screen}");
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        // To the row after the rules: the first 5 again, then all.
+        KeyCode::Char('}'),
+        KeyCode::Char('k'),
+        KeyCode::Enter,
+        KeyCode::Enter,
+    ];
+    let times: Vec<Duration> = (0..240)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("folder rules key to frame", times);
+    filter_budget(
+        "folder rules",
+        &mut app,
+        &mut term,
+        ("area", "area_"),
+        &arrive,
+    );
+}
+
 /// NEX-254: the list's preview at 200x50. Each `j` selects the next PR,
 /// and its answer arrives with a 2,000-line description and 100 checks;
 /// `J` scrolls it. Key, answer and frame stay within the budget.

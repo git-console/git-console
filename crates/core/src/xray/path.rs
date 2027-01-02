@@ -409,12 +409,29 @@ pub struct Merged {
     pub cut: Vec<MergedPr>,
 }
 
+/// The most rules of a folder that a view holds. elastic/kibana, with the
+/// most of the public files read on 2027-01-02, has 1,936.
+pub const FOLDER_RULES: usize = 5_000;
+
+/// A rule that can decide the owners of files in a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderRule {
+    pub line: usize,
+    pub pattern: String,
+    /// Empty: it leaves its files without one.
+    pub owners: Vec<String>,
+    /// It matches every file there can be in the folder.
+    pub every: bool,
+}
+
 /// What CODEOWNERS says about the path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     NotRead,
     /// The repo has no CODEOWNERS file: no one owns any path.
     NoFile,
+    /// As `OwnersFile::Unreadable`, or `too_complex`: its patterns take
+    /// too long to match (`checked::OWNER_STEPS`).
     Unreadable {
         place: String,
         why: &'static str,
@@ -434,10 +451,16 @@ pub enum Verdict {
         place: String,
         lines: Vec<usize>,
     },
-    /// The path is a folder: rules apply to files, so files in it can
-    /// have other owners.
+    /// The path is a folder: rules apply to files, so these can decide
+    /// the owners of files in it (`codeowners::File::below`).
     Folder {
         place: String,
+        /// The first `FOLDER_RULES`, in the file's order: the one that
+        /// matches every file comes first. Empty: no file in it has an
+        /// owner.
+        rules: Vec<FolderRule>,
+        /// How many there are.
+        total: usize,
     },
     /// The path is not a file on the default branch: not there now
     /// (deleted, renamed, or a folder that went), or a submodule. A rule
@@ -479,7 +502,9 @@ impl Verdict {
     pub fn state(&self) -> State {
         match self {
             Self::NotRead => State::NotRead,
-            Self::NoFile | Self::NoRule { .. } | Self::Rule { .. } => State::Complete,
+            Self::NoFile | Self::NoRule { .. } | Self::Rule { .. } | Self::Folder { .. } => {
+                State::Complete
+            }
             _ => State::Unknown,
         }
     }
@@ -491,7 +516,7 @@ impl Verdict {
             | Self::Errors { place, .. }
             | Self::ErrorsNotRead { place }
             | Self::Skipped { place, .. }
-            | Self::Folder { place }
+            | Self::Folder { place, .. }
             | Self::NotAFile { place, .. }
             | Self::NoRule { place }
             | Self::Rule { place, .. } => Some(place),
@@ -712,6 +737,20 @@ fn merged(path: &str, stored: &Stored, from_ms: i64, facts: Option<&StoredFacts>
 }
 
 fn verdict(path: &str, facts: Option<&StoredFacts>) -> Verdict {
+    verdict_within(
+        path,
+        facts,
+        super::codeowners::Steps(crate::checked::OWNER_STEPS),
+    )
+}
+
+/// As `verdict`, with what the patterns may cost: past it, the owners are
+/// unknown.
+fn verdict_within(
+    path: &str,
+    facts: Option<&StoredFacts>,
+    mut left: super::codeowners::Steps,
+) -> Verdict {
     let Some(f) = facts else {
         return Verdict::NotRead;
     };
@@ -735,6 +774,10 @@ fn verdict(path: &str, facts: Option<&StoredFacts>) -> Verdict {
         }
         Some(_) => {}
     }
+    let too_complex = |place| Verdict::Unreadable {
+        place,
+        why: "too_complex",
+    };
     let file = super::codeowners::File::parse(text);
     if !file.skipped.is_empty() {
         return Verdict::Skipped {
@@ -746,15 +789,36 @@ fn verdict(path: &str, facts: Option<&StoredFacts>) -> Verdict {
     // branch gets one.
     match f.kind.map(|(k, _)| k) {
         None => return Verdict::NotRead,
-        Some(PathKind::Folder) => return Verdict::Folder { place },
+        Some(PathKind::Folder) => {
+            let Ok(below) = file.below(path, &mut left) else {
+                return too_complex(place);
+            };
+            let total = below.some.len() + usize::from(below.every.is_some());
+            let rule = |r: &super::codeowners::Rule, every| FolderRule {
+                line: r.line,
+                pattern: r.pattern.clone(),
+                owners: r.owners.clone(),
+                every,
+            };
+            let rules = (below.every.iter().map(|r| rule(r, true)))
+                .chain(below.some.iter().map(|r| rule(r, false)))
+                .take(FOLDER_RULES)
+                .collect();
+            return Verdict::Folder {
+                place,
+                rules,
+                total,
+            };
+        }
         Some(kind @ (PathKind::Missing | PathKind::Other)) => {
             return Verdict::NotAFile { place, kind };
         }
         Some(PathKind::File) => {}
     }
-    match file.rule_for(path) {
-        None => Verdict::NoRule { place },
-        Some(r) => Verdict::Rule {
+    match file.rule_within(path, &mut left) {
+        Err(_) => too_complex(place),
+        Ok(None) => Verdict::NoRule { place },
+        Ok(Some(r)) => Verdict::Rule {
             place,
             line: r.line,
             pattern: r.pattern.clone(),
@@ -1254,10 +1318,48 @@ mod tests {
             v(facts(text("* @a\n!x @b"), Some(vec![]), PathKind::File)),
             Verdict::Skipped { .. }
         ));
-        assert!(matches!(
-            v(facts(text("* @a"), Some(vec![]), PathKind::Folder)),
-            Verdict::Folder { .. }
-        ));
+        // A folder gets the rules that can decide for its files, and only
+        // when the whole file is read as GitHub reads it.
+        let folder = |t: &str, errors| {
+            let f = facts(text(t), errors, PathKind::Folder);
+            verdict("pkg", Some(&f))
+        };
+        let Verdict::Folder { rules, total, .. } = folder(
+            "x @z\n* @a\n/docs/ @b\n*.go @c @d\n/pkg/gen/\n",
+            Some(vec![]),
+        ) else {
+            panic!("a folder's rules");
+        };
+        let said: Vec<_> = (rules.iter())
+            .map(|r| (r.line, r.pattern.as_str(), r.owners.len(), r.every))
+            .collect();
+        let want = [
+            (2, "*", 1, true),
+            (4, "*.go", 2, false),
+            (5, "/pkg/gen/", 0, false),
+        ];
+        assert_eq!((said.as_slice(), total), (&want[..], 3));
+        let none = folder("/docs/ @b", Some(vec![]));
+        assert!(matches!(&none, Verdict::Folder { rules, total: 0, .. } if rules.is_empty()));
+        assert_eq!(none.state(), State::Complete);
+        // Patterns that cost more than the budget: unknown, not "no owner".
+        for kind in [PathKind::File, PathKind::Folder] {
+            let f = facts(text("*b @a\n*c @a"), Some(vec![]), kind);
+            let v = verdict_within("pkg", Some(&f), crate::xray::codeowners::Steps(5));
+            assert!(
+                matches!(
+                    &v,
+                    Verdict::Unreadable {
+                        why: "too_complex",
+                        ..
+                    }
+                ),
+                "{v:?}"
+            );
+            assert_eq!(v.state(), State::Unknown);
+        }
+        assert_eq!(folder("* @a", Some(vec![1])).state(), State::Unknown);
+        assert_eq!(folder("* @a\n!x @b", Some(vec![])).state(), State::Unknown);
         // Only a path read as a file gets a rule: a kind not read for
         // this path is not read; a path not on the branch, or a
         // submodule, is unknown.

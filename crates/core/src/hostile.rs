@@ -206,7 +206,9 @@ proptest! {
 
     #[test]
     fn no_owners_file_panics(file in text(OWNERS, 20), path in text(OWNERS, 8)) {
-        crate::xray::codeowners::File::parse(&file).rule_for(&path);
+        let file = crate::xray::codeowners::File::parse(&file);
+        file.rule_for(&path);
+        let _ = file.below(&path, &mut crate::xray::codeowners::Steps(1_000_000));
     }
 
     #[test]

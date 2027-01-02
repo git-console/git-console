@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The view of a folder (`:xray path`, `gic xray path`) lists the CODEOWNERS rules
+  that can decide who owns a file in it. It said only that rules apply to files.
+  JSON: `rules` and `rules_total` in the `owners` record, whose section now says
+  `complete` for a folder (#6).
 - Comment on lines of a diff. In the diff, `J` puts a cursor on a line, `j` and
   `k` move it, `J` and `K` choose more lines, and `c` writes the comment. The
   question shows the file, the lines and their code before anything is sent.
