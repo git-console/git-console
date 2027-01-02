@@ -3197,8 +3197,7 @@ pub async fn sync_all_with<P: crate::provider::Provider>(
         Some(f) => Err(not_tried(f)),
         None => {
             progress(SyncStep::World);
-            let (told, focus) = (|| {}, || None);
-            crate::events::sync_world_with(provider, cache, repos, follows, clock, &told, &focus)
+            crate::events::sync_world(provider, cache, repos, follows, clock)
                 .await
                 .map_err(|e| Failed::from(&e))
         }
@@ -3360,6 +3359,7 @@ pub fn sync_records(
             new_events: Some(w.new_events),
             landed: Some(w.landed),
             failed_repos: Some(w.failed.len()),
+            history_left: Some(w.history_left),
             unknown_config_repos: w.config_unread().map(|c| c.name.clone()).collect(),
             not_found_config_repos: (w.unknown_config.iter())
                 .filter(|c| c.fault == crate::events::ConfigFault::NotFound)
@@ -3373,6 +3373,7 @@ pub fn sync_records(
             new_events: None,
             landed: None,
             failed_repos: None,
+            history_left: None,
             unknown_config_repos: Vec::new(),
             not_found_config_repos: Vec::new(),
             error: Some(failed(f)),
@@ -9257,7 +9258,7 @@ mod golden {
                             why: "o/new".into(),
                         },
                     ],
-                    history_left: 0,
+                    history_left: 1,
                 }),
                 resync: vec![
                     RepoResynced {

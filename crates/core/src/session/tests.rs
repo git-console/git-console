@@ -13615,6 +13615,52 @@ mod events {
         );
     }
 
+    /// A command waits for the whole sync, so it starts history work only
+    /// in the first minute: a slow first read leaves the PRs of pushes and
+    /// the older events to the next sync, and says how many repos it left.
+    /// A sync that is quick reads them, as before.
+    #[tokio::test(start_paused = true)]
+    async fn a_command_leaves_history_to_the_next_sync_after_a_minute() {
+        fresh_clock();
+        let dir = Dir::new("events-command-history");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1), pr_in(8, 2)], MIN).await;
+        let state = Arc::new(State::default());
+        repos_with_pushes(&state, 8);
+        let sync = async || {
+            crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap()
+        };
+        let older = || {
+            let calls = state.activity_calls.lock().unwrap();
+            (calls.iter().filter(|c| c.1.as_deref() == Some("c11"))).count()
+        };
+        *state.activity_delay.lock().unwrap() = Duration::from_secs(7);
+        let w = sync().await;
+        assert_eq!(w.history_left, 2, "{w:?}");
+        assert_eq!(state.push_pr_calls.lock().unwrap().len(), 0);
+        assert_eq!(older(), 0);
+        assert!(cache.event_state(7).await.unwrap().older_cursor.is_some());
+
+        *state.activity_delay.lock().unwrap() = Duration::ZERO;
+        for repo in [7, 8] {
+            let mut queues = state.activity_of.lock().unwrap();
+            let pages = queues.get_mut(&repo).unwrap();
+            pages.push_front(Ok(ActivityPage::NotModified));
+        }
+        let w = sync().await;
+        assert_eq!(w.history_left, 0, "{w:?}");
+        assert_eq!(state.push_pr_calls.lock().unwrap().len(), 2);
+        assert_eq!(older(), 2);
+    }
+
     /// NEX-162: a failed older page keeps every stored event and where
     /// the history stands; the failure is recorded. A rate limit stops
     /// the run, also the older read next to it (#1009).

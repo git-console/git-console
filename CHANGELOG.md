@@ -7,8 +7,6 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Changed
-- `gic sync` also reads what `gic next` shows, so one command fills the cache for
-  a script or an agent. Its records have a new one, `queue`.
 - Your own pull request no longer offers approve or request changes, which
   GitHub refuses. Once GitHub can merge it, the footer offers `m merge`.
 - The tab key's hint names the tabs there are (`tab/1-4`), and `z` in the
@@ -19,6 +17,10 @@ tool copies the matching section into the GitHub release notes.
   open their real dialog, so you can learn them. `y` sends nothing, and says so.
 - `o` in the diff opens GitHub at the line on screen, not at the top of the
   page. `y` there also copies a link to that line.
+- `gic sync` also reads what `gic next` shows, so one command fills the cache for
+  a script or an agent. Its records have a new one, `queue`.
+- `gic sync` of very busy repos ends in about half the time at the first run: the
+  next sync reads the older events, and the output says for how many repos.
 
 ### Fixed
 - Issues marks a fix whose reviewer asked for changes with `✗`, as every other

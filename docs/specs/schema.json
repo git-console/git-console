@@ -19227,6 +19227,15 @@
                 "null"
               ]
             },
+            "history_left": {
+              "description": "Repos whose older events, up to 30 days back, a later sync reads.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "landed": {
               "description": "Landed commits and CI runs this sync wrote.",
               "format": "uint",
@@ -19275,6 +19284,7 @@
             "new_events",
             "landed",
             "failed_repos",
+            "history_left",
             "unknown_config_repos",
             "not_found_config_repos",
             "error",

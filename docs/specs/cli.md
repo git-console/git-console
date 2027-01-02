@@ -1545,7 +1545,8 @@ and `skills/gic/SKILL.md` teaches agents to use them.
   (`error`: a search of `next` failed; `null`: read. A search that is also
   a section is read once), a `world` record
   (`repos`, `new_events`, `landed`: landed commits and CI runs this sync
-  wrote, `failed_repos`, `unknown_config_repos`: the `[changes] repos` that
+  wrote, `failed_repos`, `history_left`: the repos whose older events a
+  later sync reads, `unknown_config_repos`: the `[changes] repos` that
   could not be looked up, `not_found_config_repos`: those of them that
   GitHub did not find (human output says why for the others, and
   names a repo that was renamed, which is read),
@@ -1564,6 +1565,9 @@ and `skills/gic/SKILL.md` teaches agents to use them.
   that is not a terminal, get none of these lines.
   The sync of my world also reads up to 20 older pages of each repo whose
   events do not reach back 30 days yet; `new_events` counts only new ones.
+  A command starts this and the PRs of old pushes only in the first minute
+  of the sync, so that a first sync of busy repos ends sooner. The next
+  sync goes on. The TUI reads them in the background, with no such limit.
 - **`sync --full [--repo R]`** also reads my world's history again: for
   each repo (or only `R`, which must be in the cache), its events (as far
   back as a first sync reads: 10 pages; later syncs read on, back to 30

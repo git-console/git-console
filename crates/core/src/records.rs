@@ -2431,6 +2431,8 @@ pub struct World {
     /// Landed commits and CI runs this sync wrote.
     pub landed: Option<usize>,
     pub failed_repos: Option<usize>,
+    /// Repos whose older events, up to 30 days back, a later sync reads.
+    pub history_left: Option<usize>,
     /// The `[changes] repos` that could not be looked up, for any reason.
     pub unknown_config_repos: Vec<String>,
     /// Those of them that GitHub did not find, or that this account cannot

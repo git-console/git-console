@@ -2742,6 +2742,10 @@ pub fn sync(
                         let failed = count(w.failed.len() as u64, "repo", "repos");
                         line.push_str(&format!(" · {failed} failed to sync"));
                     }
+                    if w.history_left > 0 {
+                        let left = count(w.history_left as u64, "repo", "repos");
+                        line.push_str(&format!(" · the next sync reads older events of {left}"));
+                    }
                     if let Some(problem) = w.config_problem() {
                         line.push_str(&format!(" · {}", gic_core::text::clean(&problem)));
                     }
@@ -4011,7 +4015,7 @@ mod tests {
                     fault: events::ConfigFault::Passing,
                     why: "HTTP 502".into(),
                 }],
-                history_left: 0,
+                history_left: 2,
             }),
             resync: vec![
                 gic_core::agent::RepoResynced {
@@ -4060,7 +4064,8 @@ mod tests {
             "Needs my review: 12 PRs\n\
              My PRs: failed (rate_limited): rate limited by github.com; retry in 60 s\n\
              what waits on me: read, see `gic next`\n\
-             my world: 3 repos, 5 new events, 2 landed · 1 repo failed to sync · [changes] repos \
+             my world: 3 repos, 5 new events, 2 landed · 1 repo failed to sync · the \
+             next sync reads older events of 2 repos · [changes] repos \
              not read, the next sync tries again: org/down (HTTP 502)\n\
              resync cli/cli: 1000 events, 249 landed\n\
              resync org/app: failed (network): cannot reach github.com\n\
