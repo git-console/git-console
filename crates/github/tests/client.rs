@@ -385,6 +385,8 @@ async fn ci_of_the_head_is_dated_and_unknown_when_not_the_head() {
 /// token too.
 #[tokio::test]
 async fn ci_retention_is_read_or_left_to_the_fallback() {
+    use gic_core::ci::Retention;
+    let (now, unknown) = (1_790_000_000_000, Retention::default());
     let (server, gh) = setup().await;
     let url = |r: &str| format!("/repos/{r}/actions/permissions/artifact-and-log-retention");
     server
@@ -429,15 +431,89 @@ async fn ci_retention_is_read_or_left_to_the_fallback() {
                 .json_body(json!({ "message": "Bad credentials", "status": "401" }));
         })
         .await;
-    let refused = gh.ci_retention("me/revoked").await.unwrap_err();
+    let refused = gh.ci_retention("me/revoked", now).await.unwrap_err();
     assert_eq!(refused.code(), ErrorCode::Auth);
     assert!(!refused.is_org_denial());
-    assert_eq!(gh.ci_retention("org/sso").await.unwrap(), None);
-    assert_eq!(gh.ci_retention("me/mine").await.unwrap(), Some(30));
-    assert_eq!(gh.ci_retention("cli/cli").await.unwrap(), None);
-    assert_eq!(gh.ci_retention("gone/repo").await.unwrap(), None);
-    assert!(gh.ci_retention("o/odd").await.is_err());
-    assert!(gh.ci_retention("../x").await.is_err());
+    assert_eq!(gh.ci_retention("org/sso", now).await.unwrap(), unknown);
+    assert_eq!(
+        gh.ci_retention("me/mine", now).await.unwrap(),
+        Retention::of(30)
+    );
+    assert_eq!(gh.ci_retention("cli/cli", now).await.unwrap(), unknown);
+    assert_eq!(gh.ci_retention("gone/repo", now).await.unwrap(), unknown);
+    assert!(gh.ci_retention("o/odd", now).await.is_err());
+    assert!(gh.ci_retention("../x", now).await.is_err());
+}
+
+/// Where the setting cannot be read, the age of a run proves how long the
+/// repo keeps CI history at least: 89 days, else 31, else nothing. An
+/// answer with a younger run than asked proves nothing, and a failure is
+/// an error, so what is stored stays.
+#[tokio::test]
+async fn an_old_run_proves_how_long_ci_history_is_kept() {
+    use gic_core::ci::Retention;
+    let (server, gh) = setup().await;
+    // 2026-09-21T14:13:20Z.
+    let now = 1_790_000_000_000;
+    let (long_ago, a_month_ago) = ("<2026-06-24", "<2026-08-21");
+    server
+        .mock_async(|when, then| {
+            when.method("GET")
+                .path_matches(r"/actions/permissions/artifact-and-log-retention$");
+            then.status(403)
+                .json_body(json!({ "message": "Forbidden", "status": "403" }));
+        })
+        .await;
+    let answer = async |repo: &str, before: &str, status: u16, created: Option<&str>| {
+        let runs: Vec<_> = (created.iter())
+            .map(|at| json!({ "id": 1, "created_at": at }))
+            .collect();
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(format!("/repos/{repo}/actions/runs"))
+                    .query_param("created", before)
+                    .query_param("per_page", "1");
+                then.status(status)
+                    .json_body(json!({ "total_count": runs.len(), "workflow_runs": runs }));
+            })
+            .await
+    };
+    let first = answer("o/old", long_ago, 200, Some("2026-06-23T23:59:59Z")).await;
+    let second = answer("o/old", a_month_ago, 200, Some("2026-08-20T10:00:00Z")).await;
+    assert_eq!(
+        gh.ci_retention("o/old", now).await.unwrap(),
+        Retention::at_least(89)
+    );
+    assert_eq!(
+        (first.calls_async().await, second.calls_async().await),
+        (1, 0),
+        "one proof is enough"
+    );
+
+    answer("o/young", long_ago, 200, None).await;
+    answer("o/young", a_month_ago, 200, Some("2026-08-20T10:00:00Z")).await;
+    assert_eq!(
+        gh.ci_retention("o/young", now).await.unwrap(),
+        Retention::at_least(31)
+    );
+
+    // A host that ignores the filter answers with its newest run.
+    answer("o/new", long_ago, 200, Some("2026-09-21T10:00:00Z")).await;
+    answer("o/new", a_month_ago, 200, None).await;
+    assert_eq!(
+        gh.ci_retention("o/new", now).await.unwrap(),
+        Retention::default()
+    );
+
+    answer("o/closed", long_ago, 403, None).await;
+    assert_eq!(
+        gh.ci_retention("o/closed", now).await.unwrap(),
+        Retention::default()
+    );
+    answer("o/revoked", long_ago, 401, None).await;
+    let refused = gh.ci_retention("o/revoked", now).await.unwrap_err();
+    assert_eq!(refused.code(), ErrorCode::Auth);
 }
 
 #[tokio::test]

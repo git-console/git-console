@@ -965,10 +965,14 @@ pub trait Provider {
         head: &str,
     ) -> impl Future<Output = Result<std::sync::Arc<crate::xray::compare::OwnChange>>> + Send;
 
-    /// How many days the host keeps a repo's CI history (NEX-75). `None`:
-    /// the token may not read it (a public repo you do not belong to
-    /// answers 403).
-    fn ci_retention(&self, full_name: &str) -> impl Future<Output = Result<Option<u32>>> + Send;
+    /// How many days the host keeps a repo's CI history (NEX-75). Where
+    /// the token may not read the setting (a public repo you do not belong
+    /// to answers 403), what the age of a run proves as of `now_ms`.
+    fn ci_retention(
+        &self,
+        full_name: &str,
+        now_ms: i64,
+    ) -> impl Future<Output = Result<crate::ci::Retention>> + Send;
 
     /// The workflow run a job belongs to, by the job's ID (a check run's
     /// database ID, NEX-31).
@@ -1526,8 +1530,12 @@ impl<P: Provider> Provider for Guarded<P> {
         self.inner.own_change(repo_db_id, base, head)
     }
 
-    fn ci_retention(&self, full_name: &str) -> impl Future<Output = Result<Option<u32>>> + Send {
-        self.inner.ci_retention(full_name)
+    fn ci_retention(
+        &self,
+        full_name: &str,
+        now_ms: i64,
+    ) -> impl Future<Output = Result<crate::ci::Retention>> + Send {
+        self.inner.ci_retention(full_name, now_ms)
     }
 
     fn run_of_job(

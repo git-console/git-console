@@ -1108,13 +1108,37 @@ async fn world<P: crate::provider::Provider>(
         let repo = read.remove(i);
         read.insert(0, repo);
     }
+    let new_ms = began.elapsed().as_millis() as u64;
+    let began = std::time::Instant::now();
+    // How long each repo keeps CI history (NEX-75): once a day per repo,
+    // a few repos per run, before the minutes of history below: until
+    // then "no runs" reads unknown. A failure leaves it for a later run.
+    let due = cache
+        .retention_due(world, now - crate::ci::DAY_MS, RETENTION_PER_RUN)
+        .await?;
+    let asked = !due.is_empty();
+    for (repo, name) in due {
+        let at = clock();
+        match provider.ci_retention(&name, at).await {
+            Ok(kept) => cache.record_retention(repo, kept, at).await?,
+            Err(e) if e.stops_all() => return Err(e),
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "CI retention of repo {repo}: {}",
+                e.log_text()
+            ),
+        }
+    }
+    if asked {
+        progress();
+    }
+    let retention_ms = began.elapsed().as_millis() as u64;
     // The PRs of pushes, once every repo has its new events and landings
     // (review of #430): a slow read must not hold up the next repo's new
     // events, and a push a landing maps is not read here. The feeds hear
     // of each repo whose reads changed a row. A host that is down ends
     // the pass, not the sync (second review of #430): the next repo's
     // reads would fail too, after the client's tries.
-    let new_ms = began.elapsed().as_millis() as u64;
     let began = std::time::Instant::now();
     // One repo at a time: each has `PUSH_PRS_FOR`, which counts the wait
     // for the lane too, and a rate limit stores what was read before it.
@@ -1173,24 +1197,6 @@ async fn world<P: crate::provider::Provider>(
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let older_ms = began.elapsed().as_millis() as u64;
-    let began = std::time::Instant::now();
-    // How long each repo keeps CI history (NEX-75): once a day per repo,
-    // a few repos per run. A failure leaves it for a later run.
-    let due = cache
-        .retention_due(world, now - crate::ci::DAY_MS, RETENTION_PER_RUN)
-        .await?;
-    for (repo, name) in due {
-        match provider.ci_retention(&name).await {
-            Ok(days) => cache.record_retention(repo, days, clock()).await?,
-            Err(e) if e.stops_all() => return Err(e),
-            Err(e) => tracing::warn!(
-                code = e.code().as_str(),
-                "CI retention of repo {repo}: {}",
-                e.log_text()
-            ),
-        }
-    }
-    let retention_ms = began.elapsed().as_millis() as u64;
     let began = std::time::Instant::now();
     // Followed PRs that no list reads (#928): their detail again, once it
     // passed its limit, so auto-merge and the other detail facts do not

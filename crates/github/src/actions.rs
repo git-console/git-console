@@ -3,6 +3,8 @@
 //! attempt, status, conclusion and head; `filter=latest` lists the jobs of
 //! the latest attempt.
 
+use gic_core::ci::{DAY_MS, Retention};
+use gic_core::landed::utc_day;
 use gic_core::rerun::{JobInfo, RunInfo, did_not_pass};
 use gic_core::{Error, Result};
 use serde::Deserialize;
@@ -196,6 +198,48 @@ pub async fn runs_for_head(
         }
     }
     Err(too_many(client, "workflow runs for this commit"))
+}
+
+/// How long a repo keeps its CI history at least, where the token may not
+/// read the setting: GitHub removes the oldest first, so a run as old as
+/// `Retention::PROOFS` says proves it. No such run proves nothing: the
+/// repo may be new, or have no Actions.
+pub async fn kept(client: &Client, name: &str, now_ms: i64) -> Result<Retention> {
+    #[derive(Deserialize)]
+    struct Dated {
+        created_at: String,
+    }
+    #[derive(Deserialize)]
+    struct Old {
+        workflow_runs: Vec<Dated>,
+    }
+    for days in Retention::PROOFS {
+        let at = now_ms - i64::from(days) * DAY_MS;
+        let (day, _) = utc_day(at);
+        let path = format!(
+            "/repos/{name}/actions/runs?created=%3C{day}&per_page=1&exclude_pull_requests=true"
+        );
+        let old = match client.rest_get::<Old>(&path).await {
+            Ok((old, _)) => old,
+            Err(e) if not_readable(&e) => return Ok(Retention::default()),
+            Err(e) => return Err(e),
+        };
+        let proves = |r: &Dated| parse_ms(&r.created_at).is_some_and(|t| t < at);
+        if old.workflow_runs.iter().any(proves) {
+            return Ok(Retention::at_least(days));
+        }
+    }
+    Ok(Retention::default())
+}
+
+/// The token may not read this, or it is not there. A refused token and a
+/// failure are no such answer (#987).
+pub fn not_readable(e: &Error) -> bool {
+    match e {
+        Error::Host { message, .. } => message.starts_with("HTTP 403"),
+        Error::NotFound { .. } => true,
+        e => e.is_org_denial(),
+    }
 }
 
 /// Sent once: GitHub has no idempotency key (ADR 0019).

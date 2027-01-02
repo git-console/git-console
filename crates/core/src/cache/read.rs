@@ -605,6 +605,15 @@ fn waiting_of(landing: &crate::landed::PrLanding) -> Option<crate::main_ci_time:
     })
 }
 
+/// How long the repo `r` keeps CI history, as one number for
+/// `retention`: its setting, or below 0 what a run proves (rule 118).
+macro_rules! ci_kept {
+    () => {
+        "coalesce(r.ci_retention_days, -r.ci_kept_days)"
+    };
+}
+const CI_KEPT: &str = ci_kept!();
+
 /// A repo's push runs list and its runs in the window that main CI's
 /// usual time measures (#669): two reads, of `landed_sync` and by
 /// `MAIN_CI_TIME_SQL`. `None`: the list was never read.
@@ -621,12 +630,11 @@ pub(super) fn push_runs(
     let repo = to_i64(repo_db_id, "repo ID")?;
     type Stored = (Option<i64>, Option<i64>, Option<i64>);
     let stored: Option<Stored> = conn
-        .prepare_cached(
-            "SELECT coalesce(s.push_kept_ms, s.push_since_ms), s.push_read_ms,
-                    r.ci_retention_days
+        .prepare_cached(&format!(
+            "SELECT coalesce(s.push_kept_ms, s.push_since_ms), s.push_read_ms, {CI_KEPT}
              FROM landed_sync s LEFT JOIN repos r ON r.repo_db_id = s.repo_db_id
-             WHERE s.repo_db_id = ?1",
-        )
+             WHERE s.repo_db_id = ?1"
+        ))
         .and_then(|mut s| {
             s.query_row([repo], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                 .optional()
@@ -1027,7 +1035,9 @@ macro_rules! linked_ci_columns {
     CASE WHEN p.waiting_head IS p.head_sha THEN p.waiting_count END,
     CASE WHEN ",
             approval_answered!(),
-            " THEN 1 ELSE 0 END, p.head_at_ms, r.ci_retention_days,
+            " THEN 1 ELSE 0 END, p.head_at_ms, ",
+            ci_kept!(),
+            ",
     p.head_sha, p.waiting_head, p.waiting_rollup, p.waiting_count, p.waiting_at_ms,
     p.updated_at_ms"
         )
@@ -1165,10 +1175,16 @@ fn waiting_not_known(answered: bool, waiting: Option<u64>) -> Option<crate::ci::
 }
 
 fn retention(days: Option<i64>) -> Result<crate::ci::Retention> {
-    Ok(crate::ci::Retention {
-        days: days
-            .map(|d| u32::try_from(d).map_err(|_| corrupt("retention", &d.to_string())))
-            .transpose()?,
+    use crate::ci::Retention;
+    let Some(days) = days else {
+        return Ok(Retention::default());
+    };
+    let n =
+        u32::try_from(days.unsigned_abs()).map_err(|_| corrupt("retention", &days.to_string()))?;
+    Ok(if days < 0 {
+        Retention::at_least(n)
+    } else {
+        Retention::of(n)
     })
 }
 
@@ -1236,7 +1252,9 @@ macro_rules! pr_columns {
             $body,
             ", p.my_review_known, p.my_review_oid,
     p.my_review_at_ms, p.base_ref, p.ci_known, coalesce(p.ci_at_ms, p.detail_fetched_at_ms),
-    p.head_at_ms, r.ci_retention_days, p.review_known,
+    p.head_at_ms, ",
+            ci_kept!(),
+            ", p.review_known,
     CASE WHEN p.waiting_head IS p.head_sha THEN p.waiting_count END,
     p.stack_known, p.stack_number, p.stack_size, p.stack_position, p.stack_base,
     p.read_by_viewer, p.approvals, p.changes_requested,
@@ -9841,7 +9859,7 @@ pub(super) fn landed_select(filter: &str) -> String {
     format!(
         "SELECT r.full_name, c.oid, c.headline, c.author_login, e.occurred_at_ms, e.kind,
             e.actor_login, c.position, c.pr_state, c.pr_number, c.repo_db_id,
-            s.push_since_ms, s.queue_since_ms, mc.seq, r.ci_retention_days,
+            s.push_since_ms, s.queue_since_ms, mc.seq, {CI_KEPT},
             coalesce(c.pr_title, p.title),
             CASE WHEN c.pr_title IS NOT NULL THEN c.pr_author ELSE p.author_login END,
             -- The size the landed sync read, else the
@@ -10313,11 +10331,7 @@ fn landed_rows<P: rusqlite::Params>(
             .and_then(|r| r.landed_ms);
         rows.push(LandedRow {
             revert,
-            retention: crate::ci::Retention {
-                days: retention_days
-                    .map(|d| u32::try_from(d).map_err(|_| corrupt("retention", &d.to_string())))
-                    .transpose()?,
-            },
+            retention: retention(retention_days)?,
             reverts,
             reverts_also,
             reverted_by,
@@ -10626,13 +10640,13 @@ impl Reach {
         let mut out = std::collections::BTreeMap::new();
         {
             let mut stmt = tx
-                .prepare_cached(
+                .prepare_cached(&format!(
                     "SELECT r.repo_db_id, r.full_name, s.push_since_ms, s.queue_since_ms,
-                            r.ci_retention_days
+                            {CI_KEPT}
                      FROM json_each(?1) j
                      CROSS JOIN repos r ON r.repo_db_id = j.value
-                     LEFT JOIN landed_sync s ON s.repo_db_id = r.repo_db_id",
-                )
+                     LEFT JOIN landed_sync s ON s.repo_db_id = r.repo_db_id"
+                ))
                 .map_err(|e| Error::cache("prepare reach repos", e))?;
             let rows = stmt
                 .query_map([&ids], |r| {
@@ -12422,8 +12436,9 @@ pub(super) fn landing_runs(
     );
     let head: Option<Head> = tx
         .query_row(
-            "SELECT c.repo_db_id, e.occurred_at_ms,
-                    s.last_success_ms, r.ci_retention_days, s.last_error IS NOT NULL,
+            &format!(
+                "SELECT c.repo_db_id, e.occurred_at_ms,
+                    s.last_success_ms, {CI_KEPT}, s.last_error IS NOT NULL,
                     c.headline,
                     c.rollup_read_ms IS NOT NULL, c.rollup_state, c.rollup_failed,
                     c.rollup_failed_push,
@@ -12436,7 +12451,8 @@ pub(super) fn landing_runs(
              LEFT JOIN landed_commits t0
                ON c.position > 0 AND e.kind IN ('push', 'pr_merge')
                   AND t0.event_key = c.event_key AND t0.position = 0
-             WHERE r.full_name = ?1 AND c.oid = ?2",
+             WHERE r.full_name = ?1 AND c.oid = ?2"
+            ),
             params![repo, oid],
             |r| {
                 Ok((
@@ -12586,9 +12602,7 @@ pub(super) fn landing_runs(
         ci,
         landed_at_ms: Some(at),
         headline: Some(headline),
-        retention: crate::ci::Retention {
-            days: days.and_then(|d| u32::try_from(d).ok()),
-        },
+        retention: retention(days)?,
         synced_at_ms,
         complete: covered.reached(),
         settled: covered.read_after(),
@@ -13988,15 +14002,13 @@ impl RepoTook {
         days: Option<i64>,
         (since_ms, now_ms): (i64, i64),
     ) -> Result<Self> {
-        let days = days
-            .map(|d| u32::try_from(d).map_err(|_| corrupt("retention", &d.to_string())))
-            .transpose()?;
-        let kept = days.map(|d| now_ms - i64::from(d) * 86_400_000);
+        let retention = retention(days)?;
+        let kept = (retention.days).map(|d| now_ms - i64::from(d) * 86_400_000);
         let start = lists.0.start_ms;
         Ok(Self {
             repo_db_id,
             lists,
-            retention: crate::ci::Retention { days },
+            retention,
             now_ms,
             from_ms: start.map(|s| s.max(since_ms).max(kept.unwrap_or(since_ms))),
             timings: Vec::new(),

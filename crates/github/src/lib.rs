@@ -1060,24 +1060,25 @@ impl Provider for GitHub {
         actions::check_annotations(&self.client, full_name, check_run_id).await
     }
 
-    async fn ci_retention(&self, full_name: &str) -> Result<Option<u32>> {
+    async fn ci_retention(&self, full_name: &str, now_ms: i64) -> Result<gic_core::ci::Retention> {
+        use gic_core::ci::Retention;
         #[derive(Deserialize)]
-        struct Retention {
+        struct Setting {
             days: u32,
         }
         let name = files::checked_name(full_name)?;
         let path = format!("/repos/{name}/actions/permissions/artifact-and-log-retention");
-        match self.client.rest_get::<Retention>(&path).await {
-            Ok((r, _)) if (1..=400).contains(&r.days) => Ok(Some(r.days)),
+        match self.client.rest_get::<Setting>(&path).await {
+            Ok((r, _)) if (1..=400).contains(&r.days) => Ok(Retention::of(r.days)),
             Ok(_) => Err(Error::Host {
                 host: self.client.host().to_string(),
                 message: "the retention answer is out of range".into(),
             }),
-            // Not readable with this token: the caller falls back. An
-            // organization's denial is a 403 for its repos only.
-            Err(Error::Host { message, .. }) if message.starts_with("HTTP 403") => Ok(None),
-            Err(Error::NotFound { .. }) => Ok(None),
-            Err(e) if e.is_org_denial() => Ok(None),
+            // Not readable with this token: an old run tells. An
+            // organization's denial is a 403 for its repos only, and its
+            // runs are denied too.
+            Err(e) if e.is_org_denial() => Ok(Retention::default()),
+            Err(e) if actions::not_readable(&e) => actions::kept(&self.client, name, now_ms).await,
             // A refused token says nothing of the repo (#987): what is
             // stored stays, and the caller says why.
             Err(e) => Err(e),

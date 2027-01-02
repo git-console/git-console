@@ -150,7 +150,7 @@ fn no_such_job_is_not_run_only_when_the_tip_was_read_whole_and_is_young() {
         base_state(&empty, &k, Retention::default(), old),
         BaseState::Unknown
     );
-    let kept = Retention { days: Some(90) };
+    let kept = Retention::of(90);
     assert_eq!(base_state(&empty, &k, kept, old), BaseState::NotRun);
     let mut no_time = empty.clone();
     no_time.committed_at_ms = None;

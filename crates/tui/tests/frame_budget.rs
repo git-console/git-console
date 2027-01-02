@@ -4116,7 +4116,7 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
     let list = PushList {
         start_ms: Some(read - 40 * DAY),
         read_ms: Some(read),
-        retention: gic_core::ci::Retention { days: Some(90) },
+        retention: gic_core::ci::Retention::of(90),
     };
     let waiting = Waiting {
         ci_oid: "b".repeat(40),
@@ -5622,7 +5622,7 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
     let list = PushList {
         start_ms: Some(read - 40 * DAY),
         read_ms: Some(read),
-        retention: gic_core::ci::Retention { days: Some(90) },
+        retention: gic_core::ci::Retention::of(90),
     };
     let waiting = Waiting {
         ci_oid: "b".repeat(40),

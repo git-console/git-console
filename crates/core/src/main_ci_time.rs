@@ -567,7 +567,7 @@ mod tests {
         PushList {
             start_ms: Some(READ - 40 * DAY),
             read_ms: Some(READ),
-            retention: crate::ci::Retention { days: Some(90) },
+            retention: crate::ci::Retention::of(90),
         }
     }
 
@@ -773,7 +773,7 @@ mod tests {
         // Landed a minute before the read: another run can still appear.
         runs.push(run(900, 900, READ - MIN, 30_000, "success"));
         let short = PushList {
-            retention: crate::ci::Retention { days: Some(1) },
+            retention: crate::ci::Retention::of(1),
             ..list()
         };
         let Expected::TooFew(Few { measure: m, .. }) =

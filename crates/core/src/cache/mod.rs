@@ -2079,14 +2079,14 @@ impl Cache {
             .await
     }
 
-    /// A repo's CI retention as read at `checked_ms`; `None`: not readable.
+    /// A repo's CI retention as read at `checked_ms`.
     pub async fn record_retention(
         &self,
         repo_db_id: u64,
-        days: Option<u32>,
+        retention: crate::ci::Retention,
         checked_ms: i64,
     ) -> Result<()> {
-        self.call(move |conn| write::record_retention(conn, repo_db_id, days, checked_ms))
+        self.call(move |conn| write::record_retention(conn, repo_db_id, retention, checked_ms))
             .await
     }
 

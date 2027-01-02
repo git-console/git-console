@@ -3754,7 +3754,7 @@ mod tests {
             reverts_also: Vec::new(),
             reverted_by: RevertLink::None,
             revert: crate::landed::RevertState::None,
-            retention: Retention { days: Some(90) },
+            retention: Retention::of(90),
             pr_facts: None,
             size: None,
             ci_on: None,
