@@ -89,7 +89,8 @@ showed its first row after 73 s, when 455 pull requests of jj-vcs/jj were
 read; now after 1.5 s, and the long read takes as long as before. This sends no more requests at the same time: the client's gate decides
 that, and the next page of the list on screen goes first (ADR 0008). Each read
 keeps its own claim. A section that is not on screen starts no read on its own,
-as before. A new token ends the reads beside.
+as before. A new token ends the reads beside. The tabs of the issues view do the
+same (#70): a tab of 23 issues waited 59.5 s for one of 832.
 
 ## Context
 ADR 0007 planned four pollers (review queue, pending CI, PR on screen,
