@@ -7,6 +7,8 @@ name: Platforms
 on:
   schedule:
     - cron: "11 2 * * *" # daily, on main, when it changed (see `changed`)
+  push:
+    branches: [ci/macos-and-windows-daily]
   workflow_dispatch:
     inputs:
       portability:
