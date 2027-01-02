@@ -1178,6 +1178,13 @@ impl CiBoardView {
                 if let Some(text) = not_here {
                     spans.push(Span::styled(format!(" · {text}"), t.muted));
                 }
+                // The part lists the branches to look at: the others are
+                // counted, so that the sum is the title's.
+                let listed = b.red.len() + b.retried.len() + b.branches_unknown;
+                let pass = b.branches.saturating_sub(listed);
+                if part == Part::Branches && pass > 0 && any {
+                    spans.push(Span::styled(format!(" · {pass} more pass"), t.muted));
+                }
                 vec![Line::from(spans)]
             }
             Row::Empty(part) => {

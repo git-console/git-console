@@ -198,11 +198,12 @@ each one.
 | `c` | x-ray | on a version: compare it with another one |
 | `i` | PR, landed | goes in the next release (doc 73 rule 7): the issue the PR closes is in go to (`.`). Until then `i` still opens it (the Fixes line, the `closes` tag; a picker with several) and says once a session `i opens the issue until the next release: use .`. The footer no longer offers it; `?` lists it as `the issue it closes (now .)` |
 | `i` | Triage tab, issue | needs info |
-| `C` | list, PR | checks |
+| `C` | list, PR | checks and their logs |
 | `C` | `:next`, landed, activity, search, overlap, path, issues, Triage | the checks of the PR on the row; on an issue row the closing PR it shows |
 | `C` | landed, on a landing that did not pass or a commit with no PR number | its workflow runs: `C runs`; the push tip's runs for a commit inside a push |
 | `C` | `:ci` | a PR's checks; on a branch its red commit in landed, as Enter |
 | `d` | list, PR | diff |
+| `D` | PR | the diff since your review, as `d` then `i`; when the head moved since and the reviewed commit is known |
 | `d` | `:next`, landed, activity, `:ci`, search, overlap, path, issues, Triage | the diff of the PR on the row; on an issue row the closing PR it shows |
 | Ctrl-D | list | hide or show drafts |
 | Ctrl-D Ctrl-U | PR | page down, up |

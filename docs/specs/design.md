@@ -1088,7 +1088,9 @@ is the form for a column or a cut line; wide is the form for text.
   so, and of such a run `no later failing job read yet: the run still
   runs`. The `/` filter stays, with no count until the log comes. A run
   with one failing job has no such keys and no count; a PR's job log has
-  none either. For an ended job without a log (404) the view says
+  none either. An error wider than the screen stands whole under the
+  head, at most 3 lines: its end names the file and the line. For an
+  ended job without a log (404) the view says
   `GitHub has no log for this job`.
 - Landed (NEX-262, founder 2026-10-31 from the landed mockup): a
   summary strip over the whole window, not only the rows read: `Landed`
@@ -1101,8 +1103,9 @@ is the form for a column or a cut line; wide is the form for text.
   under two days (`of under 1 hour`), in the pane and the detail too: `(median of 5 days
   19m)`). Under it, only while a default branch
   is red now (the `:ci` board's rule): `✗ main red in <repo> for 2h`,
-  what broke it (`Tests first failed at #14437 · 3 changes since green
-  at 9a8b7c6`, from the workflow red the longest; `(yours)` or `(you
+  what broke it (`Tests first failed at #14437 · one of 3 changes after
+  green 9a8b7c6`, or `the only change after green 9a8b7c6`, from the
+  workflow red the longest; `(yours)` or `(you
   follow it)` after the number of a change that you follow, #670; the
   other failing
   workflows after `also`), newer landings not settled, and how many
@@ -1347,7 +1350,9 @@ is the form for a column or a cut line; wide is the form for text.
 - Section and group heads in faint capitals everywhere (NEX-259, founder
   2026-11-02): the PR view's DESCRIPTION, CHECKS, REVIEWS, THREADS,
   CONVERSATION and SINCE YOUR REVIEW (NEX-286; their counts or details
-  after them), the preview's `── DESCRIPTION ──` (NEX-285), and the `f`
+  after them; a key that leads on ends the line when it has room: `C
+  opens the log` after a failed check, `D its diff` after SINCE YOUR
+  REVIEW), the preview's `── DESCRIPTION ──` (NEX-285), and the `f`
   picker's field groups (AUTHOR KIND, REPO; the terms it adds stay as
   typed, `author-kind:bot`). Keys that mean one thing per view stay so
   (`m`, `p`, `l`): the hints and `?` say what they do.
@@ -1614,7 +1619,8 @@ is the form for a column or a cut line; wide is the form for text.
   as that read). WHEN shows at every width from 80 columns. Below 120
   columns (founder 2026-11-04) it holds the bare age and each part's
   head says what the time is, muted (`MY PRS · updated`, `DEFAULT
-  BRANCHES · landed`, `MERGE QUEUE · read`); the repo gives its cells
+  BRANCHES · landed`, `MERGE QUEUE · read`; the branches' head ends with
+  how many more pass, `· 3 more pass`); the repo gives its cells
   down to 10, so the title has about 28 at 80 columns. STATE gives its
   cells first, down to 16; REF never does.
   After a PR's state come the counts of its checks (founder,
@@ -2001,7 +2007,10 @@ is the form for a column or a cut line; wide is the form for text.
   approval is a bot's, the review mark and `approved by bots only` say
   it already: no second tag. The help's legend lists both tags.
   WHY IT IS HERE is as wide as
-  its widest reason, at most 80 cells, while the title keeps 40 (#643);
+  its widest reason, at most 80 cells, while the title keeps 40 (#643).
+  Where a reason does not fit, `re-review asked` goes first when another
+  part says more, then `waits on you` is `waits` and `since your review`
+  is `since`;
   the org of a long PR ref gives its cells first, then the reasons, then
   the repo's name, and WHO shows only with room for
   both. The tabs line counts the PRs Git Console could not

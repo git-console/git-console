@@ -206,7 +206,8 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::char('C')],
         hint: "C",
-        label: "checks",
+        // "log" in the palette finds it.
+        label: "checks and logs",
         priority: 7,
         group: Group::GoTo,
         short: "checks",
@@ -250,6 +251,16 @@ const KEYS: &[Entry] = &[
         group: Group::GoTo,
         short: "issue",
     },
+    // `d`, then `i` there, in one key. The head of SINCE YOUR REVIEW
+    // names it, where a reader looks for it.
+    Entry {
+        keys: &[Key::char('D')],
+        hint: "D",
+        label: "diff since your review",
+        priority: HELP_ONLY,
+        group: Group::GoTo,
+        short: "since review",
+    },
 ];
 
 /// The keys on my own PR once GitHub says it can merge: `m` takes the
@@ -285,6 +296,7 @@ const CLOSE: usize = 20;
 const TREE: usize = 21;
 const BASE_MOVED: usize = 23;
 const ISSUE: usize = 24;
+const DIFF_SINCE: usize = 25;
 
 /// Cells of a fact's label with its spaces (` Updated `, the longest):
 /// every value starts in one column (NEX-294), as in the preview.
@@ -1242,6 +1254,13 @@ impl PrDetailView {
         rows
     }
 
+    /// The head moved since my review, and the commit I reviewed can be
+    /// compared with it.
+    fn diff_since(&self) -> bool {
+        (self.pr.details.as_ref()).is_some_and(|d| d.changed_since_my_review())
+            && (self.since_review.as_ref()).is_none_or(|s| s.reviewed_found)
+    }
+
     /// Since the viewer's latest review (NEX-38): new commits or force
     /// pushes, the files that differ, and what others wrote. Nothing when
     /// the viewer never reviewed or gic does not know.
@@ -1262,6 +1281,13 @@ impl PrDetailView {
                 t.muted,
             ),
         ])];
+        if self.diff_since() {
+            out[0].spans.extend([
+                Span::styled(" · ", t.faint),
+                Span::styled("D", t.key),
+                Span::styled(" its diff", t.muted),
+            ]);
+        }
         let changed = self
             .pr
             .details
@@ -1311,7 +1337,7 @@ impl PrDetailView {
                             "   force-pushed {} since{}",
                             count(s.force_pushes as usize, "time"),
                             if s.new_commits.is_none() {
-                                " · the reviewed commit is not among the recent ones"
+                                " · new commits not counted"
                             } else {
                                 ""
                             }
@@ -1327,15 +1353,25 @@ impl PrDetailView {
                     ));
                 } else {
                     let more = if s.files_complete { "" } else { " (list cut)" };
-                    let differ = if s.files.len() == 1 {
-                        "differs"
-                    } else {
-                        "differ"
+                    let differ = |n: usize| if n == 1 { "differs" } else { "differ" };
+                    let all = s.files.len();
+                    // The diff shows the PR's own files: the count of all
+                    // alone read as another answer.
+                    let others = s.files.iter().filter(|f| f.in_pr == Some(false)).count();
+                    let words = match all - others {
+                        _ if others == 0 => format!("{} {}", count(all, "file"), differ(all)),
+                        0 => format!(
+                            "{} {}, none in the PR's diff",
+                            count(all, "file"),
+                            differ(all)
+                        ),
+                        own => format!(
+                            "{} {} · {others} more not in the PR's diff",
+                            count(own, "file"),
+                            differ(own)
+                        ),
                     };
-                    out.push(Line::raw(format!(
-                        "   {} {differ}{more}",
-                        count(s.files.len(), "file")
-                    )));
+                    out.push(Line::raw(format!("   {words}{more}")));
                     for f in s.files.iter().take(FILE_LINES) {
                         let kind = match f.kind {
                             FileChangeKind::Added => "A",
@@ -3068,7 +3104,7 @@ impl PrDetailView {
         let row = self.pr.details.as_ref();
         // #676: which checks must pass before the merge, by `gic ci`'s rule.
         let required = checks::required(&self.pr, d, checks);
-        out.push(checks::summary_line(
+        let mut summary = checks::summary_line(
             checks,
             &required,
             *replaced,
@@ -3076,7 +3112,20 @@ impl PrDetailView {
             known.age.of(d.checks_at_ms),
             checks::no_checks(d, row, now),
             t,
-        ));
+        );
+        // A failed check: where its log is, when the line has room.
+        if checks.iter().any(|(o, _)| *o == Outcome::Failed) {
+            let hint = [
+                Span::styled(" · ", t.faint),
+                Span::styled("C", t.key),
+                Span::styled(" opens the log", t.muted),
+            ];
+            let room: usize = hint.iter().map(|s| width(&s.content)).sum();
+            if line_width(&summary) + room <= cols {
+                summary.spans.extend(hint);
+            }
+        }
+        out.push(summary);
         out.extend(checks::head_note(d, row, t));
         out.extend(checks::waiting_note(row, t));
         // #669: what the PR's running checks wait on.
@@ -4275,6 +4324,7 @@ impl Component for PrDetailView {
             REPLY | RESOLVE => loaded && threads > 0,
             BASE_MOVED => !self.drift_rows().is_empty(),
             ISSUE => self.fixes.as_ref().is_some_and(|f| !f.is_empty()),
+            DIFF_SINCE => self.diff_since(),
             _ => true,
         }
     }
@@ -4442,6 +4492,7 @@ impl Component for PrDetailView {
                 ));
             }
             DIFF => return Action::Push(Box::new(self.diff())),
+            DIFF_SINCE => return Action::Push(Box::new(self.diff().since_review())),
             RESOLVE => {
                 let resolved = self
                     .threads()

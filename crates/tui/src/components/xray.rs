@@ -90,7 +90,8 @@ const KEYS: &[Entry] = &[
         ],
         hint: "l/h",
         label: "unfold/fold",
-        priority: 2,
+        // After `c`: at 80 columns only one of the two has room.
+        priority: 3,
         group: Group::Navigate,
         short: "unfold/fold",
     },
@@ -1436,8 +1437,8 @@ impl XrayView {
 
     /// `c` on a version: the picker opens on the version it last had
     /// chosen from this one (NEX-246); else on my reviewed version when it
-    /// is older, else on the version before (the one after for the
-    /// first).
+    /// is older, else on the version before. From my reviewed version, and
+    /// from the first, it opens on the newest: what changed since.
     fn open_picker(&mut self) {
         let Some(from) = self.version_here() else {
             return;
@@ -1456,8 +1457,12 @@ impl XrayView {
         let mine = self.versions().iter().position(|v| v.mine);
         let want = match mine {
             Some(m) if m < from && choices.contains(&m) => Some(m),
-            _ => choices.iter().rev().find(|&&c| c < from).copied(),
+            Some(m) if m == from => choices.last().copied().filter(|c| *c > from),
+            _ => None,
         };
+        let want = want
+            .or_else(|| choices.iter().rev().find(|&&c| c < from).copied())
+            .or_else(|| choices.last().copied());
         let versions = self.versions();
         // The kept version only, never another in its place: else the
         // documented default.
