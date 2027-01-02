@@ -82,6 +82,14 @@ section offline tries about twice a minute, on this computer only. A host
 that takes a connection and never answers counts as the network too, and
 gets the same tries: about as many as a healthy section makes. An answer
 from the host (a rate limit, a 5xx) keeps its growing wait.
+Amended 2027-01-02 (#63): a session no longer reads one section at a time.
+When the user opens another section, or presses `r` in it, a read that still
+runs goes on beside it, at most three of them. Before, a section never read
+showed its first row after 73 s, when 455 pull requests of jj-vcs/jj were
+read; now after 1.5 s, and the long read takes as long as before. This sends no more requests at the same time: the client's gate decides
+that, and the next page of the list on screen goes first (ADR 0008). Each read
+keeps its own claim. A section that is not on screen starts no read on its own,
+as before. A new token ends the reads beside.
 
 ## Context
 ADR 0007 planned four pollers (review queue, pending CI, PR on screen,

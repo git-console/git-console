@@ -27,6 +27,9 @@ tool copies the matching section into the GitHub release notes.
 - A pull request that a push landed and GitHub calls closed goes on to its CI on
   main and its release, in Follow, Shipped and its own view. It read as "closed
   without a merge", and following it ended there.
+- A section you open is read at once, also while `gic` still reads a long list
+  of another section. It waited for that whole list: more than a minute for 450
+  pull requests. The long read goes on, and its rows are kept (#63).
 
 ## 0.1.2 - 2027-01-02
 

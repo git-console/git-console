@@ -23205,12 +23205,13 @@ async fn a_round_of_syncs_checks_the_rest_in_its_last_section() {
 }
 
 /// #658 review: `r` pressed while a round's section runs waits for no
-/// check of the round's last section.
+/// check of the round's last section: those go on beside it (#63). It
+/// waits only for the gap between two asks of the user.
 #[tokio::test(start_paused = true)]
 async fn r_in_a_round_waits_for_no_check_of_its_last_section() {
     fresh_clock();
     two_sections();
-    let (mut run, state, _cache, _dir) =
+    let (run, state, _cache, _dir) =
         unchecked_session_of("check-round-r", 250, Duration::from_millis(1_200));
     checks_reach(&state, 8).await;
     let searches = || state.lanes_of("search_prs").len();
@@ -23219,20 +23220,25 @@ async fn r_in_a_round_waits_for_no_check_of_its_last_section() {
     while searches() == before {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    let first = clock();
     // The first section of the round runs its checks.
     tokio::time::sleep(SEC).await;
     run.send(Command::Refresh).await;
-    for _ in 0..3 {
-        run.sync_done().await;
+    while searches() < before + 3 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let lanes = state.lanes.lock().unwrap().clone();
-    let checks: Vec<usize> = lanes
-        .split(|(m, _)| m.starts_with("search_prs"))
-        .skip(before + 1)
-        .map(|l| l.iter().filter(|(m, _)| *m == "waiting_workflows").count())
-        .collect();
-    assert!(checks[0] <= 2, "{checks:?}");
-    assert_eq!(checks[1], 0, "{checks:?}");
+    let waited = clock() - first;
+    assert!(waited <= ms(schedule::MANUAL_GAP) + 100, "{waited} ms");
+    let checks = |from: usize| -> Vec<usize> {
+        let lanes = state.lanes.lock().unwrap().clone();
+        lanes
+            .split(|(m, _)| m.starts_with("search_prs"))
+            .skip(from + 1)
+            .map(|l| l.iter().filter(|(m, _)| *m == "waiting_workflows").count())
+            .collect()
+    };
+    assert!(checks(before)[0] <= 2, "{:?}", checks(before));
+    run.quit().await;
 }
 
 /// #658 review: a head with no answer is asked for again also when it is
@@ -23813,6 +23819,8 @@ mod line;
 /// Section sync against a model (NEX-92, ADR 0023).
 mod model;
 
+/// A section read while another one is on screen (#63).
+mod beside;
 /// Claims on the shared schedule that wait for the writer (NEX-188).
 mod claims;
 

@@ -520,6 +520,11 @@ actionable.
   test of `waiting_due` passes its time; `0` leaves this rule out.
 - A read that can take minutes must not hold the section's sync slot
   (`pending`): `Early::wanted` ends the checks when the user wants it.
+  A whole sync leaves the slot when the user opens another section or
+  presses `r` there, and goes on in `beside` (#63, `leaves_slot`); back on
+  its section it takes the slot again. So two syncs can end in any order:
+  `Done::Synced` names its section. Ask for no slot of a section in
+  `beside`: it would be read twice (`next_of_round`).
 - The approval check of a sync (NEX-310) is `Approvals` (what it asked,
   no head twice). `Walk::default()` does not go first; use `Walk::new()`.
   Measured on cli/cli, 59 PRs: the six queries cost 1 point and 1 to 2 s
