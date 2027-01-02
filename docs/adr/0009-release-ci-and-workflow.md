@@ -117,6 +117,7 @@ vendored schema would not see a new GHES release.
 - At open-sourcing: ruleset on `main`, secret scanning, push protection,
   private vulnerability reporting, attestations (CodeQL and Scorecard
   start by themselves once the repository is public),
-  immutable releases, Homebrew tap once named.
+  immutable releases, Homebrew tap once named. Done by 2027-01-02, except
+  the tap: `docs/specs/threat-model.md` lists what is on.
 - Not doing: release-plz, cargo-udeps, feature powerset, MSRV job, sccache,
   signed commits, Renovate, macOS or Windows on PRs, `dist plan` on PRs.
