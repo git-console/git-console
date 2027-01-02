@@ -7,6 +7,8 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Changed
+- `gic sync` also reads what `gic next` shows, so one command fills the cache for
+  a script or an agent. Its records have a new one, `queue`.
 - `o` in the diff opens GitHub at the line on screen, not at the top of the
   page. `y` there also copies a link to that line.
 

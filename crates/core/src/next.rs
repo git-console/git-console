@@ -114,10 +114,23 @@ pub async fn sync<P: crate::provider::Provider>(
     clock: crate::session::Clock,
     details: Details,
 ) -> crate::Result<()> {
+    sync_rest(provider, cache, configured, &[], clock, details).await
+}
+
+/// [`sync`] without the searches in `done`, which this run just read as
+/// sections (`gic sync`).
+pub async fn sync_rest<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    configured: &[String],
+    done: &[String],
+    clock: crate::session::Clock,
+    details: Details,
+) -> crate::Result<()> {
     if let Some(e) = crate::events::rate_limit_held(cache, clock).await? {
         return Err(e);
     }
-    let result = searches_and_details(provider, cache, configured, clock, details).await;
+    let result = searches_and_details(provider, cache, configured, done, clock, details).await;
     if let Err(e) = &result {
         crate::events::hold_rate_limit(cache, e, clock).await;
     }
@@ -128,10 +141,14 @@ async fn searches_and_details<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
     configured: &[String],
+    done: &[String],
     clock: crate::session::Clock,
     details: Details,
 ) -> crate::Result<()> {
     for source in Source::ALL {
+        if done.contains(&source.section().key) {
+            continue;
+        }
         let synced =
             crate::session::sync_section(provider, cache, &source.section(), configured, clock, 0)
                 .await;

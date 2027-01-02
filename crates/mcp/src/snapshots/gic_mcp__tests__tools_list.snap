@@ -1589,6 +1589,7 @@ expression: now
                 "type": {
                   "enum": [
                     "section",
+                    "queue",
                     "world",
                     "resync"
                   ],

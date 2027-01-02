@@ -39,6 +39,14 @@ expression: json
     },
     {
       "error": null,
+      "trust": {
+        "confidentiality": "unknown",
+        "integrity": "trusted"
+      },
+      "type": "queue"
+    },
+    {
+      "error": null,
       "failed_repos": 1,
       "landed": 2,
       "new_events": 5,

@@ -191,7 +191,7 @@ tools, read-only unless you allow writes. Text from GitHub (titles,
 comments, logs) is tagged untrusted.
 
 Most commands read the local cache and spend no API calls. Open `gic`
-once to fill it, or run `gic sync`, and `gic next --sync` for the queue.
+once to fill it, or run `gic sync`.
 `ci failures`, `watch pr`, `watch mine` and the writes read GitHub.
 
 ```sh

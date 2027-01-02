@@ -2379,6 +2379,7 @@ pub struct StatusEnd {
 pub enum SyncRecord {
     Meta(PlainMeta),
     Section(Section),
+    Queue(QueueSynced),
     World(World),
     Resync(Resync),
     End(SyncEnd),
@@ -2412,6 +2413,14 @@ pub struct Section {
     /// The list synced (`complete`, `total`), then a read after it
     /// stopped the run: a rate limit or a refused token (NEX-143).
     pub stopped: Option<Failure>,
+    pub trust: Trust,
+}
+
+/// `gic sync` read what `gic next` shows: its searches and the details of
+/// my PRs. `gic next` says how old each one is.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct QueueSynced {
+    pub error: Option<Failure>,
     pub trust: Trust,
 }
 

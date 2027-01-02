@@ -2660,6 +2660,7 @@ pub fn sync_step(step: &gic_core::agent::SyncStep<'_>) -> String {
             "reading section {at} of {of} from GitHub: {}",
             gic_core::text::clean(title)
         ),
+        S::Queue => "reading what waits on me from GitHub: the queue of `gic next`".into(),
         S::World => "reading my world from GitHub: the events and landings of its repos".into(),
         S::Resync { repo: None } => "reading the history of my world again".into(),
         S::Resync { repo: Some(r) } => {
@@ -2725,6 +2726,10 @@ pub fn sync(
                     },
                 })
                 .collect();
+            lines.push(match &report.queue {
+                Ok(()) => "what waits on me: read, see `gic next`".into(),
+                Err(f) => format!("what waits on me: {}", failed(f)),
+            });
             lines.push(match &report.world {
                 Ok(w) => {
                     let mut line = format!(
@@ -3149,6 +3154,7 @@ mod tests {
                 of: 4,
                 title: "Needs my review\u{1b}[2J",
             },
+            S::Queue,
             S::World,
             S::Resync { repo: None },
             S::Resync {
@@ -3162,6 +3168,7 @@ mod tests {
             lines,
             [
                 "reading section 2 of 4 from GitHub: Needs my review [2J",
+                "reading what waits on me from GitHub: the queue of `gic next`",
                 "reading my world from GitHub: the events and landings of its repos",
                 "reading the history of my world again",
                 "reading the history of cli/cli again",
@@ -3952,6 +3959,7 @@ mod tests {
                 section(Err(failed()), None),
                 section(Err(failed()), Some(failed())),
             ],
+            queue: Err(failed()),
             world: Err(failed()),
             resync: vec![],
         };
@@ -3992,6 +4000,7 @@ mod tests {
                     stopped: None,
                 },
             ],
+            queue: Ok(()),
             world: Ok(WorldSync {
                 repos: 3,
                 new_events: 5,
@@ -4037,8 +4046,8 @@ mod tests {
             )
             .lines()
             .count(),
-            7,
-            "meta, two sections, world, two resyncs, end"
+            8,
+            "meta, two sections, queue, world, two resyncs, end"
         );
         assert_eq!(
             sync(
@@ -4050,6 +4059,7 @@ mod tests {
             ),
             "Needs my review: 12 PRs\n\
              My PRs: failed (rate_limited): rate limited by github.com; retry in 60 s\n\
+             what waits on me: read, see `gic next`\n\
              my world: 3 repos, 5 new events, 2 landed · 1 repo failed to sync · [changes] repos \
              not read, the next sync tries again: org/down (HTTP 502)\n\
              resync cli/cli: 1000 events, 249 landed\n\
@@ -4059,6 +4069,7 @@ mod tests {
         assert_eq!(report.exit_status(), 5, "rate limited");
         let ok = SyncReport {
             sections: vec![report.sections[0].clone()],
+            queue: Ok(()),
             world: Ok(WorldSync::default()),
             resync: vec![report.resync[0].clone()],
         };

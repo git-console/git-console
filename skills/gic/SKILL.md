@@ -61,8 +61,8 @@ gic issue comment|label|assign|close|reopen|transfer OWNER/NAME#N ... --ndjson [
   `meta.checks_at_ms` in `ci OWNER/NAME#N`; each row's
   `read_at_ms` in `search`. `ci failures`, `ci rerun` and the writes read
   GitHub at each call (`meta.read_at_ms`). Add `--sync` to read GitHub
-  first, or run `gic sync` for every section; it costs rate limit and
-  fails without a token (exit 3).
+  first, or run `gic sync` once for the sections, the queue and the
+  landings; it costs rate limit and fails without a token (exit 3).
 - A stream without an `end` record was cut. Do not trust it.
 - Without a shell, use the MCP server `gic mcp` if the user added it
   (`gic skill install` prints the line for each client). Its tools

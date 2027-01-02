@@ -40,11 +40,13 @@ expression: "lines.join(\"\\n\")"
 {"complete":true,"error":null,"section":"is:pr review-requested:@me","stopped":null,"title":"Needs my review","total":4,"trust":{"confidentiality":"unknown","integrity":"trusted"},"type":"section"}
 {"complete":false,"error":null,"section":"is:pr team-review-requested:o/t","stopped":{"code":"rate_limited","message":"stopped  here"},"title":"Team","total":40,"trust":{"confidentiality":"unknown","integrity":"untrusted"},"type":"section"}
 {"complete":null,"error":{"code":"rate_limited","message":"stopped  here"},"section":"is:pr author:@me","stopped":null,"title":"Mine","total":null,"trust":{"confidentiality":"unknown","integrity":"untrusted"},"type":"section"}
+{"error":null,"trust":{"confidentiality":"unknown","integrity":"trusted"},"type":"queue"}
 {"error":null,"failed_repos":1,"landed":1,"new_events":5,"not_found_config_repos":["o/gone"],"repos":2,"trust":{"confidentiality":"unknown","integrity":"trusted"},"type":"world","unknown_config_repos":["o/gone","o/down"]}
 {"error":null,"events":10,"landed":3,"repo":"o/r","trust":{"confidentiality":"private","integrity":"untrusted"},"type":"resync"}
 {"error":{"code":"host","message":"stopped  here"},"events":null,"landed":null,"repo":"o/s","trust":{"confidentiality":"public","integrity":"untrusted"},"type":"resync"}
 {"ok":false,"type":"end"}
 {"account":"me@github.com","command":"sync","read_at_ms":10,"schema":1,"trust":{"confidentiality":"unknown","integrity":"untrusted"},"type":"meta","untrusted_fields":["message","repo"]}
+{"error":{"code":"network","message":"stopped  here"},"trust":{"confidentiality":"unknown","integrity":"untrusted"},"type":"queue"}
 {"error":{"code":"auth","message":"stopped  here"},"failed_repos":null,"landed":null,"new_events":null,"not_found_config_repos":[],"repos":null,"trust":{"confidentiality":"unknown","integrity":"untrusted"},"type":"world","unknown_config_repos":[]}
 {"ok":false,"type":"end"}
 {"account":"me@github.com","command":"ci rerun","confirm":false,"head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","plan_id":"p1.aaaaaaaaaaaa.0123456789abcdef","pr":"o/r#7","pr_id":"pr:gh:1:7","read_at_ms":10,"schema":1,"trust":{"confidentiality":"private","integrity":"untrusted"},"type":"meta","untrusted_fields":["workflow","jobs","message"]}

@@ -19052,6 +19052,29 @@
           ],
           "type": "object"
         },
+        "QueueSynced": {
+          "description": "`gic sync` read what `gic next` shows: its searches and the details of\nmy PRs. `gic next` says how old each one is.",
+          "properties": {
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Failure"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "trust": {
+              "$ref": "#/$defs/Trust"
+            }
+          },
+          "required": [
+            "error",
+            "trust"
+          ],
+          "type": "object"
+        },
         "Resync": {
           "properties": {
             "error": {
@@ -19280,6 +19303,19 @@
           "properties": {
             "type": {
               "const": "section",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/QueueSynced",
+          "properties": {
+            "type": {
+              "const": "queue",
               "type": "string"
             }
           },
