@@ -2099,7 +2099,7 @@ fn numbers_are_words(line: &str) -> String {
     let mut out = String::with_capacity(line.len() + 1);
     let (mut quote, mut escaped, mut starts) = (None, false, true);
     for c in line.chars() {
-        if c == '#' && starts && quote.is_none() && !escaped {
+        if c == '#' && starts {
             out.push('\\');
         }
         starts = quote.is_none() && !escaped && c.is_whitespace();

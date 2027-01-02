@@ -1463,7 +1463,7 @@ mod tests {
             d.pr_updated_at_ms = Some(2);
             (d.requested_reviewers, d.requested_total) = (vec![], 0);
             change(&mut v);
-            head_approvals(&v.summary, v.detail.as_ref()).after_request
+            after_request(&v.summary, v.detail.as_ref())
         };
         let same = |_: &mut PrView| {};
         let (old, head) = (Some(Some('b')), Some(Some('f')));
