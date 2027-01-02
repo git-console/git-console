@@ -385,6 +385,9 @@ pub const RELEASES_OLD_MS: i64 = LANDED_OLD_MS + crate::landed::TAGS_EVERY.as_mi
 /// its period.
 pub const FIXES_OLD_MS: i64 = 2 * crate::events::FOLLOW_ISSUE_EVERY_MS;
 
+/// The limit of a fact that stays true once read.
+const NEVER_OLD: i64 = i64::MAX;
+
 /// When the facts that an answer rests on were read, and how old each may be.
 #[derive(Default)]
 struct Ages(Vec<(Option<i64>, i64)>);
@@ -406,6 +409,11 @@ impl Ages {
         self.0.push((at, RELEASES_OLD_MS));
         self
     }
+    /// A fact that stays true once read.
+    fn kept(mut self, at: i64) -> Self {
+        self.0.push((Some(at), NEVER_OLD));
+        self
+    }
     /// The oldest read; `None`: one was not read.
     fn as_of_ms(&self) -> Option<i64> {
         (self.0.iter().map(|(at, _)| *at).collect::<Option<Vec<_>>>())?
@@ -415,6 +423,7 @@ impl Ages {
     /// When the first read passes its limit; `None`: none was read.
     fn old_after_ms(&self) -> Option<i64> {
         (self.0.iter())
+            .filter(|(_, limit)| *limit != NEVER_OLD)
             .filter_map(|(at, limit)| Some(at.as_ref()? + limit))
             .min()
     }
@@ -826,6 +835,38 @@ fn merged(
                 // A merge does not move: what says so cannot go old.
                 let ages = Ages::default().landed(read);
                 return (Stage::MergedElsewhere, Track::On, ages, end);
+            }
+            // A release holds it, as the host said (#42): its CI on main
+            // and a later revert are not read.
+            _ if let Some(f) = (landing.first_release.as_ref())
+                .filter(|_| j.release.is_some() || j.prerelease.is_some()) =>
+            {
+                let ages = Ages::default();
+                let (stage, ages, since_ms) = match &j.release {
+                    // It keeps the commits it holds: never old.
+                    Some(_) => {
+                        let at = j.stage(journey::Kind::Release).at_ms;
+                        (Stage::Released, ages.kept(f.read_at_ms), at)
+                    }
+                    None => {
+                        let at = j.prerelease.as_ref().and_then(|p| p.at_ms);
+                        (Stage::Prereleased, ages.releases(Some(f.read_at_ms)), at)
+                    }
+                };
+                let only = (j.release.as_ref())
+                    .filter(|(_, pre)| *pre)
+                    .map(|(name, _)| Prerelease {
+                        name: name.clone(),
+                        at_ms: since_ms,
+                        only: true,
+                    });
+                let end = End {
+                    since_ms,
+                    release: j.release.as_ref().map(|(name, _)| name.clone()),
+                    prerelease: only.or_else(|| j.prerelease.clone()),
+                    ..End::default()
+                };
+                return (stage, Track::Unknown(Unknown::RevertNotKnown), ages, end);
             }
             State::Unknown(journey::Why::NotSynced) => Unknown::NotSynced,
             State::Unknown(journey::Why::NotLanded) => Unknown::NotLanded,

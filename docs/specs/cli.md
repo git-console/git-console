@@ -1292,7 +1292,17 @@ and `skills/gic/SKILL.md` teaches agents to use them.
   whether a prerelease held it first is not known, it is `unknown`
   (`revert_release_not_known`), never `reverted`. `at_ms` is a GitHub
   Release's publish time, `null` for a tag; its wait counts from the
-  merge, as DORA's lead time does.
+  merge, as DORA's lead time does. Landed holds 30 days of your repos.
+  For a merged PR that it does not hold, `--sync` asks GitHub for the
+  releases after the merge and which of them hold the merge commit
+  (`first_release`): mostly 3 to 4 requests, and the command then takes
+  3 to 9 s. The stage then says `done` with the release, `none` when no release holds it yet,
+  or `no_releases`. It stays `unknown` (`not_landed`) when that answer is
+  not complete: no release among the first 100 after the merge, more than
+  500 releases since, or a merge into another branch that no release
+  holds. A release is final; each other answer is asked again after 15
+  minutes. `ci_on_base` stays unknown, and `reverted_by_unknown` is `true`:
+  Git Console does not look for a later revert of it.
   The stages come from the stored detail (`read_at_ms`); the detail
   read asks for them at no extra cost.
   `drift` says what landed on the PR's base branch since its

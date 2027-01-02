@@ -3137,6 +3137,27 @@ DELETE FROM landed_events
   WHERE state = 'done'
     AND event_key IN (SELECT event_key FROM landed_commits WHERE pr_state = 'none');
 "#,
+    // Step 121: the first release of a merged PR that Landed does not hold
+    // (rule 122).
+    r#"
+CREATE TABLE pr_first_release (
+  pr_pk      INTEGER PRIMARY KEY REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  merge_oid  TEXT NOT NULL
+             CHECK (length(merge_oid) IN (40, 64) AND merge_oid NOT GLOB '*[^0-9a-f]*'),
+  answer     TEXT NOT NULL CHECK (answer IN ('released', 'not_yet', 'no_releases', 'not_known')),
+  tag        TEXT CHECK (tag <> ''),
+  tag_at_ms  INTEGER,
+  tag_is_pre INTEGER NOT NULL DEFAULT 0 CHECK (tag_is_pre IN (0, 1)),
+  pre_tag    TEXT CHECK (pre_tag <> ''),
+  pre_at_ms  INTEGER,
+  read_at_ms INTEGER NOT NULL,
+  CHECK ((tag IS NOT NULL) = (answer = 'released')),
+  CHECK (tag_at_ms IS NULL OR tag IS NOT NULL),
+  CHECK (tag_is_pre = 0 OR (tag IS NOT NULL AND pre_tag IS NULL)),
+  CHECK (pre_tag IS NULL OR answer IN ('released', 'not_yet')),
+  CHECK (pre_at_ms IS NULL OR pre_tag IS NOT NULL)
+) STRICT;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

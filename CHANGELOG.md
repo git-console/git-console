@@ -6,6 +6,10 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Added
+- A pull request that merged long ago says which release had it first. Open it,
+  or run `gic pr status <PR> --sync`. Before, only the last 30 days had one.
+
 ### Fixed
 - Landed links a commit to its pull request also where the project closes the
   pull request and does not merge it, as curl, PyTorch, Apache Spark, Node.js,

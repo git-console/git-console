@@ -1,0 +1,15 @@
+---
+source: crates/tui/tests/render.rs
+expression: "[80,\n200].map(|w|\n{\n    let v = old.clone().with_standing(NOW);\n    path_rows(&screen_of(IconSet::Unicode, &v, w, 50))\n}).join(\"\\n\\n\")"
+---
+ Path    ✓ PR ─ ✓ merge ─ ? main CI ─ ✓ release
+         in v2.0.0 ? · 1d ago · merged as abcdef1
+         first review +1d · approved +3h · merged +10m by lena-s
+         · ? CI on main not known (not in :landed, which holds 30 days)
+         · v2.0.0 +2d
+
+ Path    ✓ PR ─ ✓ merge ─ ? main CI ─ ✓ release
+         in v2.0.0 ? · 1d ago · merged as abcdef1
+         first review +1d · approved +3h · merged +10m by lena-s
+         · ? CI on main not known (not in :landed, which holds 30 days)
+         · v2.0.0 +2d

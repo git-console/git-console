@@ -1196,6 +1196,7 @@ pub fn pr_view(now: Time, number: u64) -> PrView {
             },
             rhythm: None,
             unreleased: None,
+            first_release: None,
         }
     });
     PrView {

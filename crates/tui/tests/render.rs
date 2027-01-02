@@ -2881,6 +2881,38 @@ mod journey_line {
         );
         v.detail.as_mut().unwrap().merge_oid = Some(None);
         assert!(words(&v).contains("GitHub gives no merge commit"));
+        // #42: GitHub named its first release. Its CI on main and a later
+        // revert are not read, and the view says so.
+        use gic_core::first_release::{Answer, FirstRelease, Named};
+        let named = |name: &str, at_ms| Named {
+            name: name.into(),
+            at_ms: Some(at_ms),
+        };
+        let mut old = merged_red();
+        old.detail.as_mut().unwrap().merge_oid = Some(Some("abcdef1234".into()));
+        let l = old.landing.as_mut().expect("landed");
+        l.commits.clear();
+        l.first_release = Some(FirstRelease {
+            answer: Answer::Released {
+                release: named("v2.0.0", NOW - DAY),
+                pre: false,
+            },
+            prerelease: Some(named("v2.0.0-rc.1", NOW - 2 * DAY)),
+            read_at_ms: NOW,
+        });
+        insta::assert_snapshot!(
+            "path_of_an_old_pr_with_its_first_release",
+            [80, 200]
+                .map(|w| {
+                    let v = old.clone().with_standing(NOW);
+                    path_rows(&screen_of(IconSet::Unicode, &v, w, 50))
+                })
+                .join("\n\n")
+        );
+        let first = (old.landing.as_mut().unwrap().first_release.as_mut()).unwrap();
+        (first.answer, first.prerelease) = (Answer::NotYet, None);
+        let said = words(&old.with_standing(NOW));
+        assert!(said.ends_with("· not released yet"), "{said}");
         // Old facts say so, after since when.
         let mut v = on_path(queued(), Stage::Queue, Track::On);
         v.standing.as_mut().expect("known").old_ms = Some(NOW - 2 * HOUR);

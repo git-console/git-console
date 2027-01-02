@@ -2941,6 +2941,10 @@ pub struct PrLanding {
     /// view and only while the change itself waits (`waits_for_release`).
     /// `None`: not read.
     pub unreleased: Option<BranchUnreleased>,
+    /// The first release of its merge commit, as the host said when gic
+    /// asked for this PR (#42). Only with no landed commit: Landed's own
+    /// answer comes first. `None`: not asked.
+    pub first_release: Option<crate::first_release::FirstRelease>,
 }
 
 impl PrLanding {

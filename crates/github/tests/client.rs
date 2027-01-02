@@ -6829,6 +6829,57 @@ mod landed {
         );
     }
 
+    /// #42: which releases hold a merge commit. cli/cli#15001's merge
+    /// commit is behind the release that holds it and behind `trunk`, and
+    /// ahead of the release before it (2027-01-02). The names of the tags
+    /// are variables, never part of the query.
+    #[tokio::test]
+    async fn holders_say_which_releases_hold_a_commit() {
+        let (server, gh) = setup().await;
+        let compare = |status: &str| json!({ "compare": { "status": status } });
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("defaultBranchRef { compare(headRef: $oid) { status } }")
+                    .json_body_includes(
+                        json!({ "variables": { "id": "R_1", "oid": TIP,
+                            "t0": "refs/tags/v2.103.0", "t4": "refs/tags/gone" } })
+                        .to_string(),
+                    );
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "__typename": "Repository",
+                    "branch": compare("BEHIND"),
+                    "r0": compare("AHEAD"), "r1": compare("BEHIND"),
+                    "r2": compare("IDENTICAL"), "r3": compare("DIVERGED"), "r4": null
+                } } }));
+            })
+            .await;
+        let tags = ["v2.103.0", "v2.104.0", "v2.104.1", "v1.0.1", "gone"].map(String::from);
+        let got = gh.holders("R_1", TIP, &tags).await.unwrap();
+        assert_eq!(got.default_branch, Some(true));
+        let held = [Some(false), Some(true), Some(true), Some(false), None];
+        assert_eq!(got.tags, held);
+        mock.assert_async().await;
+
+        // A status gic does not know, and a tag with no answer: an error,
+        // never "does not hold it".
+        for answer in [
+            json!({ "__typename": "Repository", "branch": compare("BEHIND"), "r0": compare("NEW") }),
+            json!({ "__typename": "Repository", "branch": compare("BEHIND") }),
+        ] {
+            let (server, gh) = setup().await;
+            server
+                .mock_async(|when, then| {
+                    when.method("POST");
+                    then.status(200)
+                        .json_body(json!({ "data": { "node": answer } }));
+                })
+                .await;
+            let tags = ["v1.0.0".to_owned()];
+            assert!(gh.holders("R_1", TIP, &tags).await.is_err());
+        }
+    }
+
     /// A repo without a published release gives its tags: the commit of a
     /// lightweight tag, the commit an annotated tag points to; a tag of a
     /// tree has none. Pages stop at the first commit before the time.
