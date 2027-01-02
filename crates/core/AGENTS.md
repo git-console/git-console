@@ -1205,6 +1205,10 @@ actionable.
   sync links a landing from the merged PR list first: a squash merge
   that GitHub associates with no PR counted as drift. Landed links go
   through `landed::links_since` (or `pr_links` with a merged list).
+  The sync links landings all older than a day by a search for their
+  time (`links_between`): in a busy repo the list of `links_since`, the
+  newest updated first, ends before them, and GitHub then takes 7 s for
+  each 24 commits asked for alone.
 
 - Landed health (NEX-316, `landed::health`): the walk reads the whole
   chain in `REACH` per feed read, from `Reach` (every landing in

@@ -3257,6 +3257,11 @@ impl Feed {
     }
 }
 
+/// Landings that are all older than this get their PRs from a search for
+/// the time they landed in, not from the list of the newest updated PRs.
+/// The search can lag for a PR merged just now.
+pub const SEARCHED_AFTER: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
 /// Commits that no event landed asked for in one sync: one query.
 pub const MISSED_PER_SYNC: usize = 24;
 
@@ -4840,13 +4845,15 @@ pub(crate) async fn read_landings<P: crate::provider::Provider>(
         let prs = if landed.is_empty() {
             HashMap::new()
         } else {
-            let oldest = landed
-                .iter()
-                .map(|l| l.landed_at_ms)
-                .min()
-                .unwrap_or(now_ms);
+            let times = || landed.iter().map(|l| l.landed_at_ms);
+            let oldest = times().min().unwrap_or(now_ms);
+            let newest = times().max().unwrap_or(now_ms);
             let oids: Vec<&str> = landed.iter().map(|l| l.oid.as_str()).collect();
-            links_since(provider, &work.node_id, &r.branch, &oids, oldest).await?
+            if newest < now_ms - SEARCHED_AFTER.as_millis() as i64 {
+                links_between(provider, &work, &r.branch, &oids, (oldest, newest)).await?
+            } else {
+                links_since(provider, &work.node_id, &r.branch, &oids, oldest).await?
+            }
         };
         steps.mark("links");
         for l in landed {
@@ -5529,12 +5536,8 @@ async fn below<P: crate::provider::Provider>(
         landed.iter().map(|l| l.landed_at_ms).max(),
     ) {
         (Some(first), Some(last)) => {
-            let overlap = crate::events::OVERLAP.as_millis() as i64;
-            let merged = provider
-                .merged_prs_between(&work.full_name, branch, first - overlap, last + overlap)
-                .await?;
             let oids: Vec<&str> = landed.iter().map(|l| l.oid.as_str()).collect();
-            pr_links(provider, &work.node_id, branch, &merged, &oids).await?
+            links_between(provider, work, branch, &oids, (first, last)).await?
         }
         _ => HashMap::new(),
     };
@@ -6100,6 +6103,24 @@ pub(crate) async fn links_since<P: crate::provider::Provider>(
     let since = oldest_ms - crate::events::OVERLAP.as_millis() as i64;
     let merged = provider.merged_prs(node_id, branch, since).await?;
     pr_links(provider, node_id, branch, &merged, oids).await
+}
+
+/// The PR of each commit that landed on `branch` between two times, by a
+/// search for the PRs merged then. The list of `links_since` begins at now:
+/// for landings of weeks ago in a busy repo it ended before them, and each
+/// commit was asked for alone.
+async fn links_between<P: crate::provider::Provider>(
+    provider: &P,
+    work: &LandedWork,
+    branch: &str,
+    oids: &[&str],
+    (first, last): (i64, i64),
+) -> crate::Result<HashMap<String, (PrLink, Option<PrFacts>)>> {
+    let overlap = crate::events::OVERLAP.as_millis() as i64;
+    let merged = provider
+        .merged_prs_between(&work.full_name, branch, first - overlap, last + overlap)
+        .await?;
+    pr_links(provider, &work.node_id, branch, &merged, oids).await
 }
 
 /// The PR of each landed commit: `merged` PRs matched on their merge
