@@ -215,6 +215,8 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
         (All, "landed_pr_closes", crate::landed::pr_closes_query(2)),
         (All, "push_prs", crate::landed::push_prs_query(2)),
         (All, "push_branch_prs", crate::landed::branch_prs_query(2)),
+        (All, "revert_own_prs", crate::reverts::own_query(2)),
+        (All, "revert_prs", crate::reverts::prs_query(2)),
         (All, "landed_rollups", crate::rollups::states_query(2)),
         (
             All,
@@ -390,6 +392,8 @@ mod tests {
             "&branch_prs_query(branches.len())",
             "push_branch_prs",
         ),
+        ("reverts.rs", "&own_query(part.len())", "revert_own_prs"),
+        ("reverts.rs", "&prs_query(part.len())", "revert_prs"),
         ("rollups.rs", "&states_query(chunk.len())", "landed_rollups"),
         (
             "rollups.rs",

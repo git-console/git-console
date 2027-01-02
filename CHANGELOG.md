@@ -28,6 +28,9 @@ tool copies the matching section into the GitHub release notes.
   threads.
 - `gic demo`: Enter on a red branch of the CI board leads to the failing log, and
   `:landed` and `:activity` take their filters.
+- A change that was taken back reads as reverted also when the revert names only
+  the pull request ("Reverts #12"), or nothing but its title. Before, the first
+  was not known, and the second showed the change as released.
 
 ## 0.1.1 - 2027-01-02
 

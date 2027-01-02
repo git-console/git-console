@@ -155,10 +155,18 @@ actionable.
 - A revert merged with a merge commit names the reverted commit only in
   its merged branch tip, not in the merge's own message (cli/cli#14462).
   The history query asks for both bodies at the same cost.
-  `landed::revert_read` takes both as one message. A revert it cannot
-  read for sure is `RevertRead::NotKnown`, never `None` (#726): an
-  abbreviated ID, "Reverts owner/repo#12" alone, or two IDs. Fixtures:
-  `history_revert_*.json`.
+  `landed::revert_names` takes both as one message. A revert it cannot
+  read for sure is `RevertRead::NotKnown`, never `None` (#726), such as an
+  abbreviated ID. Fixtures: `history_revert_*.json`.
+- A squash of a revert can name only a PR ("Reverts o/r#12"), or have
+  only a title: `reverts::settle` asks for the PR's merge commit, or for
+  the text of the revert's own PR (cache-schema rule 117). One query takes
+  20 of either for 1 point. A PR number that does not exist fails the
+  whole query with NOT_FOUND: it is read in halves. `mergeCommit` of a PR
+  merged by rebase is the last of its commits only.
+  `associatedPullRequests` of a commit can hold PRs that only contain it:
+  the one that merged it has it as its `mergeCommit`. What was not
+  answered is `RevertRead::NotRead`, which the next sync asks again.
 - SAML SSO and OAuth-app restrictions (NEX-63): GraphQL answers HTTP 200
   with a `null` per blocked node and a FORBIDDEN error each
   (`extensions.saml_failure` for SAML). Only `Client::graphql_partial`
