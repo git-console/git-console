@@ -613,9 +613,7 @@ const TOOLS: &[ToolDef] = &[
                 Place::Flag("--limit"),
                 "Rows per call.",
             ),
-            fields(
-                "Only these row fields (less text), such as `kind`, `pr`, `ref`, `actor`, `at`.",
-            ),
+            fields("Only these row fields, such as `kind`, `pr`, `ref`, `actor`, `at`."),
             SYNC,
         ],
         records: &["activity"],
@@ -637,7 +635,7 @@ const TOOLS: &[ToolDef] = &[
             ),
             FILTER,
             fields(
-                "Only these row fields (less text), such as `pr`, `pr_title`, `landed_at_ms`, `ci`, `release`.",
+                "Only these row fields, such as `pr`, `pr_title`, `landed_at_ms`, `ci`, `release`.",
             ),
             SYNC,
         ],
@@ -667,9 +665,7 @@ const TOOLS: &[ToolDef] = &[
                 Place::Flag("--limit"),
                 "At most this many PRs.",
             ),
-            fields(
-                "Only these row fields (less text), such as `repo`, `number`, `title`, `snippet`.",
-            ),
+            fields("Only these row fields, such as `repo`, `number`, `title`, `snippet`."),
         ],
         records: &["search"],
         open_world: false,
