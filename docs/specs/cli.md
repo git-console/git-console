@@ -166,7 +166,7 @@ named the repo. `gic mcp` tools and the TUI's `:` bar do not read
 | 1 | `config`, `io`, `cache`, `network`, `host`, `not_implemented`, `internal` | Other error |
 | 2 | `usage` | Bad command line; also a review write the PR does not allow now (approving your own PR, resolving a resolved thread, a reviewer who never reviewed), or an issue write the issue or repo does not allow now (closing a closed issue, a label the repo lacks, a person it cannot assign, a transfer to another owner's repo): nothing was sent |
 | 3 | `auth` | No token, or the host refused it. Also when `gh auth token` gives no token within 65 s: gh waits up to 60 s for a locked keyring's password. Git Console then stops gh; it never leaves gh running when it exits. The remediation never names a command that prints the token. After a timeout it says to run `gh auth status` first: it also asks for the keyring's password, and prints no token. When gh says it is not logged in (gh says so for a locked keyring too) or gives no token, it names `gh auth login` or `GH_TOKEN` first, then `gh auth status`. When gh is not on `PATH`, it says to install gh (https://cli.github.com) first, then `gh auth login`. In `gic mcp` the usual cause is a client's short PATH: the tool's remediation says that first, then "if gh is not installed, install it". In CI, only the token variable |
-| 4 | `not_found` | Not on the host, or not in the local cache yet. For a thing Git Console has not read yet (no cache for the account, a PR whose detail or commits it never read) the message says so and the `remediation` says to run the command again with `--sync`, or `gic sync` first for `search` and `pr overlap`. The code stays `not_found`. With no cache for the account and no token either, a read exits 3 (`auth`) instead: a sync could not fill the cache. It looks for the token as a sync does (the environment, then gh) and sends nothing to GitHub |
+| 4 | `not_found` | Not on the host, or not in the local cache yet. For a thing Git Console has not read yet (no cache for the account, a PR whose detail or commits it never read) the message says so and the `remediation` says to run the command again with `--sync`, or `gic sync` first for `search` and `pr overlap`. The code stays `not_found`. So does a list that GitHub was never read for (`next`, `pr list`, `issue list`, `issue triage`): no rows with exit 0 mean that GitHub had none. `gic sync` reads the sections and my world, not the queue: `next --sync` does. With no cache for the account and no token either, a read exits 3 (`auth`) instead: a sync could not fill the cache. It looks for the token as a sync does (the environment, then gh) and sends nothing to GitHub |
 | 5 | `rate_limited` | |
 | 6 | `refused_write` | A write without `--confirm`: a dry run. Its records name the `plan_id` that `--confirm` needs. Also `skill install` over a file that changed since Git Console wrote it, without `--force`: nothing was written, and `config import-gh-dash` without `--confirm` |
 | 7 | `cursor_gone` | An `--after` cursor from another cache, or older than the retention: list again without it |
@@ -2250,7 +2250,8 @@ repo name. `--json` and `--account` are the only flags it takes.
 ## Uninstall
 
 Remove the agent skill first (`gic skill uninstall`, and with `--scope
-project` in each repo where you installed it), and the MCP server from
+project` in each repo where you installed it; the Claude Code plugin:
+`claude plugin uninstall git-console@git-console`), and the MCP server from
 each client you added it to (`claude mcp remove gic`, `codex mcp remove
 gic`; VS Code and Cursor: their MCP settings). Then remove the binary
 the way you installed it (`cargo uninstall git-console`, or delete `gic`
@@ -2267,7 +2268,11 @@ variables move them:
 | Skill (user scope) | `~/.claude/skills/gic`, `~/.agents/skills/gic` | the same, under `%USERPROFILE%` |
 
 Git Console keeps no other file: the token stays with gh or in your
-environment.
+environment. The shell installer also added `. "$HOME/.cargo/env"` to
+`.profile`, `.bashrc`, `.zshrc` and similar files, and made `~/.cargo/env`,
+`~/.cargo/env.fish` and `git-console.env.fish` in fish's `conf.d`. Rust uses
+the first three too: remove them only if you do not have Rust, and remove
+the lines before the files.
 
 ## `gic doctor [--online] [--full] [--verify]`
 
