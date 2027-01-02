@@ -6,6 +6,10 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Changed
+- Group names (`WAITING ON ME`, `CHECKS`, `Today`) have more contrast: 4.5:1 or
+  better on every theme. Column heads stay as they were (#29).
+
 ## 0.1.2 - 2027-01-02
 
 `gic sync` now also fills the queue, and a first sync of busy repos ends minutes
@@ -23,8 +27,6 @@ or failed. CI, reverts and merges on main are known in many more cases.
 ### Changed
 - The queue and the pull request say `changes requested, pushed since` once the
   branch moved after the review, and `asked again` once you asked the reviewer.
-- Group names (`WAITING ON ME`, `CHECKS`, `Today`) have more contrast: 4.5:1 or
-  better on every theme. Column heads stay as they were (#29).
 - The queue at 80 columns says `main red since` and `main CI fails` whole.
 - The MCP tools `activity`, `landed` and `search` name the fields most questions
   need, so an agent can ask for less. A month of cli/cli is 53 KB whole and 16 KB
