@@ -11,6 +11,11 @@ tool copies the matching section into the GitHub release notes.
   pull request and does not merge it, as curl, PyTorch, Apache Spark, Node.js,
   OpenSSL, PHP and Go do. Every such change read as a direct push that skipped
   review. Where the pull request is not certain, `pr` says `unknown`.
+- A renamed repository is found by its old name, as in `--repo facebook/react`,
+  `:pr show facebook/react#1`, `[changes] repos` or the query of a section. They
+  said "has not synced yet" or "not found", and a section listed 0 pull requests.
+- A section or an issue tab that names only repositories GitHub does not know
+  says so. It listed 0 rows.
 
 ## 0.1.2 - 2027-01-02
 

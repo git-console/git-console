@@ -721,7 +721,8 @@ and `skills/gic/SKILL.md` teaches agents to use them.
   R; the other `meta` fields say how fresh), `queued` (in `[changes]
   repos`, not read yet), `not_found` (in `[changes] repos`, and GitHub
   did not find it), or `not_read` (not in my world). Only `read` means
-  that 0 rows say "nothing happened". `meta.repo_hint` is then `null`;
+  that 0 rows say "nothing happened". `meta.repo_hint` is then `null`,
+  or says the repo's new name when R is one it had before a rename;
   otherwise it is the human line: what to do. Both are `null` without
   `--repo`. The exit status stays 0. To add R, put it in
   `[changes] repos` in the config file, then run with `--sync`. A value
