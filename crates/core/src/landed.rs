@@ -61,7 +61,7 @@ pub struct MainCommit {
     pub headline: String,
     pub author_login: Option<String>,
     /// The commit it reverts, from its message or, for a merge, from its
-    /// merged branch tip's (NEX-69). See `revert_read`.
+    /// merged branch tip's (NEX-69). See `revert_names`.
     pub reverts: RevertRead,
     /// Its committer time, as the host reported it (NEX-175). `None`: the
     /// host gave none.
