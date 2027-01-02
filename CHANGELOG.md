@@ -6,6 +6,9 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Fixed
+- The diff labels local seen counts and GitHub viewed counts explicitly.
+
 ### Added
 - The view of a folder (`:xray path`, `gic xray path`) lists the CODEOWNERS rules
   that can decide who owns a file in it. It said only that rules apply to files.
