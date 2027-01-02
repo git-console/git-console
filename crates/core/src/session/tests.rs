@@ -14466,7 +14466,10 @@ mod landed {
     }
 
     async fn feed(cache: &Cache) -> crate::landed::Feed {
-        let since = Duration::from_secs(24 * 3600);
+        feed_since(cache, Duration::from_secs(24 * 3600)).await
+    }
+
+    async fn feed_since(cache: &Cache, since: Duration) -> crate::landed::Feed {
         cache
             .landed_feed(
                 Filter {
@@ -18055,7 +18058,7 @@ mod landed {
             ],
             next: None,
         }));
-        state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+        state.between.lock().unwrap().push_back(Ok(MergedPrs {
             prs: vec![],
             complete: true,
         }));
@@ -18654,6 +18657,65 @@ mod landed {
             row.ci_at(row.landed_at_ms + 31 * crate::ci::DAY_MS),
             Ci::Unknown
         );
+    }
+
+    /// The list of merged PRs begins with the newest: for landings of weeks
+    /// ago in a busy repo (microsoft/vscode, 2027-01-02) it ended before
+    /// them, and each commit was asked for alone, in 99 s. Landings that
+    /// are all older than a day take their PRs from a search for the time
+    /// they landed in; a commit it does not name is asked for.
+    #[tokio::test(start_paused = true)]
+    async fn older_landings_get_their_prs_from_a_search_of_their_time() {
+        fresh_clock();
+        for (name, newest, searched) in [
+            ("landed-old-links", 25 * HOUR_AGO, true),
+            ("landed-new-links", 23 * HOUR_AGO, false),
+        ] {
+            let (_dir, cache, state) = setup(name).await;
+            first_sync(&state);
+            let now = clock();
+            let oldest = 20 * 24 * HOUR_AGO;
+            if let Some(Ok(ActivityPage::Page { events, .. })) =
+                state.activity.lock().unwrap().front_mut()
+            {
+                events[0].occurred_at_ms = now - ms_of(newest);
+                events[2].occurred_at_ms = now - ms_of(oldest);
+                events[1].occurred_at_ms = now - ms_of(oldest - MIN);
+            }
+            if searched {
+                let merged = state.merged.lock().unwrap().pop_front().unwrap();
+                state.between.lock().unwrap().push_back(merged);
+            }
+            let w = crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap();
+            assert!(w.failed.is_empty(), "{name}: {:?}", w.failed);
+            let feed = feed_since(&cache, 30 * 24 * HOUR_AGO).await;
+            let prs: Vec<(String, PrLink)> =
+                (feed.rows.iter()).map(|r| (r.oid.clone(), r.pr)).collect();
+            assert_eq!(prs, [(o('c'), PrLink::Pr(42)), (o('b'), PrLink::None)]);
+            let overlap = ms_of(crate::events::OVERLAP);
+            let (from, to) = (now - ms_of(oldest) - overlap, now - ms_of(newest) + overlap);
+            let between: Vec<(i64, i64)> = (state.between_calls.lock().unwrap().iter())
+                .map(|(_, _, from, to)| (*from, *to))
+                .collect();
+            let listed = state.merged_calls.lock().unwrap().clone();
+            assert_eq!(
+                (between, listed),
+                match searched {
+                    true => (vec![(from, to)], vec![]),
+                    false => (vec![], vec![from]),
+                },
+                "{name}"
+            );
+            assert_eq!(*state.commit_pr_calls.lock().unwrap(), [vec![o('b')]]);
+        }
     }
 
     #[tokio::test(start_paused = true)]

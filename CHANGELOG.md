@@ -42,6 +42,8 @@ tool copies the matching section into the GitHub release notes.
   a script or an agent. Its records have a new one, `queue`.
 - The first `gic sync` of very busy repos ends minutes sooner: the next sync
   reads the older events, and the output says for how many repos.
+- The older landings of a busy repo are read in less than half the time: 53 s
+  instead of 137 s for 500 landings of microsoft/vscode.
 
 ### Fixed
 - `:search #4772` and `:pr show #4772` keep the number. The command box read
