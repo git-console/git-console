@@ -6875,7 +6875,8 @@ pub(super) fn record_retention(
 
 /// Store what one `:xray path` read found besides the merged PRs
 /// (NEX-234), in one transaction: the repo, the facts and the path's
-/// kind. Facts read before the stored ones change nothing. A new default
+/// kind. Facts read before the stored ones change only that kind, when
+/// they are of the same branch and the kind is newer. A new default
 /// branch drops the merged PRs of the old one and their window.
 pub(super) fn record_path_facts(
     conn: &mut Connection,
@@ -6923,16 +6924,30 @@ pub(super) fn record_path_facts(
             ],
         )
         .map_err(|e| Error::cache("store path facts", e))?;
-    if written == 0 {
-        return Ok(false);
-    }
+    // The kind has its own time: another path's read that started later
+    // can end first, and its facts are of the same repo and branch.
     tx.execute(
-        "INSERT INTO path_kinds (repo_db_id, path, kind, fetched_at_ms) VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO path_kinds (repo_db_id, path, kind, fetched_at_ms)
+         SELECT repo_db_id, ?2, ?3, ?4 FROM path_facts WHERE repo_db_id = ?1 AND branch IS ?5
          ON CONFLICT (repo_db_id, path) DO UPDATE SET
-           kind = excluded.kind, fetched_at_ms = excluded.fetched_at_ms",
-        params![repo, path, f.kind.as_str(), started_ms],
+           kind = excluded.kind, fetched_at_ms = excluded.fetched_at_ms
+         WHERE excluded.fetched_at_ms >= path_kinds.fetched_at_ms
+            OR path_kinds.fetched_at_ms > excluded.fetched_at_ms + ?6",
+        params![
+            repo,
+            path,
+            f.kind.as_str(),
+            started_ms,
+            f.branch,
+            CLOCK_STEP_MS
+        ],
     )
     .map_err(|e| Error::cache("store a path's kind", e))?;
+    if written == 0 {
+        tx.commit()
+            .map_err(|e| Error::cache("commit a path's kind", e))?;
+        return Ok(false);
+    }
     for table in ["merged_windows", "merged_prs"] {
         tx.execute(
             &format!("DELETE FROM {table} WHERE repo_db_id = ?1 AND branch IS NOT ?2"),

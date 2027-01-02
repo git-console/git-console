@@ -33,6 +33,9 @@ tool copies the matching section into the GitHub release notes.
   better on every theme. Column heads stay as they were (#29).
 
 ### Fixed
+- `:xray path` and `gic xray path` find a renamed repository by its old name. They
+  read it from GitHub and then said "not read". Two reads of one repository at the
+  same time, as agents do, no longer lose what one of the two paths is.
 - An account with no pull request sees what it can do. Landed and the CI board
   said "not read yet", although there was no repository to read.
 - A debug build (`cargo run`) no longer ends with "overflowed its stack" at the
