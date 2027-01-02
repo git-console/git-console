@@ -97,6 +97,11 @@ checks any file of a release, the installers too. The shell installer and
 Homebrew check the archive's checksum themselves, and mise checks the
 provenance too; the PowerShell installer does neither, and relies on HTTPS.
 
+**What the shell installer changes.** It puts `gic` in `~/.cargo/bin`, also
+without Rust, and adds that folder to your PATH in `.profile`, `.bashrc`,
+`.zshrc` and fish's `conf.d`. To keep those files as they are, end the
+command with `| INSTALLER_NO_MODIFY_PATH=1 sh`.
+
 **Shell completion.** Homebrew installs it. Else `gic completions zsh`
 (or bash, fish, powershell, elvish) prints the script, and
 `gic completions --help` says where to save it.
