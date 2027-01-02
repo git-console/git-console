@@ -209,7 +209,7 @@ or on a terminal's stderr for a command. A file in the state folder
 | Key | Meaning |
 |---|---|
 | `title` | The tab name. Required, not empty. |
-| `query` | A GitHub search query. Required. `is:pr` is added when the query has neither `is:pr` nor `type:pr`; without it the host's total would count issues too. `OR` and parentheses work (`is:pr (author:a OR author:b)`): Git Console uses GitHub's advanced search. A host without it (an older GitHub Enterprise Server) refuses such a query with an error, never 0 rows. |
+| `query` | A GitHub search query. Required. `is:pr` is added when the query has neither `is:pr` nor `type:pr`; without it the host's total would count issues too. `OR` and parentheses work (`is:pr (author:a OR author:b)`): Git Console uses GitHub's advanced search. Several `repo:`, `org:` or `user:` terms list the PRs of any of them (`repo:cli/cli repo:astral-sh/uv`), as in GitHub's plain search; so do several `author:` or `status:` terms. Any other term given twice must hold twice (`label:a label:b`, `involves:a involves:b`): write `(involves:a OR involves:b)` for either. A host without it (an older GitHub Enterprise Server) refuses such a query with an error, never 0 rows. |
 
 A query with `is:issue` or `type:issue` is a config error: a section lists
 pull requests. Two sections with the same title (in any case) are a config
@@ -263,7 +263,7 @@ sections do: to keep a default, copy it.
 | Key | Meaning |
 |---|---|
 | `title` | The tab name. Required, not empty. |
-| `query` | A GitHub search query. Required. `is:issue` is added when no word of the query is `is:issue` or `type:issue` (a word in parentheses does not count). `OR` and parentheses work, as in sections. `@today` and `@today-<n>d` are read as UTC dates (`closed:>@today-30d`): GitHub's issue search finds no issue for them. |
+| `query` | A GitHub search query. Required. `is:issue` is added when no word of the query is `is:issue` or `type:issue` (a word in parentheses does not count). `OR`, parentheses and several `repo:`, `org:`, `user:` or `author:` terms work as in sections. `@today` and `@today-<n>d` are read as UTC dates (`closed:>@today-30d`): GitHub's issue search finds no issue for them. |
 
 A query with `is:pr` or `type:pr`, or with `-is:issue` or `-type:issue`,
 in parentheses too, is a config error: a tab lists issues. `-is:pr` is

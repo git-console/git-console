@@ -173,6 +173,10 @@ actionable.
   `a...b` passes. Keep building paths from checked parts.
 - GraphQL `search(type: ISSUE)` returns 0 rows, with no error, for a
   query with `OR` or parentheses; `ISSUE_ADVANCED` returns them (NEX-76).
+  `ISSUE_ADVANCED` reads `repo:a repo:b` as both repos and returns 0 rows,
+  with no error; `ISSUE` reads either (2027-01-02). `search::advanced`
+  groups such terms with `OR`, as gh does. Send a user's query only
+  through `search_page_of`.
 - From 2026-10-01 GitHub deletes checks, runs and statuses older than the
   repo's retention (default 90 days). No CI data for an old commit is
   "unknown", never "none" (NEX-75). Deleted history looks like no CI,

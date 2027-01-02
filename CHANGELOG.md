@@ -38,6 +38,13 @@ tool copies the matching section into the GitHub release notes.
 - A diff title cut at the edge of the screen ends in `⋯`.
 - `gic demo`: the x-ray of a pull request opened from the queue knows its
   threads.
+- `gic next`, `gic pr list`, `gic issue list` and `gic issue triage` exit with 4
+  and say what to run when GitHub was never read for that list. Before, they
+  printed no rows with exit 0, which a script or an agent reads as "nothing
+  waits".
+- A section or an issue tab that names several repos, organizations or authors
+  (`repo:cli/cli repo:astral-sh/uv`) lists the items of all of them. Before, it
+  was empty, also after `gic config import-gh-dash`.
 - A change that landed more than 30 days ago keeps the release that holds it.
   Before, Git Console said that the release was not known.
 - `gic next --following` and `gic watch mine`: a merged pull request shows its
