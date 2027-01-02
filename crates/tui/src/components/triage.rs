@@ -230,6 +230,9 @@ pub const KEYS: &[Entry] = &[
     crate::keys::ROW_XRAY,
 ];
 
+/// `KEYS` for each number of tabs.
+pub static BY_TABS: crate::keys::ByTabs<{ KEYS.len() }> = crate::keys::by_tabs(KEYS, TABS);
+
 pub const ACCEPT: usize = 0;
 pub const LABELS: usize = 1;
 pub const ASSIGN: usize = 2;

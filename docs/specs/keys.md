@@ -260,7 +260,7 @@ each one.
 | `{` `}` | log, from a landing's runs | previous, next failing job of the run, when more than one failed |
 | `u` | diff | next unviewed file |
 | `U` | diff | next unseen hunk: one whose lines have not all been on screen |
-| `v` | PR, diff | approve |
+| `v` | PR, diff | approve; not offered on your own PR, which GitHub lets you not approve: pressed there, it says so. Once GitHub can merge your own PR, the footer offers `m` in its place |
 | `V` | diff | mark the file on top Viewed on GitHub and go to the next file not viewed. The mark waits here: the pane shows it in the pending tone and the header says `1 to send`. `V` on a file that waits takes the mark back; on a file viewed on GitHub it takes that mark off. When the diff leaves (Esc, `q`, `-`, a top-level view, the bar), one dialog asks `Mark 2 files Viewed on GitHub?`: `y` sends, `n` `q` Esc Enter keep the marks local, and the next leave asks again. Ctrl-C and `:q` quit and send nothing. While the marks are on their way, `V` in that PR's diff changes none of them. Not offered in commit steps (`C`), in a versions diff, for an older head than the PR's, or in read-only mode. In the change since your review (`i`), only on a file that GitHub listed for this head: the range can hold a file the PR does not have, and there `V` says so |
 | `w` | diff | wrap or cut long lines |
 | `_` | diff | hide or show changes that only touch whitespace: such hunks fold, such lines are faint (kept per account) |
@@ -269,10 +269,10 @@ each one.
 | `(` `)` | diff, in commit steps | previous, next commit; merges are skipped |
 | `W` | PR | ready for review, or draft |
 | `x` | PR | close or reopen |
-| `X` | PR | request changes |
+| `X` | PR | request changes; not offered on your own PR, as `v` |
 | `y` | doctor | copy the report |
 | `z` | diff | show or fold generated files |
-| `z` `Z` | `:next` | snooze or wake; the other tab. On an issue row of YOUR ISSUES `z` snoozes the issue |
+| `z` `Z` | `:next` | snooze, in the Snoozed tab wake; the other tab. On an issue row of YOUR ISSUES `z` snoozes the issue |
 | `i` | `:next` | since you looked: the files changed from the head of the diff you last opened to the head now |
 | `4` | `:next` | the Shipped tab (`docs/specs/follow.md` section 5): my PRs of the window, counted, each in the group of its outcome. It shows with tab 3, once the session sent what is followed; `:shipped --since 7d` opens it on that window (founder, 2026-12-05). There `r` reads the census from GitHub again, Enter finds and opens the row's PR, `o` opens it on GitHub, `d` `C` `T` act on it, `/` filters (`is:`, `repo:`, `org:`, `label:`, `branch:`), and `f` keeps one count's rows (`is:released`, `is:not-seen-in-release`, …). `y`'s menu ends with `shipped as text`: the md of `gic shipped --format md` for the window shown. `z`, `i`, `l` `h` and the preview are of the queue's rows |
 | `i` | activity | what changed: on a push or force push to the head branch of a PR Git Console knows (not a landing on main), the versions compare from the head before the push to the head after it; in By PR, from the head before the PR's first push to its branch in the window (the head that push made, when it made the branch) to the head after its last; in a feed read with `--actor`, or with a `--type` that leaves out pushes or force pushes, the range names no push count. On another row it says why; `o` still opens the change on GitHub. Its cell stays blank while another row shown has such a push |
@@ -283,7 +283,7 @@ each one.
 | `/` | log | show only the lines that hold the text, as the diff's `/` shows only the hunks with a match: one literal text with smart case, matches underlined in the warn tone. A new text puts its first match on top, as in the diff. The row at the bottom counts the lines shown of all; `n` `N` go between the errors shown, and while it hides the error the view went to, the header counts the errors instead of naming one. Esc while you type clears a new filter or puts back the one you refine; after Enter, Esc shows the whole log again with the same line on top, and a second Esc goes back |
 | `/` | checks, overlap, path, x-ray | filter, with the list's keys: Esc puts back a filter you refine, then clears it, and the cursor stays on its item. Overlap takes the PR list's fields, and a plain word also finds a file a group shares. Checks, path and x-ray read the line as one literal text with smart case, as the diff's `/`: a check's name, workflow and state; each section's numbers, titles, people and paths; each version, commit, file and thread. A group or section shows with its matches only; the path view says how many rows a section hides. While it filters, the path view and the x-ray show matches in folded parts too, and Enter on a heading, a version or a commit, and `l` `h`, wait until Esc; Esc opens the folds above the chosen row. The x-ray shows a match with the nodes above it and all below it, and counts the commits whose files are not read or whose file list GitHub cut: `/` cannot search those files (Enter reads a commit's files) |
 | `/` | search | change the search |
-| Tab, `1`-`9` | list, `:next` | section, tab |
+| Tab, `1`-`9` | list, issues, `:next` | tab; the hint names the tabs there are (`tab/1-4`) |
 | Tab | diff | give the files pane the keys, and take them back |
 | Enter | list filter input | finish a valid filter; keep an invalid query open for correction |
 | Enter | most views | open the chosen item |

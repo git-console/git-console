@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: shot
 ---
 " gic · #4812 › diff                                               synced 2m ago "
-" org/api-gateway#4812 · 7 files · +40910 −40017 · at least 2/7 viewed · on 3f7d5"
+" org/api-gateway#4812 · 7 files · +40910 −40017 · at least 2/7 viewed · on 3f7d⋯"
 "   2 generated files folded · z shows them                                     ┃"
 "─ M src/session.rs  +2 −1 · 1 thread · viewed · seen · file 1/7 ───────────────┃"
 "       ⋯ 81 unchanged lines · lines 82-86 · impl Session { · ✓ seen            ┃"

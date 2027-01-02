@@ -7,8 +7,27 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Changed
+- Your own pull request no longer offers approve or request changes, which
+  GitHub refuses. Once GitHub can merge it, the footer offers `m merge`.
+- The tab key's hint names the tabs there are (`tab/1-4`), and `z` in the
+  Snoozed tab says `wake`.
+- A filter that hides every row names the command that looks everywhere, such as
+  `:search lock`. The command box says when nothing matches.
+- `gic demo`: approve, comment, merge and the other writes of a pull request
+  open their real dialog, so you can learn them. `y` sends nothing, and says so.
 - `o` in the diff opens GitHub at the line on screen, not at the top of the
   page. `y` there also copies a link to that line.
+
+### Fixed
+- Issues marks a fix whose reviewer asked for changes with `✗`, as every other
+  list does, not with the `◉` of one in review.
+- The command box no longer matches letters from the middle of other words:
+  `:range` ran "wrap or cut long lines".
+- A diff title cut at the edge of the screen ends in `⋯`.
+- `gic demo`: the x-ray of a pull request opened from the queue knows its
+  threads.
+- `gic demo`: Enter on a red branch of the CI board leads to the failing log, and
+  `:landed` and `:activity` take their filters.
 
 ## 0.1.1 - 2027-01-02
 
