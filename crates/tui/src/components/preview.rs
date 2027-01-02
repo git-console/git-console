@@ -1756,7 +1756,7 @@ pub(crate) fn ref_line(row: &PrSummary, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<
     padded(&meta, cols)
 }
 
-/// A section head in faint capitals, as the PR view's (NEX-285); `more`:
+/// A section head in muted capitals, as the PR view's (NEX-285); `more`:
 /// what follows it, muted.
 pub(crate) fn section_head(
     name: &'static str,
@@ -1767,7 +1767,7 @@ pub(crate) fn section_head(
     let used = 4 + name.len() + super::text::width(more);
     Line::from(vec![
         Span::styled(format!(" {} ", t.icons.rule.repeat(2)), t.rule),
-        Span::styled(name, t.faint),
+        Span::styled(name, t.head()),
         Span::styled(more.to_owned(), t.muted),
         Span::styled(
             format!(" {}", t.icons.rule.repeat(cols.saturating_sub(used + 1))),

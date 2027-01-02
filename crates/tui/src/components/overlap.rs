@@ -828,9 +828,9 @@ impl OverlapView {
                     t,
                 ),
             },
-            // A group head in faint capitals, its count and why after it.
+            // A group head in muted capitals, its count and why after it.
             Row::NotKnownHead => Line::from(vec![
-                Span::styled("  NOT KNOWN", t.faint),
+                Span::styled("  NOT KNOWN", t.head()),
                 Span::styled(format!("  {}", map.not_known.len()), t.warn),
                 Span::styled(
                     format!(

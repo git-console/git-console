@@ -6383,7 +6383,7 @@ impl DiffView {
         } else {
             let [head, rest] =
                 Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
-            let title = if focus.is_some() { t.title } else { t.faint };
+            let title = if focus.is_some() { t.title } else { t.head() };
             let left = vec![
                 Span::styled(" FILES ", title),
                 Span::styled(d.files().len().to_string(), t.muted),

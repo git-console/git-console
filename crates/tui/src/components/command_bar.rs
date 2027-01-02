@@ -782,7 +782,7 @@ impl CommandBar {
             .map(|(i, r)| {
                 let mark = if i == chosen { t.icons.cursor } else { " " };
                 let line = match r {
-                    Row::Head(h) => Line::styled(format!(" {}", h.to_uppercase()), t.faint),
+                    Row::Head(h) => Line::styled(format!(" {}", h.to_uppercase()), t.head()),
                     Row::Act(a, _) => {
                         let a = &p.actions[*a];
                         // The key at the right edge, as the mockup has it;

@@ -6274,13 +6274,13 @@ impl App {
                     t.body,
                 ),
             };
-            // Heads as the palette's: faint capitals (NEX-257).
+            // Heads as the palette's: muted capitals (NEX-257).
             if group.as_deref() != Some(name.as_str()) {
                 if group.is_some() {
                     lines.push((Line::raw(""), None));
                 }
                 lines.push((
-                    Line::styled(format!(" {}", name.to_uppercase()), t.faint),
+                    Line::styled(format!(" {}", name.to_uppercase()), t.head()),
                     None,
                 ));
                 group = Some(name);
@@ -6911,7 +6911,7 @@ impl App {
         let mut heading = vec![Span::raw("  ")];
         heading.push(Span::styled(
             pad(if context.is_empty() { "" } else { "CONTEXT" }, ctx_w),
-            t.faint,
+            t.head(),
         ));
         // No group names over empty columns (an overlay shows its keys);
         // MORE only over keys. An empty column keeps its cells, so no key
@@ -6923,10 +6923,10 @@ impl App {
                 } else {
                     ""
                 };
-                heading.push(Span::styled(pad(name, *col), t.faint));
+                heading.push(Span::styled(pad(name, *col), t.head()));
             }
             if more {
-                heading.push(Span::styled(MORE, t.faint));
+                heading.push(Span::styled(MORE, t.head()));
             }
         }
         lines.push(Line::from(heading));

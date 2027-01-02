@@ -6,6 +6,10 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Changed
+- Group names (`WAITING ON ME`, `CHECKS`, `Today`) have more contrast: 4.5:1 or
+  better on every theme. Column heads stay as they were (#29).
+
 ### Fixed
 - Landed links a commit to its pull request also where the project closes the
   pull request and does not merge it, as curl, PyTorch, Apache Spark, Node.js,
