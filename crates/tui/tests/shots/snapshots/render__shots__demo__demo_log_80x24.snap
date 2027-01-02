@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/shots/demo.rs
+expression: log
+---
+" gic demo data · #4812 checks › log test (linux)                   job finished "
+" test (linux) ochre_labs/api-gateway#4812 · Tests                               "
+" 43 lines · error 1 of 3                                                        "
+" thread 'middleware::auth::tests::a_slow_idp_does_not_hold_other_requests'      "
+" panicked at src/middleware/auth.rs:118:9:                                      "
+"                                                                                "
+"  test session::tests::refresh_keeps_the_user ... ok                            "
+"                                                                                "
+"  failures:                                                                     "
+"                                                                                "
+"  ---- middleware::auth::tests::a_slow_idp_does_not_hold_other_requests stdout ⋯"
+"✗ thread 'middleware::auth::tests::a_slow_idp_does_not_hold_other_requests' pan⋯"
+"  assertion `left == right` failed: the second request waited for the refresh   "
+"    left: 504                                                                   "
+"   right: 200                                                                   "
+"  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace "
+"                                                                                "
+"                                                                                "
+"  failures:                                                                     "
+"      middleware::auth::tests::a_slow_idp_does_not_hold_other_requests          "
+"                                                                                "
+"  test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered ou⋯"
+"                                                                                "
+" j/k scroll · n/N errors · / filter · : command · esc back · ? all keys         "

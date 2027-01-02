@@ -6,7 +6,18 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Added
+- `D` in a pull request opens the diff since your review, in one key. The head
+  of SINCE YOUR REVIEW names it.
+
 ### Changed
+- A pull request with a failed check says `C opens the log` on its CHECKS line.
+- A comparison that starts at the version you reviewed, or at the first one,
+  goes to the newest version: `T`, then `c`.
+- The CI board says how many more default branches pass.
+- `gic landed --repo R --sync` and `gic activity --repo R --sync`, and the MCP
+  tools `landed` and `activity` with `repo`, read only that repo from GitHub.
+  Before, they read every repo of your world first: minutes with a few busy ones.
 - Your own pull request no longer offers approve or request changes, which
   GitHub refuses. Once GitHub can merge it, the footer offers `m merge`.
 - The tab key's hint names the tabs there are (`tab/1-4`), and `z` in the
@@ -19,6 +30,19 @@ tool copies the matching section into the GitHub release notes.
   page. `y` there also copies a link to that line.
 
 ### Fixed
+- The log shows the whole error when it is wider than the screen. At 80 columns
+  the file and the line were cut off.
+- The queue at 80 columns says why a pull request waits, such as `3 commits
+  since`. It said `re-review asked · ⋯`.
+- SINCE YOUR REVIEW counts the files of the pull request apart from the others
+  that differ, so the count agrees with the diff.
+- Landed says `the only change after green 1a2b3c4`, not `1 change since green`,
+  which read as another change.
+- A failed job's log opens at its cause more often. Git Console now knows the
+  failure lines of Jest, Vitest, Playwright, pytest, JUnit, PHPUnit, .NET,
+  TypeScript, npm, make and others, and puts a failed test before error texts
+  that passing tests and passing steps print. `gic ci failures` gives its bytes
+  to those lines first.
 - Issues marks a fix whose reviewer asked for changes with `✗`, as every other
   list does, not with the `◉` of one in review.
 - The command box no longer matches letters from the middle of other words:
@@ -28,6 +52,9 @@ tool copies the matching section into the GitHub release notes.
   threads.
 - `gic demo`: Enter on a red branch of the CI board leads to the failing log, and
   `:landed` and `:activity` take their filters.
+- A change that was taken back reads as reverted also when the revert names only
+  the pull request ("Reverts #12"), or nothing but its title. Before, the first
+  was not known, and the second showed the change as released.
 
 ## 0.1.1 - 2027-01-02
 

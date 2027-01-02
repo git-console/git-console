@@ -1,0 +1,43 @@
+{
+  "data": {
+    "node": {
+      "n0": {
+        "associatedPullRequests": {
+          "nodes": [
+            {
+              "body": "## Summary\n- Reverts the `viewport: 'maximized'` option (#43363) and its two test follow-ups (#44464, #44475).\n- Removes",
+              "mergeCommit": {
+                "oid": "0462c49637a149cbbff85274b0485078d9feb73e"
+              }
+            }
+          ]
+        }
+      },
+      "n1": {
+        "associatedPullRequests": {
+          "nodes": [
+            {
+              "body": "## Summary\r\n- Reverts #44010. The `imports` field of `package.json` is a Node.js feature, so `#` specifiers go to Node.j",
+              "mergeCommit": {
+                "oid": "09bb9d060ead2e668c9cb45af0498571e924c08f"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "extensions": {
+    "warnings": [
+      {
+        "type": "DEPRECATION",
+        "message": "The id MDEwOlJlcG9zaXRvcnkyMjE5ODE4OTE= is deprecated. Update your cache to use the next_global_id from the data payload.",
+        "data": {
+          "legacy_global_id": "MDEwOlJlcG9zaXRvcnkyMjE5ODE4OTE=",
+          "next_global_id": "R_kgDODTssww"
+        },
+        "link": "https://docs.github.com"
+      }
+    ]
+  }
+}

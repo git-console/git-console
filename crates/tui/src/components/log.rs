@@ -189,6 +189,9 @@ enum Source {
     },
 }
 
+/// The most lines of the head an error's text takes.
+const ERROR_LINES: usize = 3;
+
 pub struct LogView {
     repo: String,
     source: Source,
@@ -606,6 +609,23 @@ impl LogView {
             ));
         }
         out.push(Line::from(spans));
+        // An error wider than the screen: its end names the file and the
+        // line (`panicked at src/auth.rs:118:9`), so the head shows it
+        // whole, up to `ERROR_LINES`.
+        let text = at_error
+            .and_then(|i| log.rows.get(*log.errors.get(i)?))
+            .map(|row| row.text.trim())
+            .filter(|text| width(text) > cols.saturating_sub(2));
+        if let Some(text) = text {
+            let room = cols.saturating_sub(2).max(1);
+            let whole = fit(text, room * ERROR_LINES, t.icons.ellipsis);
+            out.extend(
+                super::text::wrap(whole.trim_end(), room)
+                    .into_iter()
+                    .take(ERROR_LINES)
+                    .map(|part| Line::styled(format!(" {part}"), t.alert)),
+            );
+        }
         out
     }
 

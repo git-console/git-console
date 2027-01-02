@@ -32,7 +32,7 @@ yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 .c.........................................................................................cccccccccccccccccccccccccccccccccccccccccc
       ◦ 2 workflows wait for approval by a maintainer
 ......c
-  DEFAULT BRANCHES
+  DEFAULT BRANCHES · 1 more pass
  ✗ org/infra                    eeeeeee  Rewrite the deploy script                         no green run stored since 4w ago          landed 16h ago
 .r.........................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
       failing: Lint, Tests

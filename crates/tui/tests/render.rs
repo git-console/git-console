@@ -20594,11 +20594,11 @@ mod landed_view {
         };
         assert_eq!(
             line(" Lint first failed here"),
-            "Lint first failed here · 2 changes since green at 9999999: #4812, 8888888 · green again at aaaaaaa"
+            "Lint first failed here · one of 2 changes after green 9999999: #4812, 8888888 · green again at aaaaaaa"
         );
         assert_eq!(
             line(" Tests red"),
-            "Tests red since 7777777 · 9 changes since green at 6666666: #4800, #4801, #4802, #4803, #4804 and 4 more · still red at the newest run"
+            "Tests red since 7777777 · one of 9 changes after green 6666666: #4800, #4801, #4802, #4803, #4804 and 4 more · still red at the newest run"
         );
         assert_eq!(
             line(" Deploy"),
@@ -21272,7 +21272,7 @@ mod landed_view {
             .unwrap_or_default();
         assert!(
             line.contains("buildkite/bun first failed at")
-                && line.contains("1 change since green at 9999999"),
+                && line.contains("the only change after green 9999999"),
             "{line}"
         );
         assert_eq!(line.matches("buildkite/bun").count(), 1, "{line}");
@@ -21288,7 +21288,7 @@ mod landed_view {
         let screen = h.screen(120, 35);
         assert!(
             screen.contains(
-                "✗ main red in org/api-gateway for 2h · Lint first failed at #4812 · 2 changes since green at 9999999 · also Tests"
+                "✗ main red in org/api-gateway for 2h · Lint first failed at #4812 · one of 2 changes after green 9999999 · also Tests"
             ),
             "{screen}"
         );
@@ -37138,8 +37138,8 @@ mod xray_view {
                     refresh: false,
                 }
             );
-            // From v1: v2 is after it, so the picker starts there, and
-            // v1 is the older side.
+            // From v1, the first: the picker starts on the newest, and v1
+            // is the older side.
             let mut h = versioned_tree(IconSet::Unicode);
             h.press(KeyCode::Char('g'));
             h.press(KeyCode::Char('c'));
@@ -37153,7 +37153,7 @@ mod xray_view {
                 Some(Command::Compare {
                     id: with_detail(MIN).summary.id,
                     a: oid('9'),
-                    b: oid('a'),
+                    b: oid('c'),
                     refresh: false,
                 })
             );

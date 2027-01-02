@@ -933,6 +933,74 @@ fn the_demo_s_feeds_answer_their_filters() {
     assert!(nowhere.contains(demo::NOT_HELD), "{nowhere}");
 }
 
+/// Two first-time readers could not get from a failing check to its
+/// log, nor to what changed since their review, and at 80 columns the log
+/// cut the file and the line from the error. Each place now names its
+/// key, and the log's head holds the whole error.
+#[test]
+fn a_reader_finds_the_log_and_the_change_since_a_review() {
+    let start = gic_core::config::Start::Queue;
+    let live = Live::starting(start, IconSet::Unicode, 80, 24);
+    let queue = live.h.screen(80, 24);
+    let row = (queue.lines())
+        .find(|l| l.contains("api-gateway#4812"))
+        .unwrap();
+    assert!(row.contains("1 thread waits"), "{queue}");
+    let row = (queue.lines())
+        .find(|l| l.contains("billing#1204"))
+        .unwrap();
+    assert!(row.contains("3 commits since"), "{queue}");
+
+    let mut live = Live::new(IconSet::Unicode, 120, 50);
+    let pr = live.press(Enter);
+    assert!(pr.contains("· C opens the log"), "{pr}");
+    assert!(
+        pr.contains("SINCE YOUR REVIEW (1d ago, on 291f83f) · D its diff"),
+        "{pr}"
+    );
+    assert!(
+        pr.contains("3 files differ · 3 more not in the PR's diff"),
+        "{pr}"
+    );
+    let since = live.press(Char('D'));
+    assert!(
+        since.contains("since your review (291f83f..46ac200"),
+        "{since}"
+    );
+    // `i` and Esc leave it as always: the whole PR, then the PR view.
+    assert!(!live.press(Char('i')).contains("since your review ("));
+    live.press(Esc);
+
+    let mut live = Live::new(IconSet::Unicode, 80, 24);
+    live.press(Enter);
+    live.press(Char('C'));
+    let log = live.press(Enter);
+    assert!(log.contains("src/middleware/auth.rs:118:9"), "{log}");
+    insta::assert_snapshot!("demo_log_80x24", log);
+}
+
+/// `c` on the version I reviewed compares it with the newest: a reader
+/// took the next one for all that changed.
+#[test]
+fn a_compare_from_my_reviewed_version_goes_to_the_newest() {
+    let mut live = Live::new(IconSet::Unicode, 120, 35);
+    live.press(Enter);
+    live.press(Char('T'));
+    live.press(Char('c'));
+    let compare = live.press(Enter);
+    assert!(compare.contains("v1..v4"), "{compare}");
+}
+
+/// The CI board lists the branches to look at, and counts the others: its
+/// title says 5.
+#[test]
+fn the_ci_board_counts_the_branches_it_leaves_out() {
+    let mut live = Live::new(IconSet::Unicode, 120, 35);
+    let board = live.press(Char('M'));
+    assert!(board.contains("1 of 5 branches red"), "{board}");
+    assert!(board.contains("DEFAULT BRANCHES · 3 more pass"), "{board}");
+}
+
 /// #994: the demo reads its world again every 15 s, and nothing in it
 /// changed. Five minutes on one screen: no view marks a row, a review
 /// or a comment as new that it did not mark at first, and activity

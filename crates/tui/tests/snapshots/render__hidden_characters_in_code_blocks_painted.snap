@@ -27,7 +27,7 @@ ccccc
 ..m
     let who = "👩  💻 ";
 
- CHECKS 1 failed, 1 running, 1 not known · 1 passed · 1 skipped
+ CHECKS 1 failed, 1 running, 1 not known · 1 passed · 1 skipped · C opens the log
 ........rrrrrrrr..ccccccccc
    ✗ test (linux)    failing    CI  2m ago
 ...r.................rrrrrrrrr

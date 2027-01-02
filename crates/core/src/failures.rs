@@ -11,7 +11,7 @@ use crate::Result;
 use crate::agent::Failed;
 use crate::cache::CheckRecord;
 use crate::ci::JobLog;
-use crate::ci_log::LogRows;
+use crate::ci_log::{LogRows, Weight};
 
 /// The default budget for the text of all records.
 pub const DEFAULT_MAX_BYTES: usize = 32 * 1024;
@@ -108,10 +108,11 @@ pub struct Excerpt {
 }
 
 /// The lines around each error, in log order, then the tail, while they
-/// fit in `budget` bytes. The runner's closing "exit code" line says only
-/// that a step failed; its cause is the output above it, so its window
-/// reaches up. The log ends with the runner's cleanup after the failing
-/// step: the tail stops at the last "exit code" line.
+/// fit in `budget` bytes. The errors that say most about the cause take
+/// the budget first. The runner's closing "exit code" line says only that
+/// a step failed; its cause is the output above it, so its window reaches
+/// up. The log ends with the runner's cleanup after the failing step: the
+/// tail stops at the last "exit code" line.
 pub fn excerpt(rows: &LogRows, budget: usize) -> Excerpt {
     let n = rows.rows.len();
     let mut out = Excerpt {
@@ -129,19 +130,30 @@ pub fn excerpt(rows: &LogRows, budget: usize) -> Excerpt {
         .rev()
         .find(|&&e| rows.only_exit_code(e))
         .map_or(n, |&e| e + 1);
-    // Spans around each error, joined where they touch.
-    let mut spans: Vec<(usize, usize)> = Vec::new();
-    for &e in rows.errors.iter().filter(|&&e| e < end) {
+    // Spans around each error, joined where they touch, each with the
+    // weight of its best error.
+    let mut spans: Vec<(usize, usize, Weight)> = Vec::new();
+    for (&e, &w) in rows
+        .errors
+        .iter()
+        .zip(&rows.weights)
+        .filter(|&(&e, _)| e < end)
+    {
         let span = if rows.only_exit_code(e) {
             (e.saturating_sub(EXIT_BEFORE), e)
         } else {
             (e.saturating_sub(BEFORE), (e + AFTER).min(end - 1))
         };
         match spans.last_mut() {
-            Some(last) if span.0 <= last.1 + 1 => last.1 = last.1.max(span.1),
-            _ => spans.push(span),
+            Some(last) if span.0 <= last.1 + 1 => {
+                last.1 = last.1.max(span.1);
+                last.2 = last.2.min(w);
+            }
+            _ => spans.push((span.0, span.1, w)),
         }
     }
+    // The errors that say most take the budget first.
+    spans.sort_by_key(|s| s.2);
     let text = |from: usize, to: usize| {
         rows.rows[from..=to]
             .iter()
@@ -150,7 +162,7 @@ pub fn excerpt(rows: &LogRows, budget: usize) -> Excerpt {
             .join("\n")
     };
     let mut left = budget;
-    for (from, to) in spans {
+    for (from, to, _) in spans {
         if left == 0 {
             out.truncated = true;
             break;
@@ -168,8 +180,12 @@ pub fn excerpt(rows: &LogRows, budget: usize) -> Excerpt {
             text: t,
         });
         if out.truncated {
-            return out;
+            break;
         }
+    }
+    out.windows.sort_by_key(|w| w.from_line);
+    if out.truncated {
+        return out;
     }
     let after = out.windows.last().map_or(0, |w| w.to_line);
     let from = end.saturating_sub(TAIL).max(after);
@@ -361,6 +377,27 @@ mod tests {
     }
 
     /// A log whose only error is the runner's exit code gives the lines
+    /// A test that passes prints error texts too, often a lot of them. The
+    /// failed test's own lines get the budget, and stay in log order.
+    #[test]
+    fn a_failed_test_takes_the_budget_before_other_error_texts() {
+        let noise = "Error: expected by this test, which passed\n".repeat(200);
+        let text = format!(
+            "##[group]Run pnpm test\n##[endgroup]\n{noise}{} FAIL  test/a.test.ts > adds\nAssertionError: expected 1 to be 2\n{}##[error]Process completed with exit code 1.\n",
+            "ok\n".repeat(40),
+            "done\n".repeat(40),
+        );
+        let e = excerpt(&LogRows::new(&log(text.as_bytes())), 1500);
+        assert!(e.truncated);
+        assert!(e.bytes <= 1500);
+        let all: Vec<&str> = e.windows.iter().map(|w| w.text.as_str()).collect();
+        assert!(
+            all.iter().any(|w| w.contains("expected 1 to be 2")),
+            "{all:?}"
+        );
+        assert!(e.windows.is_sorted_by_key(|w| w.from_line));
+    }
+
     /// above it; the cleanup after it is left out.
     #[test]
     fn only_the_exit_code_gives_the_lines_above_it() {
