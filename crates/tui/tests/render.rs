@@ -2684,7 +2684,7 @@ mod journey_line {
         ] {
             for (mut v, state) in [(released(), "✓"), (merged_red(), "✗")] {
                 let tip = &mut v.landing.as_mut().unwrap().commits[0];
-                tip.retention = gic_core::ci::Retention { days: Some(90) };
+                tip.retention = gic_core::ci::Retention::of(90);
                 tip.timing = CiTiming {
                     actions,
                     ..Default::default()
@@ -3058,7 +3058,7 @@ mod journey_line {
         let l = v.landing.as_mut().unwrap();
         l.branch = Some("master".into());
         l.commits[0].ci = Ci::NoRuns;
-        l.commits[0].retention = gic_core::ci::Retention { days: Some(90) };
+        l.commits[0].retention = gic_core::ci::Retention::of(90);
         let words = words(&v, 120);
         assert!(
             words.ends_with("· no CI on master · not released yet"),
@@ -3129,7 +3129,7 @@ mod journey_line {
         let list = PushList {
             start_ms: Some(READ - 40 * DAY),
             read_ms: Some(READ),
-            retention: gic_core::ci::Retention { days: Some(90) },
+            retention: gic_core::ci::Retention::of(90),
         };
         let waiting = Waiting {
             ci_oid: oid.into(),
@@ -16924,7 +16924,7 @@ mod runs_view {
             ci,
             landed_at_ms: Some(NOW - 3 * HOUR),
             headline: Some("Hotfix: header height".into()),
-            retention: gic_core::ci::Retention { days: Some(90) },
+            retention: gic_core::ci::Retention::of(90),
             synced_at_ms: Some(NOW - 10_000),
             complete: true,
             settled: true,
@@ -19830,7 +19830,10 @@ mod landed_view {
             let mut f = feed();
             f.rows[0].ci = ci;
             f.rows[0].landed_at_ms = NOW - ago;
-            f.rows[0].retention = gic_core::ci::Retention { days };
+            f.rows[0].retention = gic_core::ci::Retention {
+                days,
+                at_least: None,
+            };
             f.rows[0].timing = CiTiming {
                 actions,
                 ..Default::default()
@@ -51675,7 +51678,7 @@ mod issues_view {
                 waiting,
                 waiting_not_known,
                 head_at_ms: Some(NOW),
-                retention: gic_core::ci::Retention { days: Some(90) },
+                retention: gic_core::ci::Retention::of(90),
             })
         };
         let pr = |ci_state, row| FixPr {
@@ -55184,7 +55187,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             reverts_also: Vec::new(),
             reverted_by: RevertLink::None,
             revert: gic_core::landed::RevertState::None,
-            retention: gic_core::ci::Retention { days: Some(90) },
+            retention: gic_core::ci::Retention::of(90),
             pr_facts: None,
             size: None,
             ci_on: None,
@@ -59589,7 +59592,7 @@ mod following_tab {
         let list = PushList {
             start_ms: Some(READ - 40 * DAY),
             read_ms: Some(READ),
-            retention: gic_core::ci::Retention { days: Some(90) },
+            retention: gic_core::ci::Retention::of(90),
         };
         let waiting = Waiting {
             ci_oid: "b".repeat(40),

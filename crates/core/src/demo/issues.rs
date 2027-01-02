@@ -528,7 +528,7 @@ fn fix_pr(now: Time, p: &Pr) -> FixPr {
             waiting: Some(0),
             waiting_not_known: None,
             head_at_ms: Some(now - p.pushed),
-            retention: crate::ci::Retention { days: Some(90) },
+            retention: crate::ci::Retention::of(90),
         }),
         head_oid: Some(world::head(p.number)),
         author_login: Some(p.author.into()),

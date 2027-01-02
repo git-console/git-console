@@ -687,7 +687,7 @@ fn summary(now: Time, p: &Pr) -> PrSummary {
             }),
             links: None,
             head_at_ms: Some(now - p.pushed),
-            retention: crate::ci::Retention { days: Some(90) },
+            retention: crate::ci::Retention::of(90),
             review_known: true,
             opinions: Some(crate::review::Opinions {
                 approved: u64::from(p.review == Approved),
@@ -1632,7 +1632,7 @@ fn landed_row(now: Time, landing: usize) -> LandedRow {
         reverts_also: Vec::new(),
         reverted_by: RevertLink::None,
         revert: crate::landed::RevertState::None,
-        retention: crate::ci::Retention { days: Some(90) },
+        retention: crate::ci::Retention::of(90),
         pr_facts: Some(PrFacts {
             title: p.title.into(),
             author_login: Some(p.author.into()),
@@ -1882,7 +1882,7 @@ pub fn runs(now: Time, repo: &str, oid: &str) -> Option<crate::landed::LandingRu
         ci: row.ci,
         landed_at_ms: Some(row.landed_at_ms),
         headline: Some(row.headline.clone()),
-        retention: crate::ci::Retention { days: Some(90) },
+        retention: crate::ci::Retention::of(90),
         synced_at_ms: Some(now.read(40_000)),
         complete: true,
         settled: true,

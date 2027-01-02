@@ -10,16 +10,40 @@ pub const DAY_MS: i64 = 86_400_000;
 /// A repo's retention as far as gic knows it. The default: not read.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Retention {
-    /// Read from the host; `None` when it could not be read.
+    /// The setting, read from the host; `None` when it could not be read.
     pub days: Option<u32>,
+    /// What a run that old proves where the setting cannot be read: the
+    /// host keeps the repo's CI history for at least these days.
+    pub at_least: Option<u32>,
 }
 
 impl Retention {
-    /// The days to trust an empty answer for. Unread: 1, the minimum a
-    /// repo can set (NEX-104). A non-member cannot read a public repo's
-    /// setting, and 90 is its maximum, not a floor.
+    /// The ages that a run is looked for at, in days, the best proof
+    /// first: most open PRs' heads are younger than the first, and every
+    /// landing (`landed::REACH`) is younger than the second.
+    pub const PROOFS: [u32; 2] = [89, 31];
+
+    /// The setting is `days`.
+    pub const fn of(days: u32) -> Self {
+        Self {
+            days: Some(days),
+            at_least: None,
+        }
+    }
+
+    /// The setting cannot be read, and a run is `days` old.
+    pub const fn at_least(days: u32) -> Self {
+        Self {
+            days: None,
+            at_least: Some(days),
+        }
+    }
+
+    /// The days to trust an empty answer for. Nothing known: 1, the
+    /// minimum a repo can set (NEX-104). A non-member cannot read a public
+    /// repo's setting, and 90 is its maximum, not a floor.
     pub fn days(self) -> u32 {
-        self.days.unwrap_or(1)
+        self.days.or(self.at_least).unwrap_or(1)
     }
 
     /// No CI data for something created at `at_ms` may be deleted data.
@@ -191,9 +215,9 @@ mod tests {
 
     #[test]
     fn an_empty_answer_is_trusted_only_within_the_retention() {
-        let unread = Retention { days: None };
-        let one = Retention { days: Some(1) };
-        let read = Retention { days: Some(30) };
+        let unread = Retention::default();
+        let one = Retention::of(1);
+        let read = Retention::of(30);
         assert_eq!((unread.days(), one.days(), read.days()), (1, 1, 30));
         // Unread, public or private: only the minimum is sure (NEX-104).
         assert!(!unread.may_have_expired(Some(NOW - DAY_MS + 1), NOW));
@@ -906,7 +930,7 @@ mod board_tests {
             reverts_also: Vec::new(),
             reverted_by: RevertLink::None,
             revert: crate::landed::RevertState::None,
-            retention: Retention { days: Some(90) },
+            retention: Retention::of(90),
             pr_facts: None,
             size: None,
             ci_on: None,

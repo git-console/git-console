@@ -1613,7 +1613,7 @@ mod tests {
                 9918,
                 |v| {
                     tip(v).ci = Ci::NoRuns;
-                    tip(v).retention = crate::ci::Retention { days: Some(1) };
+                    tip(v).retention = crate::ci::Retention::of(1);
                     tip(v).landed_at_ms = NOW - 3 * 24 * HOUR;
                 },
                 Stage::MainCi,

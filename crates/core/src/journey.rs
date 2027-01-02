@@ -1096,7 +1096,7 @@ mod tests {
             reverts_also: Vec::new(),
             reverted_by: RevertLink::None,
             revert: crate::landed::RevertState::None,
-            retention: crate::ci::Retention { days: Some(90) },
+            retention: crate::ci::Retention::of(90),
             pr_facts: None,
             size: None,
             ci_on: None,
@@ -1225,7 +1225,10 @@ mod tests {
             if timing == Actions::Green {
                 tip.timing = timed.timing;
             }
-            tip.retention = crate::ci::Retention { days };
+            tip.retention = crate::ci::Retention {
+                days,
+                at_least: None,
+            };
             let landed = landing(vec![tip.clone()], "main", true);
             let mut i = input(PrState::Merged, Some(&life));
             i.landing = Some(&landed);

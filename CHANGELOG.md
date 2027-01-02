@@ -61,6 +61,9 @@ tool copies the matching section into the GitHub release notes.
 - A change that was taken back reads as reverted also when the revert names only
   the pull request ("Reverts #12"), or nothing but its title. Before, the first
   was not known, and the second showed the change as released.
+- In a public repo that is not yours, a commit with no CI says so for as long as
+  GitHub provably keeps the repo's CI history. Before, it said "unknown" after one
+  day: 126 of 139 changes of ghostty in a month.
 
 ## 0.1.1 - 2027-01-02
 

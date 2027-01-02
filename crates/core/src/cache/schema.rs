@@ -3105,6 +3105,16 @@ UPDATE landed_commits SET reverts_known = 0
                 WHERE m.repo_db_id = landed_commits.repo_db_id AND m.oid = landed_commits.oid
                   AND m.reverts_known = 0);
 "#,
+    // Step 117: what the age of a run proves of a repo's CI history where
+    // the token may not read the setting (rule 118). Each such repo is
+    // asked at the next sync, not up to a day later.
+    r#"
+ALTER TABLE repos ADD COLUMN ci_kept_days INTEGER
+  CHECK (ci_kept_days IS NULL
+         OR (ci_kept_days BETWEEN 1 AND 400
+             AND ci_retention_days IS NULL AND ci_retention_checked_ms IS NOT NULL));
+UPDATE repos SET ci_retention_checked_ms = NULL WHERE ci_retention_days IS NULL;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

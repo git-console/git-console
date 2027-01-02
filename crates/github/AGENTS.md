@@ -200,7 +200,9 @@ actionable.
 - A repo's CI retention (`/repos/{o}/{r}/actions/permissions/artifact-and-log-retention`)
   answers only for repos you belong to; a public repo you do not belong
   to answers 403 (NEX-75). Any repo, public too, can set 1 to 90 days,
-  so an unread setting counts as 1 day (NEX-104). Resolve "no checks" through
+  so an unread setting counts as 1 day (NEX-104), unless an old run
+  proves more: `actions/runs?created=<DAY&per_page=1` answers anyone
+  (cache-schema rule 118). Resolve "no checks" through
   `PrDetailsView::ci(now)` and a landed row through `LandedRow::ci_at(now)`,
   never from the stored field alone.
 - gh sends usage telemetry for most commands (not `gh auth`). Run gh with

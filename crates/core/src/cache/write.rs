@@ -6727,18 +6727,24 @@ pub(super) fn record_landed_failure(
     Ok(())
 }
 
-/// A repo's CI retention as read (NEX-75). `None`: the token may not read
-/// it; the views then fall back (90 days public, 1 day private).
+/// A repo's CI retention as read (NEX-75): the setting, or what a run
+/// proves where the token may not read it (rule 118).
 pub(super) fn record_retention(
     conn: &mut Connection,
     repo_db_id: u64,
-    days: Option<u32>,
+    retention: crate::ci::Retention,
     checked_ms: i64,
 ) -> Result<()> {
     conn.execute(
-        "UPDATE repos SET ci_retention_days = ?2, ci_retention_checked_ms = ?3
+        "UPDATE repos SET ci_retention_days = ?2, ci_kept_days = ?3,
+                          ci_retention_checked_ms = ?4
          WHERE repo_db_id = ?1",
-        params![to_i64(repo_db_id, "repo ID")?, days, checked_ms],
+        params![
+            to_i64(repo_db_id, "repo ID")?,
+            retention.days,
+            retention.at_least,
+            checked_ms
+        ],
     )
     .map_err(|e| Error::cache("store CI retention", e))?;
     Ok(())

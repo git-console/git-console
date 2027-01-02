@@ -1290,9 +1290,10 @@ only when the stored field of its own direction is 0.
       NULL after a check means the token may not read it (a public repo
       you do not belong to answers 403, and so does an organization that
       asks for single sign-on). A refused token (401) is no such answer: it keeps what is stored and stops the world sync, as it
-      stops each later request. With NULL: 1 day, the minimum any repo
-      can set. 90 days is the maximum, not a floor: a public
-      repo may keep CI history for only 1 day.
+      stops each later request. With NULL: what an old run proves (rule
+      118), else 1 day, the minimum any repo can set. 90 days is the
+      maximum, not a floor: a public repo may keep CI history for only 1
+      day.
 
 26. Checks and waiting workflows (schema step 18).
     - GitHub's rollup `state` depends on the query. Asked alone, as the
@@ -1526,7 +1527,7 @@ only when the stored field of its own direction is 0.
       and once 252 s; 2026-11-25). "No runs" needs both lists, for `ci` as
       for the Actions time, and that the host still keeps the commit's CI
       history (`Retention::may_have_expired`: an unread retention is one
-      day). Else it is not known. A run that goes on is shown at once; a time
+      day, or what an old run proves, rule 118). Else it is not known. A run that goes on is shown at once; a time
       waits for the 10 minutes, as another run can still appear.
     - Past the retention that GitHub told, a commit has no Actions time and
       its window counts it as `expired` (`CiTiming::kept`, the one rule of
@@ -4221,6 +4222,32 @@ No CLI or MCP command starts this optional work.
       "revert", so that the next syncs read them again (one page of
       history each, rule 90). Until then, the changes below them are not
       known. A chain row that becomes known gives its link to its landing.
+
+118. How long a repo keeps CI history at least (schema step 117).
+    - GitHub tells the setting only to who can administer Actions or
+      belongs to the repo (rule 25). In another public repo only one day
+      was sure, so each commit with no checks read "unknown" after a day:
+      126 of 139 landings of ghostty-org/ghostty in 30 days, all 164 of
+      tmux/tmux (January 2027).
+    - Where the setting cannot be read, the sync asks for one workflow run
+      created more than 89 days ago, and if there is none, more than 31
+      (`/repos/{o}/{r}/actions/runs?created=<DAY&per_page=1`). GitHub
+      deletes what is older than the retention, so a run of that age
+      proves that younger history is still there. Of 26 popular public
+      repos, all had such a run.
+    - `repos.ci_kept_days` holds the age that was proved, 89 or 31; NULL:
+      nothing proved (a new repo, or one with no Actions). Then one day is
+      sure, as before. The schema refuses it next to a known setting.
+      `ci::Retention::days` is the one rule: the setting, else this, else
+      one day.
+    - It is a floor, not the setting. A stored time stands past it, as
+      with an unread setting (`CiTiming::kept`).
+    - It is asked with the setting, once a day per repo: 1 to 3 small
+      requests. The run's own time is compared, so a host that ignores the
+      filter proves nothing. A failed request changes nothing, and the
+      next sync asks again.
+    - The step makes each repo with no known setting due, so the next sync
+      asks at once.
 
 ## Tests the implementation must have
 

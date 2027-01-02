@@ -183,7 +183,7 @@ struct State {
     owns: Mutex<VecDeque<Result<crate::xray::compare::OwnChange>>>,
     own_calls: Mutex<Vec<(String, String)>>,
     /// Answers for `ci_retention` (NEX-75), and the repos it was asked for.
-    retention: Mutex<VecDeque<Result<Option<u32>>>>,
+    retention: Mutex<VecDeque<Result<crate::ci::Retention>>>,
     retention_calls: Mutex<Vec<String>>,
     /// Answers for `since_review`.
     since: Mutex<VecDeque<Result<crate::review::SinceReview>>>,
@@ -897,14 +897,14 @@ impl Provider for Fake {
         next.unwrap_or_else(|| Err(Error::Internal("no job log answer".into())))
     }
 
-    async fn ci_retention(&self, full_name: &str) -> Result<Option<u32>> {
+    async fn ci_retention(&self, full_name: &str, _now_ms: i64) -> Result<crate::ci::Retention> {
         self.0
             .retention_calls
             .lock()
             .unwrap()
             .push(full_name.into());
         let next = self.0.retention.lock().unwrap().pop_front();
-        next.unwrap_or(Ok(None))
+        next.unwrap_or_else(|| Ok(crate::ci::Retention::default()))
     }
 
     async fn since_review(
@@ -13706,6 +13706,44 @@ mod events {
         assert_eq!(older(), 2);
     }
 
+    /// How long a repo keeps CI history is read before the minutes of
+    /// history (rule 118): a rate limit in the older events comes after it.
+    #[tokio::test(start_paused = true)]
+    async fn the_retention_is_read_before_the_history() {
+        fresh_clock();
+        let dir = Dir::new("events-retention-first");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], MIN).await;
+        let state = Arc::new(State::default());
+        {
+            let mut queues = state.activity_of.lock().unwrap();
+            let queue = queues.entry(7).or_default();
+            queue.extend(half_days(7, 1, 11));
+            queue.push_back(Err(Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 60,
+            }));
+        }
+        let told = std::sync::atomic::AtomicUsize::new(0);
+        let got = crate::events::sync_world_with(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+            &|| {
+                let asked = state.retention_calls.lock().unwrap().len();
+                told.fetch_max(asked, std::sync::atomic::Ordering::Relaxed);
+            },
+            &|| None,
+        )
+        .await;
+        assert!(matches!(got, Err(Error::RateLimited { .. })), "{got:?}");
+        let due = cache.retention_due(vec![7], 1, 10).await.unwrap();
+        assert!(due.is_empty(), "{due:?}");
+        assert_eq!(told.into_inner(), 1, "the feeds on screen hear of it");
+    }
+
     /// NEX-162: a failed older page keeps every stored event and where
     /// the history stands; the failure is recorded. A rate limit stops
     /// the run, also the older read next to it (#1009).
@@ -17659,7 +17697,7 @@ mod landed {
         let (_dir, cache, state) = setup("retention-refused").await;
         let two_days = 2 * crate::ci::DAY_MS;
         cache
-            .record_retention(7, Some(30), clock() - two_days)
+            .record_retention(7, crate::ci::Retention::of(30), clock() - two_days)
             .await
             .unwrap();
         first_sync(&state);
@@ -18161,7 +18199,11 @@ mod landed {
         fresh_clock();
         let (_dir, cache, state) = setup("landed-retention").await;
         first_sync(&state);
-        state.retention.lock().unwrap().push_back(Ok(Some(30)));
+        state
+            .retention
+            .lock()
+            .unwrap()
+            .push_back(Ok(crate::ci::Retention::of(30)));
         crate::events::sync_world(
             &Fake(state.clone()),
             &cache,
