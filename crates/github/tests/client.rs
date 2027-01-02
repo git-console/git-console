@@ -958,7 +958,7 @@ mod search_type {
             let rows = vec![pr_node(1, json!({})), pr_node(2, json!({}))];
             page(2, rows, Some("C"))
         };
-        let mut by_old = server
+        let by_old = server
             .mock_async(|when, then| {
                 when.method("POST")
                     .body_includes(r#"named0: repository(owner: \"facebook\", name: \"rocksdb\")"#)
@@ -978,7 +978,7 @@ mod search_type {
                 then.status(200).json_body(page(2, vec![], None));
             })
             .await;
-        let mut by_new = server
+        let by_new = server
             .mock_async(|when, then| {
                 when.method("POST")
                     .body_includes(r#"named0: repository(owner: \"facebook\", name: \"rocksdb\")"#)
