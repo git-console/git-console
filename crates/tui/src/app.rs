@@ -3396,6 +3396,8 @@ impl App {
         // Last: the rows above keep their places.
         let account = self.account.clone().filter(|_| self.accounts > 1);
         wants.push((CopyWhat::AgentContext(account), "agent context"));
+        // Only where the page is a place in a diff.
+        wants.push((CopyWhat::Place, "this line"));
         // NEX-440: what the view builds to share, after every PR row.
         let domain = host.as_ref().map_or("github.com", |h| h.domain());
         if let Some((name, text)) = self.top().shared_text(domain) {

@@ -5076,7 +5076,14 @@ fn o_opens_the_pr_and_says_so() {
     let mut diff = diff_view::diff_open(IconSet::Unicode);
     let _ = commands_of(&mut diff);
     diff.press(KeyCode::Char('o'));
-    assert_eq!(browsed(&mut diff), [pr(true)]);
+    assert_eq!(
+        browsed(&mut diff),
+        [Page::InDiff {
+            page: Box::new(pr(true)),
+            path: "src/session.rs".into(),
+            line: Some(gic_core::web::DiffLine::New(82)),
+        }]
+    );
     diff.app.update(&Update::Browsing {
         url: format!("{url}/files"),
     });
@@ -12845,6 +12852,86 @@ mod diff_view {
             total: 3,
             diff: std::sync::Arc::new(commit_rows()),
         });
+    }
+
+    /// New line comments are written on GitHub (founder, 2026-09-25): `o`
+    /// opens the diff there at the place on screen, by the new side's
+    /// number, or the old side's for a removed line. A chosen thread goes
+    /// first. A file with no lines opens at the file, and one commit's diff
+    /// opens the commit: its numbers are not the PR's.
+    #[test]
+    fn o_opens_github_at_the_place_on_screen() {
+        use gic_core::web::{DiffLine, Page};
+        let files = Page::Pr {
+            repo: "org/api-gateway".into(),
+            number: 4812,
+            files: true,
+        };
+        let opens = |h: &mut Harness| {
+            let _ = commands_of(h);
+            h.press(KeyCode::Char('o'));
+            match browsed(h).pop() {
+                Some(Page::InDiff { page, path, line }) => (*page, path, line),
+                other => panic!("{other:?}"),
+            }
+        };
+        for (w, sides) in [(80, "unified"), (200, "split")] {
+            let mut h = with_commits();
+            let _ = h.screen(w, 8);
+            let at = |path: &str, line| (files.clone(), path.to_owned(), line);
+            let mut seen = Vec::new();
+            for _ in 0..40 {
+                let got = opens(&mut h);
+                if seen.last() != Some(&got) {
+                    seen.push(got);
+                }
+                h.press(KeyCode::Char('j'));
+                let _ = h.screen(w, 8);
+            }
+            assert_eq!(
+                seen[0],
+                at("src/session.rs", Some(DiffLine::New(82))),
+                "{sides}"
+            );
+            let removed = at("src/session.rs", Some(DiffLine::Old(84)));
+            // Split: the pair's new side.
+            assert_eq!(seen.contains(&removed), sides == "unified", "{seen:?}");
+            assert!(seen.contains(&at("src/session.rs", Some(DiffLine::New(84)))));
+            // The new path of a renamed file.
+            assert!(
+                seen.contains(&at("docs/SESSION.md", Some(DiffLine::New(1)))),
+                "{seen:?}"
+            );
+            assert!(seen.contains(&at("fixtures/big.json", None)), "{seen:?}");
+        }
+
+        let mut h = thread_open(IconSet::Unicode);
+        let screen = h.screen(120, 30);
+        let (_, path, line) = opens(&mut h);
+        assert_eq!(
+            (&*path, line),
+            ("src/session.rs", Some(DiffLine::New(84))),
+            "{screen}"
+        );
+
+        let mut h = with_commits();
+        let _ = h.screen(120, 30);
+        h.press(KeyCode::Char('C'));
+        commit_arrives(&mut h, 0);
+        h.press(KeyCode::Char('g'));
+        let _ = h.screen(120, 30);
+        let (page, _, line) = opens(&mut h);
+        let commit = Page::Commit {
+            repo: "org/api-gateway".into(),
+            oid: super::xray_view::oid('a'),
+        };
+        assert_eq!((page, line), (commit, Some(DiffLine::New(83))));
+
+        // The copy menu: the page's URL as before, and the place's.
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('y'));
+        let menu = h.screen(120, 30);
+        assert!(menu.contains("this line"), "{menu}");
     }
 
     /// `C` asks for the commits; the PR's diff stays until one comes. Then
@@ -37762,10 +37849,14 @@ mod xray_view {
             h.press(KeyCode::Char('o'));
             assert_eq!(
                 browsed(&mut h),
-                [gic_core::web::Page::Range {
-                    repo: "org/api-gateway".into(),
-                    from: oid('a'),
-                    to: oid('c'),
+                [gic_core::web::Page::InDiff {
+                    page: Box::new(gic_core::web::Page::Range {
+                        repo: "org/api-gateway".into(),
+                        from: oid('a'),
+                        to: oid('c'),
+                    }),
+                    path: "src/session.rs".into(),
+                    line: Some(gic_core::web::DiffLine::New(1)),
                 }]
             );
             // An answer for other versions, or for other files (NEX-149).

@@ -528,6 +528,7 @@ fn names(page: &Page, pr: &gic_core::cache::PrSummary) -> bool {
         | Page::PrCommits { repo, number } => {
             *repo == pr.pr_ref.full_name && *number == pr.pr_ref.number
         }
+        Page::InDiff { page, .. } => names(page, pr),
         Page::Commit { .. }
         | Page::Range { .. }
         | Page::Run { .. }
