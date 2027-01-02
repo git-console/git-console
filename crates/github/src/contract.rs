@@ -938,6 +938,30 @@ fn cases() -> Vec<Case> {
                 }),
             ),
         },
+        // The number of their checks by state: a failed status; and two
+        // cancelled jobs, a failed job and an unknown commit.
+        Case {
+            fixtures: &["landed_rollup_counts_bun.json"],
+            replay: Replay::Graphql(
+                crate::rollups::counts_query(1),
+                json!({
+                    "id": "MDEwOlJlcG9zaXRvcnkzNTc3Mjg5Njk=",
+                    "o0": "750f232afe545b1f63c1e5adbf76fb6b38717279",
+                }),
+            ),
+        },
+        Case {
+            fixtures: &["landed_rollup_counts_uv.json"],
+            replay: Replay::Graphql(
+                crate::rollups::counts_query(3),
+                json!({
+                    "id": "R_kgDOKbIFZQ",
+                    "o0": "b492c3c59a1a2fb403ea25774dd1bcf0c3df1715",
+                    "o1": "eecb251e6d665098df4f97824567f218ac347efa",
+                    "o2": "0000000000000000000000000000000000000001",
+                }),
+            ),
+        },
         Case {
             fixtures: &["landed_rollup_contexts_bun.json"],
             replay: Replay::Graphql(

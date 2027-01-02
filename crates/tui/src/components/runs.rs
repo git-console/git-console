@@ -585,7 +585,9 @@ impl RunsView {
             return out;
         };
         // NEX-333: what failed beyond these runs, as its row says.
-        if let Some(words) = super::landed::checks_words(&d.failed_checks) {
+        let words = super::landed::checks_words(&d.failed_checks)
+            .or_else(|| (d.names_not_read()).then(|| super::landed::NAMES_NOT_READ.to_owned()));
+        if let Some(words) = words {
             out.push(Line::from(vec![
                 Span::styled(" OTHER CHECKS ", t.faint),
                 Span::styled(format!("{} {words}", t.icons.bad), t.alert),

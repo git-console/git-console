@@ -10,10 +10,14 @@
 //! query. The contexts of 5 commits cost 1 point and 0.6 to 1.6 s; a uv
 //! commit has up to 143, so they come in pages. `contexts(first: 100)`
 //! on a history page of 100 commits failed with HTTP 504 after 11 s.
+//! `checkRunCountsByState` and `statusContextCountsByState` of 100 commits
+//! cost 1 point and 1 to 2 s (2027-01-02). They count older runs of a
+//! check too. Against the checks by name of 833 failed rollups, "failed
+//! and none cancelled" and "cancelled and none failed" were never wrong.
 //! REST needs 2 to 3 requests per commit, and its combined `/status`
 //! says "pending" with no status at all.
 
-use gic_core::landed::{RollupContext, RollupRead};
+use gic_core::landed::{CommitCounts, Counted, RollupContext, RollupRead};
 use gic_core::{Error, Result};
 use serde::Deserialize;
 
@@ -44,6 +48,24 @@ pub(crate) fn states_query(commits: usize) -> String {
         vars.push(format!("$o{i}: GitObjectID!"));
         fields.push_str(&format!(
             "c{i}: object(oid: $o{i}) {{ ... on Commit {{ statusCheckRollup {{ state }} }} }}\n"
+        ));
+    }
+    format!(
+        "query ({}) {{ node(id: $id) {{ ... on Repository {{\n{fields}}} }} }}",
+        vars.join(", ")
+    )
+}
+
+/// The query for the number of checks by state of `commits` commits: 1
+/// point and about 1 s for 100 commits, where the contexts of 5 cost that
+/// (home-assistant/core, 2027-01-02).
+pub(crate) fn counts_query(commits: usize) -> String {
+    let mut vars = vec!["$id: ID!".to_owned()];
+    let mut fields = String::new();
+    for i in 0..commits {
+        vars.push(format!("$o{i}: GitObjectID!"));
+        fields.push_str(&format!(
+            "c{i}: object(oid: $o{i}) {{ ... on Commit {{ statusCheckRollup {{ contexts(first: 1) {{ checkRunCountsByState {{ state count }} statusContextCountsByState {{ state count }} }} }} }} }}\n"
         ));
     }
     format!(
@@ -91,6 +113,31 @@ struct StateCommit {
 #[derive(Debug, Deserialize)]
 struct State {
     state: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CountsCommit {
+    status_check_rollup: Option<CountsRollup>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CountsRollup {
+    contexts: Counts,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Counts {
+    /// `null`: no check run.
+    check_run_counts_by_state: Option<Vec<StateCount>>,
+    status_context_counts_by_state: Option<Vec<StateCount>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StateCount {
+    state: String,
+    count: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -262,6 +309,59 @@ pub async fn states(
                 continue;
             };
             out.push(RollupRead::found(oid.clone(), rollup.map(|r| r.state)));
+        }
+    }
+    Ok(out)
+}
+
+/// What the counts of each commit's checks say of its failed rollup (rule
+/// 120). A commit with no answer or no rollup is left out. A batch that
+/// fails after others were read ends the read with what was read.
+pub async fn counts(client: &Client, repo_node_id: &str, oids: &[String]) -> Result<CommitCounts> {
+    let mut out = Vec::new();
+    for chunk in oids.chunks(STATES_PER_QUERY) {
+        let answer = client
+            .graphql::<NodeData<serde_json::Map<String, serde_json::Value>>>(
+                &counts_query(chunk.len()),
+                values(repo_node_id, chunk)?,
+            )
+            .await;
+        let repo = match answer {
+            Ok(a) => a.data.node.ok_or_else(gone)?,
+            Err(e) if !e.stops_all() && !out.is_empty() => return Ok(out),
+            Err(e) => return Err(e),
+        };
+        for (i, oid) in chunk.iter().enumerate() {
+            let Some(v) = repo.get(&format!("c{i}")).filter(|v| !v.is_null()) else {
+                continue;
+            };
+            let c: CountsCommit =
+                serde_json::from_value(v.clone()).map_err(|_| bad(client, "check counts"))?;
+            let Some(rollup) = c.status_check_rollup else {
+                continue;
+            };
+            // The states that `landed::failing_checks` counts.
+            let (mut failed, mut cancelled) = (0, 0);
+            for s in rollup.contexts.check_run_counts_by_state.iter().flatten() {
+                match s.state.as_str() {
+                    "FAILURE" | "TIMED_OUT" | "STARTUP_FAILURE" | "ACTION_REQUIRED" => {
+                        failed += s.count;
+                    }
+                    "CANCELLED" => cancelled += s.count,
+                    _ => {}
+                }
+            }
+            for s in rollup
+                .contexts
+                .status_context_counts_by_state
+                .iter()
+                .flatten()
+            {
+                if matches!(s.state.as_str(), "FAILURE" | "ERROR") {
+                    failed += s.count;
+                }
+            }
+            out.push((oid.clone(), Counted::of(failed, cancelled)));
         }
     }
     Ok(out)

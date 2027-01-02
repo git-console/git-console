@@ -17020,6 +17020,17 @@ mod runs_view {
             screen.contains("No workflow ran on this commit."),
             "{screen}"
         );
+        // Rule 120: a check failed by GitHub's counts, and its name is not
+        // read: never a commit that fails for no reason.
+        let h = with(landing(
+            vec![run(1, "source-lints", Some("success"), 2 * MIN)],
+            Ci::Fail,
+        ));
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("OTHER CHECKS ✗ failed check not read yet"),
+            "{screen}"
+        );
     }
 
     fn job(id: u64, name: &str, conclusion: &str) -> JobInfo {
@@ -20678,12 +20689,25 @@ mod landed_view {
             insta::assert_snapshot!(h.screen(200, 50));
         }
         let mut h = opened(IconSet::Unicode).no_preview();
-        h.app.update(&Update::Landed(Box::new(f)));
+        h.app.update(&Update::Landed(Box::new(f.clone())));
         let screen = h.screen(200, 50);
         assert!(
             screen.contains("CodSpeed: 1 failed, buildkite/bun: 2 failed"),
             "{screen}"
         );
+        // Rule 120: counted as failed, its name not read yet, in the
+        // footer and in the pane.
+        f.rows[0].failed_checks = vec![];
+        for pane in [false, true] {
+            let h = opened(IconSet::Unicode);
+            let mut h = if pane { h } else { h.no_preview() };
+            h.app.update(&Update::Landed(Box::new(f.clone())));
+            let screen = h.screen(200, 50);
+            assert!(
+                screen.contains(" · failed check not read"),
+                "{pane}: {screen}"
+            );
+        }
     }
 
     /// NEX-335: a commit inside a push says that its CI ran on the push's
@@ -21267,7 +21291,7 @@ mod landed_view {
         f.rows[1] = tip.clone();
         f.facts.as_mut().unwrap().main.red[0].tip = tip;
         let mut h = opened(IconSet::Unicode);
-        h.app.update(&Update::Landed(Box::new(f)));
+        h.app.update(&Update::Landed(Box::new(f.clone())));
         let screen = h.screen(160, 35);
         let line = screen
             .lines()
@@ -21279,6 +21303,16 @@ mod landed_view {
             "{line}"
         );
         assert_eq!(line.matches("buildkite/bun").count(), 1, "{line}");
+        // Rule 120: counted as failed, its name not read yet.
+        let red = &mut f.facts.as_mut().unwrap().main.red[0];
+        (red.tip.red, red.tip.failed_checks) = (vec![], vec![]);
+        red.red_since = gic_core::ci::RedSince::Unknown;
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(160, 35);
+        assert!(
+            screen.contains("main red in org/api-gateway · failed check not read yet"),
+            "{screen}"
+        );
     }
 
     /// NEX-262: the red branch line shows only while a branch is red;

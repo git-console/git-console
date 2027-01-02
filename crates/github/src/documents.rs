@@ -224,6 +224,7 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
             crate::rollups::contexts_query(2),
         ),
         (All, "landed_rollup_page", crate::rollups::page_query()),
+        (All, "landed_rollup_counts", crate::rollups::counts_query(2)),
         (All, "base_tip", crate::rollups::tip_query()),
         (All, "write_context", crate::write::CONTEXT.into()),
         (
@@ -401,6 +402,11 @@ mod tests {
             "landed_rollup_contexts",
         ),
         ("rollups.rs", "&page_query()", "landed_rollup_page"),
+        (
+            "rollups.rs",
+            "&counts_query(chunk.len())",
+            "landed_rollup_counts",
+        ),
         ("rollups.rs", "&tip_query()", "base_tip"),
         ("landed.rs", "RELEASES", "landed_releases"),
         ("landed.rs", "TAGS", "landed_tags"),

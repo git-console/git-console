@@ -4662,6 +4662,53 @@ mod landed {
         }
     }
 
+    /// Rule 120: GitHub counts the checks of a failed rollup by state. uv
+    /// b492c3c had two cancelled jobs and no failure, eecb251 one failed
+    /// job, and bun 750f232 a failed Buildkite status: what their names
+    /// say too (`rollups_come_from_real_answers`). A commit GitHub does
+    /// not have has no count.
+    #[tokio::test]
+    async fn check_counts_come_from_real_answers() {
+        use gic_core::landed::Counted;
+        let (server, gh) = setup().await;
+        let cancelled = "b492c3c59a1a2fb403ea25774dd1bcf0c3df1715".to_owned();
+        let failed = "eecb251e6d665098df4f97824567f218ac347efa".to_owned();
+        let unknown = "0000000000000000000000000000000000000001".to_owned();
+        let status = "750f232afe545b1f63c1e5adbf76fb6b38717279".to_owned();
+        for (first, body) in [
+            (
+                &cancelled,
+                include_str!("fixtures/landed_rollup_counts_uv.json"),
+            ),
+            (
+                &status,
+                include_str!("fixtures/landed_rollup_counts_bun.json"),
+            ),
+        ] {
+            let body: Value = serde_json::from_str(body).unwrap();
+            server
+                .mock_async(|when, then| {
+                    when.method("POST")
+                        .body_includes("checkRunCountsByState")
+                        .json_body_includes(json!({ "variables": { "o0": first } }).to_string());
+                    then.status(200).json_body(body);
+                })
+                .await;
+        }
+        assert_eq!(
+            gh.rollup_counts("R_uv", &[cancelled.clone(), failed.clone(), unknown])
+                .await
+                .unwrap(),
+            [(cancelled, Counted::Cancelled), (failed, Counted::Failed)]
+        );
+        assert_eq!(
+            gh.rollup_counts("R_bun", std::slice::from_ref(&status))
+                .await
+                .unwrap(),
+            [(status, Counted::Failed)]
+        );
+    }
+
     /// Review of #497: a commit whose next page of contexts fails is left
     /// out, never stored with part of its list; its names are asked
     /// again in a later sync.

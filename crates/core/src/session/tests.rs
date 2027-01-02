@@ -85,6 +85,10 @@ struct State {
     /// for; with none queued, no context.
     rollup_contexts: Mutex<VecDeque<Result<crate::landed::CommitContexts>>>,
     contexts_asked: Mutex<Vec<Vec<String>>>,
+    /// `rollup_counts` answers (rule 120), and the commits each asked for;
+    /// with none queued, no commit has a count.
+    rollup_counts: Mutex<VecDeque<Result<crate::landed::CommitCounts>>>,
+    counts_asked: Mutex<Vec<Vec<String>>>,
     /// `branch_tip` answers (NEX-386), and the branches asked.
     branch_tips: Mutex<VecDeque<Result<Option<crate::origin::BranchTip>>>>,
     tips_asked: Mutex<Vec<String>>,
@@ -810,6 +814,16 @@ impl Provider for Fake {
         self.0.contexts_asked.lock().unwrap().push(oids.to_vec());
         let next = self.0.rollup_contexts.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Ok(oids.iter().map(|o| (o.clone(), Vec::new())).collect()))
+    }
+
+    async fn rollup_counts(
+        &self,
+        _repo_node_id: &str,
+        oids: &[String],
+    ) -> Result<crate::landed::CommitCounts> {
+        self.0.counts_asked.lock().unwrap().push(oids.to_vec());
+        let next = self.0.rollup_counts.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Ok(Vec::new()))
     }
 
     async fn branch_tip(
@@ -16234,6 +16248,73 @@ mod landed {
             [vec![o('b'), o('c')], vec![o('b'), o('c')]]
         );
         assert_eq!(state.rollups_asked.lock().unwrap().len(), 4, "one per sync");
+    }
+
+    /// Rule 120: the names of a failed rollup's checks are read for a few
+    /// landings in a sync; GitHub's counts tell the others apart at once.
+    /// A count read that fails leaves the landing not known and due, and
+    /// the sync ends well. Under a tenth of the budget the names wait and
+    /// the counts do not.
+    #[tokio::test(start_paused = true)]
+    async fn the_landed_sync_counts_the_checks_it_does_not_name() {
+        use crate::landed::{Counted, RollupContext, RollupRead};
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-counts").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first_sync(&state);
+        let red = |c: char| RollupRead {
+            oid: o(c),
+            state: Some("FAILURE".into()),
+            found: true,
+        };
+        (state.landed_rollups.lock().unwrap()).push_back(Ok(vec![red('b'), red('c')]));
+        // GitHub names the checks of `c` alone.
+        state.rollup_contexts.lock().unwrap().push_back(Ok(vec![(
+            o('c'),
+            vec![RollupContext::Status {
+                context: "buildkite/bun".into(),
+                state: "FAILURE".into(),
+            }],
+        )]));
+        (state.rollup_counts.lock().unwrap()).push_back(Err(Error::Host {
+            host: "github.com".into(),
+            message: "HTTP 502".into(),
+        }));
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        let ci = |feed: &crate::landed::Feed, c: char| {
+            let row = feed.rows.iter().find(|r| r.oid == o(c)).unwrap();
+            (row.ci, row.failed_checks.len())
+        };
+        let first = landed_after_sync(&mut s).await;
+        assert_eq!((ci(&first, 'b'), first.failing), ((Ci::Unknown, 0), 0));
+        tokio::time::advance(Duration::from_secs(5 * 60)).await;
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        state
+            .runs
+            .lock()
+            .unwrap()
+            .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        (state.landed_rollups.lock().unwrap()).push_back(Ok(vec![]));
+        (state.rollup_counts.lock().unwrap()).push_back(Ok(vec![(o('b'), Counted::Failed)]));
+        *state.budget.lock().unwrap() = Some(crate::provider::Budget {
+            remaining: 499,
+            limit: 5_000,
+            reset_ms: clock() + 1_800_000,
+        });
+        let again = landed_after_sync(&mut s).await;
+        assert_eq!(ci(&again, 'b'), (Ci::Fail, 0));
+        assert_eq!(
+            *state.counts_asked.lock().unwrap(),
+            [vec![o('b')], vec![o('b')]],
+            "never for the commit whose checks are named"
+        );
+        assert_eq!(state.contexts_asked.lock().unwrap().len(), 1);
     }
 
     /// #905: CodSpeed failed `b`'s rollup, and `c`'s rollup passed. The

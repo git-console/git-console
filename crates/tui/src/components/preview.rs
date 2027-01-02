@@ -1312,7 +1312,9 @@ impl Preview {
                 cols,
             ));
         }
-        if let Some(words) = super::landed::checks_words(&runs.failed_checks) {
+        let words = super::landed::checks_words(&runs.failed_checks)
+            .or_else(|| (runs.names_not_read()).then(|| super::landed::NAMES_NOT_READ.to_owned()));
+        if let Some(words) = words {
             out.extend(fact(
                 "Checks",
                 vec![Span::styled(format!("{} {words}", t.icons.bad), t.alert)],

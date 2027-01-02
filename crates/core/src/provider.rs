@@ -884,6 +884,14 @@ pub trait Provider {
         oids: &[String],
     ) -> impl Future<Output = Result<crate::landed::CommitContexts>> + Send;
 
+    /// What the host's counts of each commit's checks say of its failed
+    /// rollup (rule 120). A commit it does not find is left out.
+    fn rollup_counts(
+        &self,
+        repo_node_id: &str,
+        oids: &[String],
+    ) -> impl Future<Output = Result<crate::landed::CommitCounts>> + Send;
+
     /// The tip of a repo's branch now, by the repo's node ID (NEX-386):
     /// its first parents (at most `origin::LOOK_BACK - 1`) and its
     /// rollup's contexts. `None`: the repo has no such branch.
@@ -1603,6 +1611,14 @@ impl<P: Provider> Provider for Guarded<P> {
         oids: &[String],
     ) -> impl Future<Output = Result<crate::landed::CommitContexts>> + Send {
         self.inner.rollup_contexts(repo_node_id, oids)
+    }
+
+    fn rollup_counts(
+        &self,
+        repo_node_id: &str,
+        oids: &[String],
+    ) -> impl Future<Output = Result<crate::landed::CommitCounts>> + Send {
+        self.inner.rollup_counts(repo_node_id, oids)
     }
 
     fn branch_tip(
