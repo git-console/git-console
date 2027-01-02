@@ -135,6 +135,11 @@ pub async fn list(
 ) -> Result<String> {
     let tab = ir::list_tab(args, &src.issue_tabs)?;
     let view = src.cache.issue_tab(tab.key.clone(), ir::LIST_MAX).await?;
+    let synced = view.sync.as_ref().and_then(|s| s.last_synced_at_ms);
+    if view.issues.is_empty() && synced.is_none() {
+        let what = format!("the issue tab {}", gic_core::text::clean(&tab.title));
+        return Err(crate::feeds::never_read(&what, view.sync.as_ref()));
+    }
     let host = src.cache.account().host.clone();
     let vis = src.cache.visibility().await?;
     let records = ir::issue_list_records(
@@ -248,6 +253,16 @@ pub async fn triage(
         (&host, &vis),
         &src.triage,
     );
+    // With `--repo`, `meta.repo_status` says what is known; after a try that
+    // failed, `meta.error` and each repo's state do.
+    let meta = &records[0];
+    if records.len() == 2
+        && args.repo.is_none()
+        && meta["synced_at_ms"].is_null()
+        && meta["error"].is_null()
+    {
+        return Err(crate::feeds::never_read("the triage queue", None));
+    }
     if out != OutputMode::Human {
         return Ok(records_out(&records, out == OutputMode::Ndjson));
     }

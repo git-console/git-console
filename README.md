@@ -93,9 +93,13 @@ gh attestation verify <archive> --repo git-console/git-console \
 ```
 
 `gh release verify-asset <tag> <file> --repo git-console/git-console`
-checks any file of a release, the installers too. The shell installer and
-Homebrew check the archive's checksum themselves, and mise checks the
-provenance too; the PowerShell installer does neither, and relies on HTTPS.
+checks any file of a release, the installers too. Homebrew and mise
+check the archive's checksum, and mise its provenance too. The shell
+installer checks it where `sha256sum` is installed, and says so when it
+cannot. The PowerShell installer does not: it relies on HTTPS.
+
+**mise** waits 24 hours before it takes a new release. For one that is
+younger, add its version: `mise use -g github:git-console/git-console@0.1.1`.
 
 **What the shell installer changes.** It puts `gic` in `~/.cargo/bin`, also
 without Rust, and adds that folder to your PATH in `.profile`, `.bashrc`,
@@ -122,7 +126,7 @@ The keys to start with:
 | Key | Does |
 |---|---|
 | `:` | the command bar and palette, with completion: `:next`, `:landed`, `:ci`, `:search`, `:activity`, `:theme` |
-| `/` | filter the list (`author:lena ci:fail fix`) |
+| `/` | filter the list (`author:max ci:fail fix`) |
 | `⏎` `esc` | open, back |
 | `d` `C` | the diff, the checks |
 | `T` | on a PR, the x-ray: each version of the PR and where each thread was written |
@@ -144,8 +148,8 @@ the PR and where each thread was written.
 ## Review in the terminal
 
 The diff shows word changes and syntax colour, and each review thread
-under its line. `n` and `N` go to the open threads. From 160 columns the
-diff is side by side. You can approve, comment, reply, resolve, merge
+under its line. `n` and `N` go to the open threads. `s` shows the diff
+side by side, and a wide screen starts that way. You can approve, comment, reply, resolve, merge
 and re-run. Git Console shows each write and sends it only after you confirm.
 A new comment on a line you write on GitHub: `o` opens the PR's files there.
 
@@ -157,7 +161,7 @@ Your own PRs are followed by themselves. `*` follows another change, or
 mutes one of yours. `F` opens Following, tab 3 of `:next`: each followed
 change is off track, on the way or arrived. Four cells show where it is
 on its path: the PR (its review and CI), merge, CI on main and release.
-The PR view shows the same path in one line. While you are away, Git Console
+The PR view shows the same path in one line. While `gic` runs in a terminal you are not looking at, it
 tells you when main is red since your change landed, and when a change
 left the merge queue, was reverted or was released. `gic shipped --json`
 counts the PRs you opened in a window: merged, released, reverted, closed
@@ -180,15 +184,15 @@ shows everything that is red in your work.
 
 ## Ask from your agent
 
-The CLI takes the same commands as the TUI's `:` bar. It prints JSON
+The CLI shares most commands with the TUI's `:` bar. It prints JSON
 when piped, with stable IDs, and `gic schema` prints the JSON Schema of every
 record. `gic mcp` serves the agent commands to coding agents as MCP
 tools, read-only unless you allow writes. Text from GitHub (titles,
 comments, logs) is tagged untrusted.
 
-Most commands read the local cache and spend no API calls: open `gic`
-once, or run `gic sync`, first. `ci failures`, `watch pr`, `watch mine`
-and the writes read GitHub.
+Most commands read the local cache and spend no API calls. Open `gic`
+once to fill it, or run `gic sync`, and `gic next --sync` for the queue.
+`ci failures`, `watch pr`, `watch mine` and the writes read GitHub.
 
 ```sh
 # What waits on me, and why (needs jq)
@@ -217,7 +221,7 @@ Agent commands include `next`, `agent-context`, `activity`, `landed`,
 `ci failures`; `gic --help` lists them all. `gic watch pr` prints a
 line each time a PR's checks or reviews change, and stops at the state
 you ask for, so an agent waits on one command. `gic watch mine` prints
-what happens to every change you follow, for 8 hours at most. See
+what happens to every change you follow, for 8 hours by default. See
 [docs/specs/cli.md](docs/specs/cli.md).
 
 ## Good to know
@@ -237,9 +241,9 @@ what happens to every change you follow, for 8 hours at most. See
 - **Data.** The config is in `~/.config/gic`, the cache in
   `~/.cache/gic`, and logs in `~/.local/state/gic`. `gic --help` names
   the variables that move them.
-- **Uninstall.** Run `gic skill uninstall` if you installed the skill,
-  and `claude mcp remove gic` if you added the MCP server. Remove the
-  binary as you installed it (`cargo uninstall git-console`; an installer puts
+- **Uninstall.** Undo what you set up for your agent:
+  `claude plugin uninstall git-console@git-console`,
+  `gic skill uninstall`, `claude mcp remove gic`. Remove the binary as you installed it (`cargo uninstall git-console`; an installer puts
   `gic` and `git-console` in `~/.cargo/bin`), then delete the three folders above and
   the installer's receipt in `~/.config/git-console` (Windows: `%APPDATA%\gic`,
   `%LOCALAPPDATA%\gic` and `%LOCALAPPDATA%\git-console`). Details:
