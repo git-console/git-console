@@ -404,10 +404,9 @@ struct RepoTerm<'a> {
 fn repo_terms(query: &str) -> Vec<RepoTerm<'_>> {
     let mut terms = Vec::new();
     let (mut quoted, mut before, mut word) = (false, ' ', 0);
-    let mut last = "";
     for (i, c) in query.char_indices() {
         if !quoted && (before.is_whitespace() || before == '(') && !c.is_whitespace() {
-            last = query[word..i].trim();
+            let last = query[word..i].trim();
             word = i;
             let term = query[i..].strip_prefix('-');
             let rest = term.unwrap_or(&query[i..]);
