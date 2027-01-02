@@ -40,13 +40,14 @@ does not go to `main`: the notes then stay under `Unreleased` for the release.
 GitHub retires its runners. `[dist.github-custom-runners]` names ours: one
 target without a runner stops the whole release.
 
-Sometimes GitHub has no free machine for a build, most often for
-`aarch64-apple-darwin` ("The job was not acquired by Runner"). Nothing is
-published before every build passes, so start only that build again:
-`gh run rerun <run> --failed`. The tag stays.
+Both Mac builds run on an Intel machine and take about 30 minutes. GitHub is
+short of Apple silicon machines since December 2026
+([actions/runner-images#15291](https://github.com/actions/runner-images/issues/15291)).
 
-The Intel Mac build is the slowest: about 30 minutes. The whole release waits
-for it.
+Sometimes GitHub has no free machine for a job ("The job was not acquired by
+Runner"). Nothing is published before every build passes, so start only that
+job again: `gh run rerun <run> --failed`. The tag stays. The release test has
+one Apple silicon job, which can wait or end this way too.
 
 Releases are immutable: you cannot change a published one. To fix a bad
 release, publish the next patch version.
