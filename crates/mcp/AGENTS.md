@@ -70,6 +70,9 @@ actionable.
 - `filter` of `activity` and `landed` (NEX-414) took 200 bytes each:
   25,879 and 28,032 bytes of the 26,624 and 28,672 the caps allow. The
   next tool or argument needs a measured raise or a cut.
+- `path`, `line` and `side` of the write tools (comments on lines of the
+  diff) raised the caps to 27,136 and 29,696 bytes: 26,776 and 29,217
+  with them.
 - `--trusted-only` is one filter over the printed JSON
   (`gic_core::trusted::leave_out`), so no tool can forget it. It fails
   closed: a row with no tie, or with a word GitHub adds later, loses its

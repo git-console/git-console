@@ -1,5 +1,5 @@
 //! The host's web page of a PR, a commit or a push, and a browser to open
-//! it (NEX-70). Line comments, merge and CI logs are better in the browser.
+//! it (NEX-70).
 //!
 //! A URL is built only from checked parts: the host, `owner/name`, a
 //! number, object IDs. Never from host text, with one exception: a file's

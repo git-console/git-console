@@ -7,6 +7,7 @@
 use gic_core::review::{
     MergeContext, MergeHow, MergeMethod, PendingReview, Reviewer, Write, WriteContext, WriteKind,
 };
+use gic_core::web::DiffLine;
 use gic_core::{Error, Result};
 use gic_proto::{Host, PrState};
 use serde::Deserialize;
@@ -256,6 +257,12 @@ pub fn to_context(host: &Host, stacks: bool, data: ContextData) -> Result<WriteC
     })
 }
 
+/// A review for exactly the commit the user saw: a verdict, or one
+/// comment on the diff.
+const REVIEW: &str = "mutation ($id: ID!, $event: PullRequestReviewEvent!, $body: String, $commit: GitObjectID, $threads: [DraftPullRequestReviewThread]) {
+  addPullRequestReview(input: {pullRequestId: $id, event: $event, body: $body, commitOID: $commit, threads: $threads}) { pullRequestReview { id } }
+}";
+
 /// The mutation for `w`, its variables, and the field that must not be
 /// `null` in the answer.
 pub fn mutation(w: &Write) -> Result<(&'static str, serde_json::Value, &'static str)> {
@@ -289,13 +296,54 @@ pub fn mutation(w: &Write) -> Result<(&'static str, serde_json::Value, &'static 
             ),
             // For exactly the commit the user saw.
             None => (
-                "mutation ($id: ID!, $event: PullRequestReviewEvent!, $body: String, $commit: GitObjectID) {
-                  addPullRequestReview(input: {pullRequestId: $id, event: $event, body: $body, commitOID: $commit}) { pullRequestReview { id } }
-                }",
+                REVIEW,
                 json!({ "id": pr, "event": event, "body": w.body, "commit": w.context.head_oid }),
                 "addPullRequestReview",
             ),
         },
+        (WriteKind::LineComment, _) => {
+            let place = w
+                .target
+                .place
+                .as_ref()
+                .ok_or_else(|| Error::Internal("a comment on the diff without a line".into()))?;
+            let end = |l: DiffLine| match l {
+                DiffLine::Old(n) => (n, "LEFT"),
+                DiffLine::New(n) => (n, "RIGHT"),
+            };
+            let (line, side) = end(place.line);
+            let start = place.start.map(end);
+            let mut thread = json!({
+                "path": place.path, "line": line, "side": side, "body": body()?,
+            });
+            if let Some((line, side)) = start {
+                thread["startLine"] = json!(line);
+                thread["startSide"] = json!(side);
+            }
+            match &w.context.pending {
+                // GitHub takes one pending review per user and PR: the
+                // thread joins it.
+                Some(p) => {
+                    thread["review"] = json!(p.id);
+                    (
+                        "mutation ($review: ID!, $path: String!, $body: String!, $line: Int!, $side: DiffSide!, $startLine: Int, $startSide: DiffSide) {
+                          addPullRequestReviewThread(input: {pullRequestReviewId: $review, path: $path, body: $body, line: $line, side: $side, startLine: $startLine, startSide: $startSide}) { thread { id } }
+                        }",
+                        thread,
+                        "addPullRequestReviewThread",
+                    )
+                }
+                // One request: the comment goes out whole, or not at all.
+                None => (
+                    REVIEW,
+                    json!({
+                        "id": pr, "event": "COMMENT", "commit": w.context.head_oid,
+                        "threads": [thread],
+                    }),
+                    "addPullRequestReview",
+                ),
+            }
+        }
         (WriteKind::Comment, _) => (
             "mutation ($id: ID!, $body: String!) {
               addComment(input: {subjectId: $id, body: $body}) { commentEdge { node { id } } }
@@ -389,9 +437,15 @@ pub fn mutation(w: &Write) -> Result<(&'static str, serde_json::Value, &'static 
     })
 }
 
-/// A mutation answer: the field must hold a result.
+/// A mutation answer: the field must hold a result. A payload whose every
+/// field is `null` is none: GitHub answers `{"thread": null}`, with no
+/// error, for a comment on a line outside the diff (live, 2027-01-02).
 pub fn check_answer(host: &Host, data: &serde_json::Value, field: &str) -> Result<()> {
-    if data.get(field).is_some_and(|v| !v.is_null()) {
+    let made = |v: &serde_json::Value| match v.as_object() {
+        Some(payload) => payload.values().any(|v| !v.is_null()),
+        None => !v.is_null(),
+    };
+    if data.get(field).is_some_and(made) {
         Ok(())
     } else {
         Err(Error::Host {

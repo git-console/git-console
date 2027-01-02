@@ -3314,7 +3314,10 @@ async fn context_text<P: Provider + Send + Sync>(
 /// PR's files change although its head does not. An unknown base checks
 /// the head only. A diff stored before NEX-72 names no blobs: it is fetched
 /// again once, for syntax colour.
-fn diff_current(details: Option<&crate::cache::PrDetailsView>, diff: &crate::diff::PrDiff) -> bool {
+pub(crate) fn diff_current(
+    details: Option<&crate::cache::PrDetailsView>,
+    diff: &crate::diff::PrDiff,
+) -> bool {
     let head = details.and_then(|d| d.head_sha.as_deref());
     let base = details.and_then(|d| d.base_ref.as_ref());
     head == Some(diff.head_oid.as_str())

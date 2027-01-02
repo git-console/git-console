@@ -156,8 +156,8 @@ The diff shows word changes and syntax colour, and each review thread
 under its line. `n` and `N` go to the open threads. `s` shows the diff
 side by side, and a wide screen starts that way. You can approve, comment, reply, resolve, merge
 and re-run. Git Console shows each write and sends it only after you confirm.
-A new comment on a line you write on GitHub: `o` in the diff opens that line
-there.
+To comment on lines, press `J` in the diff: it puts a cursor on a line, `j` and
+`k` move it, `J` and `K` choose more lines, and `c` writes the comment.
 
 <img alt="A PR's diff with threads under their lines, then the approve dialog that shows what will be sent" src="docs/demo/media/review-dark.gif" width="900">
 

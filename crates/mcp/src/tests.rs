@@ -29,8 +29,10 @@ use super::*;
 /// before, 24,314 with them. NEX-424 raised it to 26 KB for
 /// `triage_queue` (1,193 bytes, trimmed as `issues` is to `repo`,
 /// `limit` and `sync`): 25,507 bytes with it; its shorter description
-/// (review of #610) took 25 bytes off.
-const TOOLS_LIST_MAX_BYTES: usize = 26 * 1024;
+/// (review of #610) took 25 bytes off. Comments on lines of the diff
+/// raised it by half a KB: `path`, `line` and `side` of `pr_write_plan`
+/// take about 360 bytes.
+const TOOLS_LIST_MAX_BYTES: usize = 26 * 1024 + 512;
 /// The gate of the `--allow-writes` form: the same list and
 /// `pr_write_send` (1,686 bytes; 13,004 in all on 2026-10-07). Only a
 /// user who turns writes on pays for the extra tool. NEX-230 raised it
@@ -45,7 +47,7 @@ const TOOLS_LIST_MAX_BYTES: usize = 26 * 1024;
 /// write tools (`pr_write_send` 2,152 bytes): 26,467 bytes. NEX-424
 /// raised it to 28 KB for `triage_queue`, as the default form: 27,660
 /// bytes with it, 25 fewer after its shorter description.
-const TOOLS_LIST_WRITES_MAX_BYTES: usize = 28 * 1024;
+const TOOLS_LIST_WRITES_MAX_BYTES: usize = 29 * 1024;
 
 /// Run a future that is ready at once (the fake runners below).
 fn now<F: Future>(f: F) -> F::Output {
@@ -708,6 +710,8 @@ fn no_argument_makes_a_tool_send() {
                 a[*param] = match *param {
                     "pr" | "issue" => "o/r#1".into(),
                     "reason" => "completed".into(),
+                    "line" => "40-42".into(),
+                    "side" => "old".into(),
                     "add" | "remove" => json!(["x"]),
                     _ => "x".into(),
                 };

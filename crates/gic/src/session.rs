@@ -224,6 +224,7 @@ pub async fn source(
                     thread: call.thread.clone(),
                     login: call.login.clone(),
                     body,
+                    place: call.place.clone(),
                 };
                 write = Some(
                     gic_core::writes::run(

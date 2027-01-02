@@ -1,6 +1,11 @@
 //! A PR's diff (NEX-29): every file in one scroll, a header per file, and
-//! Tab to the files pane to jump to a file. New line comments belong in
-//! the browser (founder, 2026-09-25).
+//! Tab to the files pane to jump to a file.
+//!
+//! A line cursor (founder, 2027-01-02; until then new line comments
+//! belonged in the browser): `J` and `K` put it on a line, `j` and `k`
+//! then move it, `J` and `K` choose more lines, as Shift and an arrow do
+//! in an editor, and `c` comments on them. Esc ends it. While it is on,
+//! `p`, `o`, `a` and Enter act from its line.
 //!
 //! Core builds the rows off the UI loop (NEX-109); the view swaps them in,
 //! and a frame draws only the visible rows.
@@ -96,6 +101,8 @@ use crate::event::AppEvent;
 use crate::format::ago;
 use crate::keys::{self, Entry, Group, HELP_ONLY, Key};
 use crate::subject::Subject;
+
+mod lines;
 
 const KEYS: &[Entry] = &[
     Entry {
@@ -284,7 +291,7 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::char('c')],
         hint: "c",
-        label: "comment",
+        label: "comment on the pull request",
         priority: 6,
         group: Group::Act,
         short: "comment",
@@ -426,7 +433,42 @@ const KEYS: &[Entry] = &[
         group: Group::Act,
         short: "why this",
     },
+    // Founder, 2027-01-02.
+    Entry {
+        keys: &[Key::char('J'), Key::char('K')],
+        hint: "J/K",
+        label: "choose lines, to comment on them",
+        priority: 2,
+        group: Group::Navigate,
+        short: "pick lines",
+    },
 ];
+
+/// The keys while the line cursor is on: the same, and what they do then.
+const LINE_KEYS: &[Entry] = &line_keys(false);
+/// The same where the lines show side by side: `h` and `l` go to the
+/// other side.
+const SPLIT_LINE_KEYS: &[Entry] = &line_keys(true);
+
+const fn line_keys(split: bool) -> [Entry; KEYS.len()] {
+    let mut out: [Entry; KEYS.len()] = keys::table(KEYS);
+    out[SCROLL].label = "move the line cursor";
+    out[SCROLL].short = "move";
+    out[LINES].label = "choose more or fewer lines";
+    out[LINES].short = "more lines";
+    out[LINES].priority = 1;
+    out[COMMENT].label = "comment on the chosen lines";
+    out[COMMENT].priority = 1;
+    out[CLEAR].label = "leave the lines";
+    out[CLEAR].short = "leave";
+    if split {
+        out[SIDEWAYS].hint = "h/l";
+        out[SIDEWAYS].label = "the old or the new side";
+        out[SIDEWAYS].short = "side";
+        out[SIDEWAYS].priority = 2;
+    }
+    out
+}
 
 /// The keys while the files pane has them (NEX-298, mockup diff v3 D5).
 const PANE_KEYS: &[Entry] = &[
@@ -589,6 +631,11 @@ const MARK: usize = 33;
 const ALL_TEXT: usize = 34;
 const OLD_SPACE: usize = 35;
 const WHY: usize = 36;
+const LINES: usize = 37;
+
+/// Lines kept between the line cursor and the screen's edge, where there
+/// are more.
+const CURSOR_MARGIN: usize = 3;
 
 /// The `a` menu's title: its keys (NEX-231).
 const MENU_TITLE: &str = "thread";
@@ -779,6 +826,18 @@ struct Since {
     /// The PR diff's hunks: a save while the range shows keeps the PR's
     /// seen marks.
     pr_hunks: Vec<HunkId>,
+}
+
+/// The line cursor and the lines chosen with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Picked {
+    /// The line the cursor is on. In a pair of the split view it says the
+    /// side too: each side has its own row.
+    at: line_card::At,
+    /// The other end of a range.
+    from: Option<line_card::At>,
+    /// The side to stay on where the lines show side by side.
+    old: bool,
 }
 
 /// How the diff lays out its lines (NEX-177): `s` cycles.
@@ -1365,6 +1424,8 @@ pub struct DiffView {
     card_left: bool,
     /// The view is back with a card whose read can have stopped.
     card_asks: bool,
+    /// The line cursor, while it is on.
+    picked: Cell<Option<Picked>>,
     /// The `a` menu, while it is open.
     menu: Option<ThreadMenu>,
     /// The write the `a` menu last had chosen, per thread node ID
@@ -1486,6 +1547,7 @@ impl DiffView {
             card: None,
             card_left: false,
             card_asks: false,
+            picked: Cell::new(None),
             menu: None,
             menu_memory: Memories::new(THREADS_KEPT),
             search: None,
@@ -1716,6 +1778,13 @@ impl DiffView {
             .filter(|_| self.found().is_some())
             .map(|_| self.top.get());
         let at_start = self.top.get() == 0;
+        // The chosen lines are rows of the diff that leaves.
+        if same_rows.is_none() && self.picked.take().is_some() {
+            let head = self.diff.as_ref().map(|d| &d.diff.head_oid);
+            if head.is_some_and(|h| *h != diff.diff.head_oid) {
+                self.note("the PR has new commits: choose the lines again");
+            }
+        }
         self.mark_rows(&diff);
         // New rows: `/` searches them again (NEX-296). An answer for the
         // old rows never applies to these.
@@ -3291,14 +3360,23 @@ impl DiffView {
             // While `/` filters, only to hunks with a match (NEX-296).
             let shows = |h: &usize| !self.search_folds(s.items[*h]);
             let hunks = s.hunks.iter().copied().filter(shows);
+            // From the line cursor while it is on: `[` goes to the start of
+            // its hunk first.
+            let top = self.top.get();
+            let (after, before) = self
+                .picked_row()
+                .map_or((top + 1, top), |p| (p, p.saturating_sub(2)));
             if forward {
-                hunks.into_iter().find(|&h| h > self.top.get() + 1)
+                hunks.into_iter().find(|&h| h > after)
             } else {
-                hunks.into_iter().rev().find(|&h| h <= self.top.get())
+                hunks.into_iter().rev().find(|&h| h <= before)
             }
         };
         match target {
-            Some(h) => self.top.set(h.saturating_sub(1)),
+            Some(h) => {
+                self.top.set(h.saturating_sub(1).min(self.max_top()));
+                self.pick_from(h);
+            }
             None if forward => self.note("this is the last hunk"),
             None => self.note("this is the first hunk"),
         }
@@ -3489,12 +3567,15 @@ impl DiffView {
     /// The places on screen a key acts on: from the first row the
     /// sticky file header and hunk head do not cover, to the last. The
     /// current hunk (NEX-295) is first in them when there is one: Enter,
-    /// `a` and `e` act in it before any other.
-    fn on_screen(&self) -> std::ops::Range<usize> {
-        let top = self.top.get();
-        let s = self.shown();
-        let end = (top + self.page.get().max(1) + 1).min(s.items.len());
-        (top + self.covered(&s)).min(end)..end
+    /// `a` and `e` act in it before any other. While the line cursor is
+    /// on, the places from its line on come first.
+    fn on_screen(&self) -> impl Iterator<Item = usize> + Clone + use<> {
+        let all = self.screen();
+        let from = self
+            .picked_row()
+            .filter(|p| all.contains(p))
+            .unwrap_or(all.start);
+        (from..all.end).chain(all.start..from)
     }
 
     /// The current hunk (NEX-295), by its index in `Shown::hunks`: the
@@ -3502,6 +3583,12 @@ impl DiffView {
     /// row is in no hunk (a file header, the generated files' fold), the
     /// first hunk whose head is on screen.
     fn current_hunk(&self, s: &Shown) -> Option<usize> {
+        // The line cursor's, while it is on.
+        let picked = self.picked_row().and_then(|p| s.hunk_at(p));
+        picked.or_else(|| self.hunk_on_top(s))
+    }
+
+    fn hunk_on_top(&self, s: &Shown) -> Option<usize> {
         let top = self.top.get();
         s.hunk_at(top + 1).or_else(|| {
             let j = s.hunks.partition_point(|&h| h <= top);
@@ -3518,7 +3605,7 @@ impl DiffView {
     /// row: that row shows instead; nor for a hunk `_` or `/` folds, which
     /// is only its head.
     fn sticky_hunk(&self, s: &Shown) -> Option<(usize, usize)> {
-        let j = self.current_hunk(s)?;
+        let j = self.hunk_on_top(s)?;
         let at = s.hunks[j];
         let top = self.top.get();
         if at > top || s.hunk_end(j) <= top + 2 {
@@ -3651,7 +3738,7 @@ impl DiffView {
             })
         };
         let row = chosen(self)
-            .filter(|p| self.on_screen().contains(p))
+            .filter(|p| self.screen().contains(p))
             .map(|p| p - self.top.get());
         let n = super::status::count(ids.len() as u64, "thread", "threads");
         // A thread that `/` or `_` hides keeps its fold.
@@ -3790,6 +3877,7 @@ impl DiffView {
             let shown = self.shown();
             self.on_screen()
                 .find_map(|p| Some((p, self.line_at(shown.items[p])?)))
+                .map(|(p, at)| (p, self.picked.get().map_or(at, |l| l.at)))
         };
         let Some((place, at)) = found else {
             self.note("no line on screen");
@@ -3825,10 +3913,9 @@ impl DiffView {
         Action::Send(read)
     }
 
-    /// What `o` opens: the diff on GitHub, at the place on screen. New line
-    /// comments belong in the browser (founder, 2026-09-25), so it opens
-    /// where they are written: the line of the chosen thread, else the
-    /// first line on screen of the file in view, else that file.
+    /// What `o` opens: the diff on GitHub, at the place on screen: the line
+    /// cursor's line, else the line of the chosen thread, else the first
+    /// line on screen of the file in view, else that file.
     fn page_here(&self) -> Page {
         let repo = self.pr.pr_ref.full_name.clone();
         let page = match (&self.versions, self.shown_commit()) {
@@ -3861,6 +3948,14 @@ impl DiffView {
 
     fn place_here(&self) -> Option<(usize, Option<DiffLine>)> {
         let shown = self.shown();
+        if let (Some(p), Some(pick)) = (self.picked_row(), self.picked.get()) {
+            let item = match pick.at {
+                line_card::At::Row(r) => Item::Row(r),
+                line_card::At::Ctx(..) => shown.items[p],
+            };
+            let line = self.github_line(item);
+            return Some((self.file_at(p)?, line.map(|(_, line)| line)));
+        }
         let chosen = self.on_screen().find(|&p| {
             matches!(shown.items[p], Item::Thread(k)
                 if self.chosen.as_deref() == Some(&*self.list[k].node_id))
@@ -3967,7 +4062,7 @@ impl DiffView {
             _ if menu.choice.key(&key, n) => {}
             KeyCode::Enter => {
                 return match menu.choice.of(n) {
-                    Some(i) => match self.prepare(menu.items[i], Some(menu.thread)) {
+                    Some(i) => match self.prepare(menu.items[i], Some(menu.thread), None) {
                         Action::None => Action::Consumed,
                         action => action,
                     },
@@ -3986,13 +4081,19 @@ impl DiffView {
     /// Ask to prepare write `kind`, as the PR view does (NEX-231). The
     /// head the user saw is the diff's: a PR that moved since says so in
     /// the dialog, and nothing is sent.
-    fn prepare(&self, kind: WriteKind, thread: Option<String>) -> Action {
+    fn prepare(
+        &self,
+        kind: WriteKind,
+        thread: Option<String>,
+        place: Option<review::Place>,
+    ) -> Action {
         let seen = self
             .diff
             .as_ref()
             .map(|d| d.diff.head_oid.clone())
             .or_else(|| self.pr.details.as_ref().and_then(|d| d.head_sha.clone()));
-        super::pr_detail::prepare(&self.pr, self.node_id.as_deref(), kind, thread, seen)
+        let node_id = self.node_id.as_deref();
+        super::pr_detail::prepare(&self.pr, node_id, kind, thread, place, seen)
     }
 
     /// `e` (NEX-206): 20 more lines of the first gap on screen.
@@ -4000,7 +4101,7 @@ impl DiffView {
         let range = self.on_screen();
         let found = {
             let shown = self.shown();
-            range.into_iter().find_map(|p| self.gap_at(shown.items[p]))
+            range.clone().find_map(|p| self.gap_at(shown.items[p]))
         };
         match found {
             Some(g) => self.more_lines(g, Want::More),
@@ -4447,6 +4548,199 @@ impl DiffView {
             p.by_alias = alias;
             p.before = before;
         }
+    }
+
+    /// Entry `index` of the diff's own keys (`Component::run`).
+    fn act(&mut self, index: usize, key: KeyEvent) -> Action {
+        let page = self.page.get().max(1);
+        let half = (page / 2).max(1);
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let picked = self.picked.get().is_some();
+        match (index, key.code) {
+            (LINES, code) => self.move_line(code == KeyCode::Char('J'), true),
+            (SCROLL, code) if picked => {
+                self.move_line(matches!(code, KeyCode::Char('j') | KeyCode::Down), false);
+            }
+            (SIDEWAYS, code) if self.picked_pair() => match code {
+                KeyCode::Char('h') => self.pick_side(true),
+                KeyCode::Char('l') => self.pick_side(false),
+                _ => {}
+            },
+            (CLEAR, _) if picked => self.picked.set(None),
+            (COMMENT, _) if picked => return self.comment_lines(),
+            (SCROLL, KeyCode::Char('k') | KeyCode::Up) => {
+                self.top.set(self.top.get().saturating_sub(1))
+            }
+            (SCROLL, _) => self.top.set((self.top.get() + 1).min(self.max_top())),
+            (HUNK, KeyCode::Char('[')) => self.jump_hunk(false),
+            (HUNK, _) => self.jump_hunk(true),
+            (FILE, KeyCode::Char('{')) => self.jump_file(false),
+            (FILE, _) => self.jump_file(true),
+            (PANE, _) => self.focus_pane(),
+            (PICK, _) => {
+                self.focus_pane();
+                self.filter_names(true);
+                self.note(F_GOES);
+            }
+            (TREE, _) => return self.toggle_pane(),
+            (COMMITS, _) if self.commit.is_some() => self.leave_commits(),
+            // One scope at a time (NEX-299): `C` leaves the change since
+            // my review.
+            (COMMITS, _) => {
+                if self.since.is_some() {
+                    self.leave_since();
+                }
+                return self.enter_commits();
+            }
+            (SINCE, _) if self.since.is_some() => self.leave_since(),
+            (SINCE, _) => return self.enter_since(),
+            (STEP, KeyCode::Char('(')) => return self.step_commit(false),
+            (STEP, _) => return self.step_commit(true),
+            (SPACE | OLD_SPACE, _) => {
+                self.hide_space = !self.hide_space;
+                self.reshow();
+                // The hunks it folds: not those of generated files, which
+                // stay folded (review of #369).
+                let n = self.diff.as_ref().map_or(0, |d| {
+                    d.space_hunks
+                        .iter()
+                        .filter(|r| {
+                            self.hunk_place.get(r).is_some_and(|(_, _, i)| {
+                                !d.generated.get(*i).copied().unwrap_or(false)
+                            })
+                        })
+                        .count()
+                });
+                let hunks = super::status::count(n as u64, "hunk", "hunks");
+                let is = if self.hide_space { "hidden" } else { "shown" };
+                let what = format!("whitespace-only changes {is} ({hunks})");
+                let text = match (index, self.hide_space) {
+                    // First, as a narrow header cuts the end.
+                    (OLD_SPACE, _) => format!("use _, W goes in the next release · {what}"),
+                    (_, true) => format!("{what} · _ shows them"),
+                    (_, false) => format!("{what} · _ hides them"),
+                };
+                self.said = Some((text, false));
+                return Action::Send(Command::DiffHideSpace(self.hide_space));
+            }
+            (UNVIEWED, _) => self.next_unviewed(),
+            (MARK, _) => self.mark_file(),
+            (UNSEEN, _) => self.next_unseen(),
+            (ORDER, _) => {
+                let order = self
+                    .diff
+                    .as_ref()
+                    .map(|d| d.order)
+                    .unwrap_or_default()
+                    .next();
+                self.note(&format!("file order: {}", order.label()));
+                return Action::Send(Command::DiffOrder {
+                    id: self.id().clone(),
+                    order,
+                });
+            }
+            (FOLD, _) => self.toggle_generated(),
+            (PAGE, KeyCode::PageUp) => self.page_by(false, page),
+            (PAGE, KeyCode::Char('u')) if ctrl => self.top.set(self.top.get().saturating_sub(half)),
+            (PAGE, KeyCode::Char('d')) if ctrl => {
+                self.top.set((self.top.get() + half).min(self.max_top()))
+            }
+            (PAGE, _) => self.page_by(true, page),
+            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.top.set(0),
+            // #657: thread text that waited on the last page wraps
+            // now, and the end is further down: go there again.
+            (ENDS, _) => loop {
+                let rows = self.shown().items.len();
+                self.top.set(rows.saturating_sub(page).min(self.max_top()));
+                self.wrap_near(None);
+                if self.shown().items.len() == rows {
+                    break;
+                }
+            },
+            (SIDEWAYS, KeyCode::Char('h')) => self.left = self.left.saturating_sub(SIDE_STEP),
+            (SIDEWAYS, KeyCode::Char('l')) => self.left += SIDE_STEP,
+            (SIDEWAYS, _) => self.left = 0,
+            (SYNC, _) => {
+                if let Some(read) = self.read_versions() {
+                    self.error = None;
+                    // The header says "updating" until the answer comes.
+                    self.current = false;
+                    return Action::Send(read);
+                }
+                // A failed fetch stays said until a new answer (review of
+                // #347); `r` asks again, so the header says "updating".
+                self.error = None;
+                self.current = false;
+                return Action::Send(Command::OpenDiff(self.id().clone()));
+            }
+            (THREAD, KeyCode::Char('p')) => self.jump_thread(false, false),
+            (THREAD, _) => self.jump_thread(true, false),
+            (OPEN_THREAD, KeyCode::Char('N')) => self.jump_thread(false, true),
+            (OPEN_THREAD, _) => self.jump_thread(true, true),
+            (UNFOLD, _) => return self.send(Self::enter),
+            (ALL_TEXT, _) => self.fold_threads(),
+            (MORE, _) => return self.send(Self::more_here),
+            (WHOLE, _) => return self.send(Self::toggle_whole),
+            (WRAP, _) => {
+                self.wrap = !self.wrap;
+                self.left = 0;
+                self.reshow();
+                self.note(if self.wrap {
+                    "long lines wrap"
+                } else {
+                    "long lines are cut; h/l scroll"
+                });
+                return Action::Send(Command::DiffWrap(self.wrap));
+            }
+            (LAYOUT, _) => {
+                self.mode = match self.mode {
+                    Mode::Auto => Mode::Unified,
+                    Mode::Unified => Mode::Split,
+                    Mode::Split => Mode::Auto,
+                };
+                self.reshow();
+                self.note(match self.mode {
+                    Mode::Auto => "split from 160 columns, else unified",
+                    Mode::Unified => "unified",
+                    Mode::Split => "split",
+                });
+            }
+            (SEARCH, _) => self.search.get_or_insert_with(FilterLine::new).edit(),
+            (CLEAR, _) => self.end_search(),
+            (APPROVE, _) => return self.prepare(WriteKind::Approve, None, None),
+            (COMMENT, _) => {
+                if self.has_lines() {
+                    self.note("for the whole pull request · on a line: J, then c");
+                }
+                return self.prepare(WriteKind::Comment, None, None);
+            }
+            (ACT, _) => self.open_menu(),
+            (WHY, _) => return self.why(),
+            (BROWSE, _) if self.card.is_some() => {
+                return match self.card.as_ref().and_then(Card::page) {
+                    Some(page) => Action::Send(Command::Browse(page)),
+                    None => Action::Consumed,
+                };
+            }
+            (PATH, _) => {
+                let Some(i) = self.file_here() else {
+                    self.note("no file on screen");
+                    return Action::Consumed;
+                };
+                let path = self.files()[i].path.clone();
+                return match gic_core::xray::path::Ask::new(&self.pr.pr_ref.full_name, &path, None)
+                {
+                    Ok(ask) => Action::Push(Box::new(super::xray_path::PathView::new(ask))),
+                    Err(e) => {
+                        self.note(&e.to_string());
+                        Action::Consumed
+                    }
+                };
+            }
+            (BROWSE, _) => return Action::Send(Command::Browse(self.page_here())),
+            _ => return Action::None,
+        }
+        Action::Consumed
     }
 
     /// A key of `PANE_KEYS`.
@@ -6080,6 +6374,7 @@ impl DiffView {
             self.keep_card_line(card.at, rows, height);
         }
         self.wrap_near(None);
+        self.show_picked(0, height);
         let shown = self.shown();
         // The next frame has its own share of thread text (#657), and
         // comes at once while threads wait.
@@ -6337,6 +6632,7 @@ impl DiffView {
             return;
         }
         frame.render_widget(Paragraph::new(lines), area);
+        self.render_picked(frame, area, ctx, lead, cols);
         if self.menu.is_none() {
             self.drawn_rows
                 .set(Some((top + covered, height.saturating_sub(covered))));
@@ -7612,7 +7908,12 @@ impl Component for DiffView {
     }
 
     fn keymap(&self) -> &'static [Entry] {
-        if self.pane.is_some() { PANE_KEYS } else { KEYS }
+        match (&self.pane, self.picked.get()) {
+            (Some(_), _) => PANE_KEYS,
+            (None, Some(_)) if self.picked_pair() => SPLIT_LINE_KEYS,
+            (None, Some(_)) => LINE_KEYS,
+            (None, None) => KEYS,
+        }
     }
 
     fn available(&self, index: usize) -> bool {
@@ -7674,7 +7975,8 @@ impl Component for DiffView {
         match index {
             // NEX-296: once there are rows to search; Esc while it filters.
             SEARCH => self.diff.is_some(),
-            CLEAR => self.search.is_some(),
+            CLEAR => self.search.is_some() || self.picked.get().is_some(),
+            LINES => self.has_lines(),
             // While `/` filters, a hunk with a match (NEX-296).
             HUNK => {
                 let s = self.shown();
@@ -7703,7 +8005,7 @@ impl Component for DiffView {
             UNFOLD => self.shown().threads > 0 || self.shown().gaps > 0,
             OPEN_THREAD => self.shown().open > 0,
             // A wrapped line shows whole: nothing to scroll (NEX-177).
-            SIDEWAYS => !self.wrap,
+            SIDEWAYS => !self.wrap || self.picked_pair(),
             // As in the PR view: once the PR's host ID is known, and a
             // review only on an open PR (NEX-231).
             APPROVE => {
@@ -7784,6 +8086,7 @@ impl Component for DiffView {
         if key.code == KeyCode::Esc
             && key.modifiers.is_empty()
             && self.since.is_some()
+            && self.picked.get().is_none()
             && self.search.is_none()
             && self.pane.is_none()
         {
@@ -7831,181 +8134,26 @@ impl Component for DiffView {
     fn run(&mut self, index: usize, key: KeyEvent) -> Action {
         // The user leads now: the diff never moves to resume (NEX-295).
         self.resume = false;
+        let top = self.top.get();
         if self.pane.is_some() {
-            return self.run_pane(index, key);
+            let action = self.run_pane(index, key);
+            self.follow_screen();
+            return action;
         }
-        let page = self.page.get().max(1);
-        let half = (page / 2).max(1);
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        match (index, key.code) {
-            (SCROLL, KeyCode::Char('k') | KeyCode::Up) => {
-                self.top.set(self.top.get().saturating_sub(1))
-            }
-            (SCROLL, _) => self.top.set((self.top.get() + 1).min(self.max_top())),
-            (HUNK, KeyCode::Char('[')) => self.jump_hunk(false),
-            (HUNK, _) => self.jump_hunk(true),
-            (FILE, KeyCode::Char('{')) => self.jump_file(false),
-            (FILE, _) => self.jump_file(true),
-            (PANE, _) => self.focus_pane(),
-            (PICK, _) => {
-                self.focus_pane();
-                self.filter_names(true);
-                self.note(F_GOES);
-            }
-            (TREE, _) => return self.toggle_pane(),
-            (COMMITS, _) if self.commit.is_some() => self.leave_commits(),
-            // One scope at a time (NEX-299): `C` leaves the change since
-            // my review.
-            (COMMITS, _) => {
-                if self.since.is_some() {
-                    self.leave_since();
-                }
-                return self.enter_commits();
-            }
-            (SINCE, _) if self.since.is_some() => self.leave_since(),
-            (SINCE, _) => return self.enter_since(),
-            (STEP, KeyCode::Char('(')) => return self.step_commit(false),
-            (STEP, _) => return self.step_commit(true),
-            (SPACE | OLD_SPACE, _) => {
-                self.hide_space = !self.hide_space;
-                self.reshow();
-                // The hunks it folds: not those of generated files, which
-                // stay folded (review of #369).
-                let n = self.diff.as_ref().map_or(0, |d| {
-                    d.space_hunks
-                        .iter()
-                        .filter(|r| {
-                            self.hunk_place.get(r).is_some_and(|(_, _, i)| {
-                                !d.generated.get(*i).copied().unwrap_or(false)
-                            })
-                        })
-                        .count()
-                });
-                let hunks = super::status::count(n as u64, "hunk", "hunks");
-                let is = if self.hide_space { "hidden" } else { "shown" };
-                let what = format!("whitespace-only changes {is} ({hunks})");
-                let text = match (index, self.hide_space) {
-                    // First, as a narrow header cuts the end.
-                    (OLD_SPACE, _) => format!("use _, W goes in the next release · {what}"),
-                    (_, true) => format!("{what} · _ shows them"),
-                    (_, false) => format!("{what} · _ hides them"),
-                };
-                self.said = Some((text, false));
-                return Action::Send(Command::DiffHideSpace(self.hide_space));
-            }
-            (UNVIEWED, _) => self.next_unviewed(),
-            (MARK, _) => self.mark_file(),
-            (UNSEEN, _) => self.next_unseen(),
-            (ORDER, _) => {
-                let order = self
-                    .diff
-                    .as_ref()
-                    .map(|d| d.order)
-                    .unwrap_or_default()
-                    .next();
-                self.note(&format!("file order: {}", order.label()));
-                return Action::Send(Command::DiffOrder {
-                    id: self.id().clone(),
-                    order,
-                });
-            }
-            (FOLD, _) => self.toggle_generated(),
-            (PAGE, KeyCode::PageUp) => self.page_by(false, page),
-            (PAGE, KeyCode::Char('u')) if ctrl => self.top.set(self.top.get().saturating_sub(half)),
-            (PAGE, KeyCode::Char('d')) if ctrl => {
-                self.top.set((self.top.get() + half).min(self.max_top()))
-            }
-            (PAGE, _) => self.page_by(true, page),
-            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.top.set(0),
-            // #657: thread text that waited on the last page wraps
-            // now, and the end is further down: go there again.
-            (ENDS, _) => loop {
-                let rows = self.shown().items.len();
-                self.top.set(rows.saturating_sub(page).min(self.max_top()));
-                self.wrap_near(None);
-                if self.shown().items.len() == rows {
-                    break;
-                }
-            },
-            (SIDEWAYS, KeyCode::Char('h')) => self.left = self.left.saturating_sub(SIDE_STEP),
-            (SIDEWAYS, KeyCode::Char('l')) => self.left += SIDE_STEP,
-            (SIDEWAYS, _) => self.left = 0,
-            (SYNC, _) => {
-                if let Some(read) = self.read_versions() {
-                    self.error = None;
-                    // The header says "updating" until the answer comes.
-                    self.current = false;
-                    return Action::Send(read);
-                }
-                // A failed fetch stays said until a new answer (review of
-                // #347); `r` asks again, so the header says "updating".
-                self.error = None;
-                self.current = false;
-                return Action::Send(Command::OpenDiff(self.id().clone()));
-            }
-            (THREAD, KeyCode::Char('p')) => self.jump_thread(false, false),
-            (THREAD, _) => self.jump_thread(true, false),
-            (OPEN_THREAD, KeyCode::Char('N')) => self.jump_thread(false, true),
-            (OPEN_THREAD, _) => self.jump_thread(true, true),
-            (UNFOLD, _) => return self.send(Self::enter),
-            (ALL_TEXT, _) => self.fold_threads(),
-            (MORE, _) => return self.send(Self::more_here),
-            (WHOLE, _) => return self.send(Self::toggle_whole),
-            (WRAP, _) => {
-                self.wrap = !self.wrap;
-                self.left = 0;
-                self.reshow();
-                self.note(if self.wrap {
-                    "long lines wrap"
-                } else {
-                    "long lines are cut; h/l scroll"
-                });
-                return Action::Send(Command::DiffWrap(self.wrap));
-            }
-            (LAYOUT, _) => {
-                self.mode = match self.mode {
-                    Mode::Auto => Mode::Unified,
-                    Mode::Unified => Mode::Split,
-                    Mode::Split => Mode::Auto,
-                };
-                self.reshow();
-                self.note(match self.mode {
-                    Mode::Auto => "split from 160 columns, else unified",
-                    Mode::Unified => "unified",
-                    Mode::Split => "split",
-                });
-            }
-            (SEARCH, _) => self.search.get_or_insert_with(FilterLine::new).edit(),
-            (CLEAR, _) => self.end_search(),
-            (APPROVE, _) => return self.prepare(WriteKind::Approve, None),
-            (COMMENT, _) => return self.prepare(WriteKind::Comment, None),
-            (ACT, _) => self.open_menu(),
-            (WHY, _) => return self.why(),
-            (BROWSE, _) if self.card.is_some() => {
-                return match self.card.as_ref().and_then(Card::page) {
-                    Some(page) => Action::Send(Command::Browse(page)),
-                    None => Action::Consumed,
-                };
-            }
-            (PATH, _) => {
-                let Some(i) = self.file_here() else {
-                    self.note("no file on screen");
-                    return Action::Consumed;
-                };
-                let path = self.files()[i].path.clone();
-                return match gic_core::xray::path::Ask::new(&self.pr.pr_ref.full_name, &path, None)
-                {
-                    Ok(ask) => Action::Push(Box::new(super::xray_path::PathView::new(ask))),
-                    Err(e) => {
-                        self.note(&e.to_string());
-                        Action::Consumed
-                    }
-                };
-            }
-            (BROWSE, _) => return Action::Send(Command::Browse(self.page_here())),
-            _ => return Action::None,
+        let action = self.act(index, key);
+        // Where the line cursor goes with the other keys' moves. A commit
+        // or another scope has other lines: it ends there.
+        match index {
+            _ if self.picked.get().is_none() => {}
+            SCROLL | LINES | HUNK | COMMENT => {}
+            COMMITS | SINCE => self.picked.set(None),
+            THREAD | OPEN_THREAD => self.follow_thread(),
+            FILE | UNVIEWED | UNSEEN if self.top.get() != top => self.pick_from(self.top.get()),
+            ENDS if matches!(key.code, KeyCode::Char('g') | KeyCode::Home) => self.pick_from(0),
+            ENDS => self.pick_last(),
+            _ => self.follow_screen(),
         }
-        Action::Consumed
+        action
     }
 
     fn update(&mut self, event: &AppEvent) {

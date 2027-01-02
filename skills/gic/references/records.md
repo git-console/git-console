@@ -235,7 +235,7 @@ write"` prints the records.
 | Record | Fields |
 |---|---|
 | `meta` | `schema`, `command` (for example `"pr reply"`), `account`, `read_at_ms`, `pr`, `pr_id`, `head`, `confirm`, `plan_id`, `sent_before` (only when Git Console sent this same write in the last 30 days: `times`, `at_ms`, `outcome` `sent` or `unknown`), `untrusted_fields` |
-| `write` | `action` (`approve`, `request_changes`, `comment`, `reply`, `resolve`, `unresolve`, `ready`, `draft`, `request_review`, `merge`, `close`, `reopen`), `thread`, `reviewer`, `merge` (for `merge`: `queue`, `auto_merge` or `merge`), `method` (`merge`, `squash` or `rebase`; none for the queue), `body` (the text as sent: spaces other than U+0020 made plain), `spaces_replaced` (how many), `lines` (what the write does, as the TUI asks it), `outcome` (`would_send`, `sent`, `unknown`), `message` (for `unknown`) |
+| `write` | `action` (`approve`, `request_changes`, `comment`, `line_comment`, `reply`, `resolve`, `unresolve`, `ready`, `draft`, `request_review`, `merge`, `close`, `reopen`), `thread`, `reviewer`, `merge` (for `merge`: `queue`, `auto_merge` or `merge`), `method` (`merge`, `squash` or `rebase`; none for the queue), `body` (the text as sent: spaces other than U+0020 made plain), `spaces_replaced` (how many), `place` (for `line_comment`: `path`, `line`, `side` `new` or `old`, and for a range `start_line`, `start_side`), `lines` (what the write does, as the TUI asks it), `outcome` (`would_send`, `sent`, `unknown`), `message` (for `unknown`) |
 | `end` | `sent` |
 
 ## `gic issue list|show|status`

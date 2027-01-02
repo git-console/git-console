@@ -293,6 +293,7 @@ mod tests {
             "addPullRequestReview",
             "submitPullRequestReview",
             "addComment",
+            "addPullRequestReviewThread",
             "addPullRequestReviewThreadReply",
             "resolveReviewThread",
             "unresolveReviewThread",

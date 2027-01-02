@@ -287,7 +287,9 @@ gic issue comment|label|assign|close|reopen|transfer OWNER/NAME#N ... --ndjson [
   and a `meta.plan_id`, and exit 6. Show that to the user; confirm with
   `--confirm <plan_id>` only when they agreed to exactly that. Exit 11:
   something changed since (a new push, another text), or this plan was
-  sent already; run the dry run again. When it says SENT BEFORE
+  sent already; run the dry run again. `pr comment --path FILE --line N`
+  (or `N-M`; `--side old` for a removed line) comments on lines of the
+  diff. When it says SENT BEFORE
   (`meta.sent_before`), read the PR first and tell the user: a second
   send is a second comment. `THREAD` is a thread's `id` from `gic pr threads`. Text comes
   from `--body`, or `--body-file PATH` (`-` reads stdin). Exit 2 with

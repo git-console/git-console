@@ -6,6 +6,14 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Added
+- Comment on lines of a diff. In the diff, `J` puts a cursor on a line, `j` and
+  `k` move it, `J` and `K` choose more lines, and `c` writes the comment. The
+  question shows the file, the lines and their code before anything is sent.
+- `gic pr comment --path FILE --line N` (or `N-M`, and `--side old` for removed
+  lines) does the same in a shell, with the dry run of every write, and
+  `pr_write_plan` over MCP takes `path`, `line` and `side`.
+
 ### Changed
 - Group names (`WAITING ON ME`, `CHECKS`, `Today`) have more contrast: 4.5:1 or
   better on every theme. Column heads stay as they were (#29).

@@ -5,6 +5,8 @@
 
 #[path = "support/contract.rs"]
 mod contract;
+#[path = "support/diff_lines.rs"]
+mod diff_lines;
 #[path = "support/doctor.rs"]
 mod doctor_fixture;
 #[path = "support/goto.rs"]
@@ -8662,7 +8664,16 @@ mod diff_view {
 
     /// `diff_open_with` from the PR view of `pr`.
     pub(super) fn diff_open_of(icons: IconSet, pr: PrView, d: PrDiff) -> Harness {
-        let mut h = Harness::new(icons).with(normal());
+        opened(Harness::new(icons), pr, d)
+    }
+
+    /// The sample diff open in `h`.
+    pub(super) fn diff_comes_to(h: Harness) -> Harness {
+        opened(h, with_detail(MIN), sample())
+    }
+
+    fn opened(h: Harness, pr: PrView, d: PrDiff) -> Harness {
+        let mut h = h.with(normal());
         no_pane(&mut h);
         h.press(KeyCode::Enter);
         h.app.update(&Update::Pr(Box::new(pr)));
@@ -8917,7 +8928,7 @@ mod diff_view {
         threads.push(resolved);
         let mut h = diff_open_of(IconSet::Unicode, pr.clone(), sample());
         let hints = |h: &Harness| h.screen(200, 50);
-        assert!(hints(&h).contains("b all text"), "{}", hints(&h));
+        assert!(hints(&h).contains(" all text "), "{}", hints(&h));
         let texts = |h: &Harness| {
             let s = h.screen(120, 60);
             (s.contains("Settled 1."), s.matches('▾').count())
@@ -8943,7 +8954,7 @@ mod diff_view {
         let mut none = with_detail(MIN);
         none.detail.as_mut().unwrap().threads.clear();
         let h = diff_open_of(IconSet::Unicode, none, sample());
-        assert!(!hints(&h).contains("b all text"), "{}", hints(&h));
+        assert!(!hints(&h).contains(" all text "), "{}", hints(&h));
     }
 
     /// Review of #652: `b` keeps the chosen thread on its row, so that `a`
@@ -12875,8 +12886,7 @@ mod diff_view {
         });
     }
 
-    /// New line comments are written on GitHub (founder, 2026-09-25): `o`
-    /// opens the diff there at the place on screen, by the new side's
+    /// `o` opens the diff on GitHub at the place on screen, by the new side's
     /// number, or the old side's for a removed line. A chosen thread goes
     /// first. A file with no lines opens at the file, and one commit's diff
     /// opens the commit: its numbers are not the PR's.
@@ -37853,7 +37863,7 @@ mod xray_view {
             let keys = view.keymap();
             for label in [
                 "approve",
-                "comment",
+                "comment on the pull request",
                 "reply or resolve a thread",
                 "next unviewed file",
                 "mark viewed on GitHub, sent when you leave",
@@ -37864,7 +37874,10 @@ mod xray_view {
             // The PR's diff with the same host ID offers them.
             let plain = DiffView::new(pr.summary.clone(), &[], std::sync::Arc::default())
                 .with_node_id(Some(pr.node_id));
-            let i = keys.iter().position(|e| e.label == "comment").unwrap();
+            let i = keys
+                .iter()
+                .position(|e| e.label == "comment on the pull request")
+                .unwrap();
             assert!(plain.available(i));
         }
 
@@ -38412,7 +38425,7 @@ mod xray_view {
                 "20 more lines around a hunk",
                 "whole file or hunks only",
                 "approve",
-                "comment",
+                "comment on the pull request",
                 "reply or resolve a thread",
             ] {
                 let i = keys.iter().position(|e| e.label == label).unwrap();

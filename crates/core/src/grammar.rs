@@ -804,9 +804,9 @@ pub enum PrCommand {
     /// Request changes on the pull request, with a text. A write.
     #[command(after_long_help = write_help(EXAMPLES_REQUEST_CHANGES))]
     RequestChanges(PrTextWriteArgs),
-    /// Comment on the pull request (not on a line). A write.
+    /// Comment on the pull request, or on lines of its diff. A write.
     #[command(after_long_help = write_help(EXAMPLES_COMMENT))]
-    Comment(PrTextWriteArgs),
+    Comment(PrCommentArgs),
     /// Reply to a review thread (its ID from `pr threads`). A write.
     #[command(after_long_help = write_help(EXAMPLES_REPLY))]
     Reply(PrThreadTextArgs),
@@ -1099,7 +1099,10 @@ const EXAMPLES_COMMENT: &str = "Examples:
   gic pr comment cli/cli#123 --body 'Looks good to me.'
 
   # Send exactly that plan
-  gic pr comment cli/cli#123 --body 'Looks good to me.' --confirm PLAN_ID";
+  gic pr comment cli/cli#123 --body 'Looks good to me.' --confirm PLAN_ID
+
+  # On lines 40 to 42 of a file in the diff (--side old: on removed lines)
+  gic pr comment cli/cli#123 --path pkg/cmd/root.go --line 40-42 --body 'Why?'";
 
 const EXAMPLES_REPLY: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
@@ -1188,6 +1191,73 @@ pub struct PrTextWriteArgs {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct PrCommentArgs {
+    /// A pull request: `owner/repo#123`, a URL, a stable ID, or a number
+    /// of the repo in GH_REPO or the current folder's git remote.
+    pub pr: String,
+    /// Comment on a file of the diff, by its path at the head; needs
+    /// `--line`.
+    #[arg(long, value_name = "FILE", requires = "line")]
+    pub path: Option<String>,
+    /// The line, or a range such as `40-42`. It must be in the diff.
+    #[arg(long, value_name = "N[-M]", requires = "path", value_parser = line_range)]
+    pub line: Option<LineRange>,
+    /// Which file the line's number is of: `new`, at the head, or `old`,
+    /// before the pull request.
+    #[arg(long, value_name = "SIDE", requires = "line", default_value = "new")]
+    pub side: DiffSide,
+    #[command(flatten)]
+    pub text: BodyArgs,
+    /// Send what the dry run showed: pass the `plan_id` it printed.
+    #[arg(long, value_name = "PLAN_ID")]
+    pub confirm: Option<String>,
+}
+
+/// `--line`: one line, or the first and the last of a range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineRange {
+    pub first: u32,
+    pub last: u32,
+}
+
+/// `42` or `40-42`.
+fn line_range(s: &str) -> Result<LineRange, String> {
+    let number = |s: &str| s.parse::<u32>().ok().filter(|n| *n > 0);
+    let (first, last) = s.split_once('-').unwrap_or((s, s));
+    match (number(first), number(last)) {
+        (Some(first), Some(last)) if first <= last => Ok(LineRange { first, last }),
+        (Some(_), Some(_)) => Err("the range ends before it starts".into()),
+        _ => Err("a line number, or a range such as 40-42".into()),
+    }
+}
+
+/// `--side`: which file a line's number is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum DiffSide {
+    /// The file at the head.
+    New,
+    /// The file before the pull request.
+    Old,
+}
+
+impl PrCommentArgs {
+    /// The lines the comment is on; `None`: on the pull request.
+    fn place(&self) -> Option<crate::writes::Lines> {
+        use crate::web::DiffLine;
+        let (path, range) = (self.path.as_ref()?, self.line?);
+        let at = |n| match self.side {
+            DiffSide::New => DiffLine::New(n),
+            DiffSide::Old => DiffLine::Old(n),
+        };
+        Some(crate::writes::Lines {
+            path: path.clone(),
+            start: (range.first < range.last).then(|| at(range.first)),
+            line: at(range.last),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct PrThreadTextArgs {
     /// A pull request: `owner/repo#123`, a URL, a stable ID, or a number
     /// of the repo in GH_REPO or the current folder's git remote.
@@ -1242,6 +1312,8 @@ pub struct WriteCall {
     pub pr: String,
     pub kind: crate::review::WriteKind,
     pub thread: Option<String>,
+    /// The lines a comment on the diff is on.
+    pub place: Option<crate::writes::Lines>,
     pub login: Option<String>,
     pub text: BodyArgs,
     pub confirm: Option<String>,
@@ -1257,9 +1329,8 @@ impl Command {
                 PrCommand::Show(a) => &mut a.pr,
                 PrCommand::Status(a) => &mut a.pr,
                 PrCommand::Threads(a) => &mut a.pr,
-                PrCommand::Approve(a) | PrCommand::RequestChanges(a) | PrCommand::Comment(a) => {
-                    &mut a.pr
-                }
+                PrCommand::Comment(a) => &mut a.pr,
+                PrCommand::Approve(a) | PrCommand::RequestChanges(a) => &mut a.pr,
                 PrCommand::Reply(a) => &mut a.pr,
                 PrCommand::Resolve(a) | PrCommand::Unresolve(a) => &mut a.pr,
                 PrCommand::Ready(a)
@@ -1330,6 +1401,7 @@ impl PrCommand {
                 pr: pr.clone(),
                 kind,
                 thread: None,
+                place: None,
                 login: None,
                 text: text.cloned().unwrap_or_default(),
                 confirm: confirm.clone(),
@@ -1342,7 +1414,18 @@ impl PrCommand {
             | Self::Overlap(_) => return None,
             Self::Approve(a) => call(&a.pr, K::Approve, Some(&a.text), &a.confirm),
             Self::RequestChanges(a) => call(&a.pr, K::RequestChanges, Some(&a.text), &a.confirm),
-            Self::Comment(a) => call(&a.pr, K::Comment, Some(&a.text), &a.confirm),
+            Self::Comment(a) => {
+                let place = a.place();
+                let kind = if place.is_some() {
+                    K::LineComment
+                } else {
+                    K::Comment
+                };
+                WriteCall {
+                    place,
+                    ..call(&a.pr, kind, Some(&a.text), &a.confirm)
+                }
+            }
             Self::Reply(a) => WriteCall {
                 thread: Some(a.thread.clone()),
                 ..call(&a.pr, K::Reply, Some(&a.text), &a.confirm)
@@ -1955,7 +2038,7 @@ const BAR_ABOUT: &[(&str, &str, &str, bool)] = &[
     (
         "pr",
         "comment",
-        "Comment on the pull request, not on a line",
+        "Comment on the pull request or on its diff",
         true,
     ),
     ("pr", "reply", "Reply to a review thread", true),

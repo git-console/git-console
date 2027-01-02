@@ -455,12 +455,14 @@ struct BarWrite {
     sent: bool,
 }
 
-/// A kept text, per PR, write and thread: a failed or cancelled write
-/// never loses what was typed.
+/// A kept text, per PR, write, and thread or lines: a failed or cancelled
+/// write never loses what was typed.
 type DraftKey = (PrId, WriteKind, Option<String>);
 
 fn draft_key(w: &Write) -> DraftKey {
-    (w.target.pr.clone(), w.kind, w.target.thread.clone())
+    let on = w.target.thread.clone();
+    let on = on.or_else(|| w.target.place.as_ref().map(review::Place::key));
+    (w.target.pr.clone(), w.kind, on)
 }
 
 /// The `y` menu (NEX-158): what to copy of the item `o` opens. The URL
@@ -1757,6 +1759,7 @@ impl App {
             pr_ref: view.summary.pr_ref.clone(),
             node_id: view.node_id.clone(),
             thread: bw.thread.clone(),
+            place: None,
             seen_head: view
                 .summary
                 .details
@@ -2620,6 +2623,11 @@ impl App {
                          in your editor"
                             .into(),
                     );
+                }
+                if call.place.is_some() {
+                    return Err("--path is for the shell; here open the diff (d), put the \
+                                line cursor on the line (J), then c"
+                        .into());
                 }
                 let target = self.bar_target(&call.pr)?;
                 if let Some(bar) = self.bar.as_mut() {
@@ -3560,7 +3568,7 @@ impl App {
             }
             goto::Did::Chosen(last, action) => {
                 self.goto_last.insert(view, last);
-                self.handle_action(action);
+                self.handle_action(*action);
             }
         }
     }

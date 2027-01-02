@@ -1013,6 +1013,73 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
     within_budget("diff key to frame", times);
 }
 
+/// The line cursor on a diff of 80,000 lines, with a range from its first
+/// line to the last of a large file: each key, and the frame it draws. The
+/// range's other end is far off the screen.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_line_cursor_on_a_large_diff_repaints_within_budget() {
+    use gic_core::diff::{FileDiff, FileStatus, PrDiff};
+    use gic_core::session::Update;
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let lines: Vec<String> = (0..40_000)
+        .map(|i| match i % 3 {
+            0 => format!("     let value_{i} = compute(input, {i}); // a line of ordinary width"),
+            1 => format!("-    let value_{i} = compute(input, {i}); // a line of ordinary width"),
+            _ => format!("+    let value_{i} = compute(input, {i} + 1); // a line of some width"),
+        })
+        .collect();
+    let patch = format!("@@ -1,26667 +1,26667 @@\n{}", lines.join("\n"));
+    let files = (0..2)
+        .map(|i| FileDiff {
+            path: format!("src/module_{i}/file.rs"),
+            previous_path: None,
+            status: FileStatus::Modified,
+            additions: 13_333,
+            deletions: 13_333,
+            patch: Some(patch.clone()),
+            blob_oid: None,
+        })
+        .collect();
+    app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+    app.update(&Update::Diff {
+        id: queue::pr(0).id,
+        diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(PrDiff {
+            head_oid: "a".repeat(40),
+            base_oid: "b".repeat(40),
+            base_ref: None,
+            files,
+            files_total: 2,
+            fetched_at_ms: 0,
+            blob_oids_known: true,
+        })),
+        current: true,
+    });
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    // The end of the diff, then up: the range's start goes far below.
+    for c in ['J', 'G', 'K', 'K'] {
+        app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    }
+    for _ in 0..2_000 {
+        app.handle_key(KeyEvent::from(KeyCode::Char('K')));
+    }
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    for (what, key) in [("K", 'K'), ("J", 'J'), ("j", 'j')] {
+        let times = (0..RUNS)
+            .map(|_| {
+                let start = Instant::now();
+                app.handle_key(KeyEvent::from(KeyCode::Char(key)));
+                draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+                start.elapsed()
+            })
+            .collect();
+        within_budget(&format!("the line cursor, {what}"), times);
+    }
+}
+
 /// The card under a line (NEX-234 part 2), full and with the longest
 /// text, on a diff of 80,000 lines: opening it, its answer and the key
 /// that closes it.

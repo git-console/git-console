@@ -6,10 +6,10 @@ expression: "painted(&h, 200, 50)"
 ccccc
 
   CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE
-  account  torben@github.com            j/k   scroll                    o browser       p why this      / filter        s split         : command       T path          _      whitespace
-  files    1, +3 −2                     ]/[   hunks                     v approve                       t files pane    e more lines    Q queue         S scope         ctrl-e header
-  seen     0 of 1 files                 enter open                      c comment                       r sync          C commits       A activity      I issues        .      go to
-  viewed   not known                    U     unseen    esc back        V mark viewed                   w wrap          E whole file    L landed        ? all keys      M      CI board
+  account  torben@github.com            j/k scroll      enter open      o browser       p why this      / filter        s split         : command       T path          _      whitespace
+  files    1, +3 −2                     ]/[ hunks                       v approve                       t files pane    e more lines    Q queue         S scope         ctrl-e header
+  seen     0 of 1 files                 J/K pick lines                  c comment                       r sync          C commits       A activity      I issues        .      go to
+  viewed   not known                    U   unseen      esc   back      V mark viewed                   w wrap          E whole file    L landed        ? all keys      M      CI board
 
  org/api-gateway#4812 · 1 file · +3 −2 · on 3f7d57f · split (auto)                                                                                                      0 of 1 file seen · 0 of 5 lines
 .................................gg.rr

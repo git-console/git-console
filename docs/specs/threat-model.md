@@ -789,6 +789,16 @@ Controls:
   ID), kind, PR, head, thread, reviewer, pending review, body and
   merge way with its base branch. Tests `the_plan_id_names_the_account` (`writes.rs`,
   `issue_writes.rs`) and `the_plan_id_names_the_head_and_each_run_attempt`.
+- A comment on lines of the diff names a place: the wrong line is a wrong
+  write. gic finds the lines in the diff of the head it read, never by
+  numbers alone (`review::place`), shows their code in the question and
+  sends them with that commit (`commitOID`), so GitHub places them in the
+  same file. The plan ID holds the path and both lines with their side.
+  With a pending review GitHub takes no commit: the comment is refused
+  when the head moved before the question, and an answer with no thread is
+  a failure, never "sent". Tests `a_place_is_found_in_the_diff`,
+  `a_cli_line_comment_is_planned_for_a_line_of_the_diff` and
+  `a_comment_on_the_diff_is_one_thread`.
 - Merge only when core says "ready", with `expectedHeadOid`. GitHub takes
   no expected base branch, and a PR's author can change it while the head
   stays: the question names the base, the plan ID holds it, and the TUI
