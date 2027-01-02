@@ -80,6 +80,9 @@ tool copies the matching section into the GitHub release notes.
   day: 126 of 139 changes of ghostty in a month.
 - A list of several hundred pull requests or issues no longer takes twice as long
   after GitHub stopped one slow page: later pages get their full size back.
+- Landed shows a merge that GitHub's activity feed leaves out (1 in several
+  hundred on busy repos), and Follow goes on to its CI on main and its release.
+  Who merged it, and when, comes from the pull request.
 
 ## 0.1.1 - 2027-01-02
 

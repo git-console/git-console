@@ -5503,6 +5503,15 @@ pub(super) fn record_landed(
         );
     }
     let mut added = 0;
+    // Rule 119: the landings below name these events.
+    insert_events(&tx, l.repo_db_id, &l.missed.events, started_ms)?;
+    for oid in &l.missed.asked {
+        tx.prepare_cached(
+            "UPDATE main_chain SET missed_asked_ms = ?3 WHERE repo_db_id = ?1 AND oid = ?2",
+        )
+        .and_then(|mut s| s.execute(params![repo, oid, started_ms]))
+        .map_err(|e| Error::cache("store the merges asked for", e))?;
+    }
     // The last mapping number given out (NEX-380): it only grows, also
     // when landed commits are deleted.
     let mut mapped: i64 = tx
@@ -5750,6 +5759,16 @@ pub(super) fn record_landed(
             event
                 .execute(params![key, state.as_str()])
                 .map_err(|e| Error::cache(format!("store landed event {key}"), e))?;
+        }
+        // Rule 119: the host's own event came late and took the landings.
+        if !l.commits.is_empty() {
+            tx.execute(
+                "DELETE FROM events WHERE repo_db_id = ?1 AND event_key LIKE 'activity:merge-%'
+                   AND NOT EXISTS (SELECT 1 FROM landed_commits c
+                                   WHERE c.event_key = events.event_key)",
+                [repo],
+            )
+            .map_err(|e| Error::cache("remove events the host sent late", e))?;
         }
         // A run's state never goes back (NEX-152): GitHub's runs list
         // can answer from an old copy. An older attempt is old news, and

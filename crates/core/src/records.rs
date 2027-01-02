@@ -195,7 +195,8 @@ pub struct ActivityMeta {
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Event {
-    /// Stable: `activity:<n>`.
+    /// Stable: `activity:<n>`; `activity:merge-<repo>-<commit>` for a merge
+    /// that GitHub sent no event for, told from its PR.
     pub id: String,
     /// Insertion order.
     pub seq: i64,

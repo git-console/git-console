@@ -15,8 +15,8 @@
 
 use gic_core::events::{PrRead, PushPr, PushPrs, PushToRead};
 use gic_core::landed::{
-    BranchPoints, ClosesRead, CommitPr, HistoryPage, MainCommit, MainHistory, MergedPr, MergedPrs,
-    PrCloses, PrFacts, PrLink, PrSize, RunsPage, Tag, TagList, TagSource, WorkflowRun,
+    BranchPoints, ClosesRead, CommitPr, HistoryPage, MainCommit, MainHistory, Merge, MergedPr,
+    MergedPrs, PrCloses, PrFacts, PrLink, PrSize, RunsPage, Tag, TagList, TagSource, WorkflowRun,
 };
 use gic_core::{Error, Result};
 use serde::Deserialize;
@@ -118,6 +118,13 @@ macro_rules! reviews {
     };
 }
 
+/// A PR's merge (rule 119): it costs no point.
+macro_rules! merge {
+    () => {
+        "mergedAt mergedBy { __typename login ... on User { databaseId } ... on Bot { databaseId } } "
+    };
+}
+
 /// PRs merged in a time window (NEX-175): 1 point and about 0.8 s per
 /// page of 50 on microsoft/vscode, where `merged_prs` (newest updated
 /// first) does not reach landings two weeks old.
@@ -129,6 +136,7 @@ pub const MERGED_SEARCH: &str = concat!(
       __typename
       ... on PullRequest { number baseRefName mergeCommit { oid } title author { __typename login } authorAssociation
         ",
+    merge!(),
     reviews!(),
     " }
     }
@@ -380,6 +388,36 @@ struct Login {
     /// `Bot` for an app, `User` for a person (NEX-237).
     #[serde(rename = "__typename")]
     typename: Option<String>,
+}
+
+/// Who merged a PR.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MergedBy {
+    #[serde(rename = "__typename")]
+    typename: String,
+    login: String,
+    database_id: Option<u64>,
+}
+
+/// A PR's merge (rule 119). The login is as REST's events write it: an
+/// app's ends in `[bot]`, which GraphQL leaves out.
+fn merge(at: Option<String>, by: Option<MergedBy>) -> Option<Merge> {
+    let at = at?;
+    let at_ms = parse_ms(&at)?;
+    let by_kind = crate::search::author_kind(by.as_ref().map(|b| b.typename.as_str()));
+    let app = by_kind == gic_proto::AuthorKind::Bot;
+    let by_db_id = by.as_ref().and_then(|b| b.database_id).filter(|id| *id > 0);
+    Some(Merge {
+        at,
+        at_ms,
+        by_login: by.map(|b| match app && !b.login.ends_with("[bot]") {
+            true => format!("{}[bot]", b.login),
+            false => b.login,
+        }),
+        by_db_id,
+        by_kind,
+    })
 }
 
 /// A PR's facts from the merged reads (NEX-162, NEX-262, #676).
@@ -710,6 +748,7 @@ pub async fn merged(
                     number: pr.number,
                     merge_oid: m.oid,
                     facts: facts(pr.title, pr.author, pr.author_association, pr.reviews),
+                    merge: None,
                 });
             }
         }
@@ -755,6 +794,8 @@ struct SearchNode {
     author: Option<Login>,
     /// Missing: not asked for.
     author_association: Option<String>,
+    merged_at: Option<String>,
+    merged_by: Option<MergedBy>,
     reviews: Option<Reviews>,
 }
 
@@ -808,6 +849,7 @@ pub async fn merged_between(
                 number,
                 merge_oid: m.oid,
                 facts: facts(title, pr.author, pr.author_association, pr.reviews),
+                merge: merge(pr.merged_at, pr.merged_by),
             });
         }
         if !page.page_info.has_next_page {
@@ -845,6 +887,8 @@ struct AssocPr {
     author: Option<Login>,
     /// Missing: not asked for.
     author_association: Option<String>,
+    merged_at: Option<String>,
+    merged_by: Option<MergedBy>,
     reviews: Option<Reviews>,
 }
 
@@ -855,7 +899,8 @@ pub(crate) fn commit_prs_query(commits: usize) -> String {
     for i in 0..commits {
         vars.push(format!("$o{i}: GitObjectID!"));
         fields.push_str(&format!(
-            "c{i}: object(oid: $o{i}) {{ ... on Commit {{ associatedPullRequests(first: 5) {{ nodes {{ number merged baseRefName mergeCommit {{ oid }} title author {{ __typename login }} authorAssociation {} }} }} }} }}\n",
+            "c{i}: object(oid: $o{i}) {{ ... on Commit {{ associatedPullRequests(first: 5) {{ nodes {{ number merged baseRefName mergeCommit {{ oid }} title author {{ __typename login }} authorAssociation {} {} }} }} }} }}\n",
+            merge!(),
             reviews!()
         ));
     }
@@ -899,8 +944,8 @@ pub async fn commit_prs(
             .await?;
         let repo = answer.data.node.ok_or_else(gone)?;
         for (i, oid) in chunk.iter().enumerate() {
-            let (link, facts) = match repo.get(&format!("c{i}")) {
-                Some(serde_json::Value::Null) | None => (PrLink::Unknown, None),
+            let (link, facts, merge) = match repo.get(&format!("c{i}")) {
+                Some(serde_json::Value::Null) | None => (PrLink::Unknown, None, None),
                 Some(v) => {
                     let a: Associated =
                         serde_json::from_value(v.clone()).map_err(|_| bad(client, "commit PRs"))?;
@@ -922,10 +967,12 @@ pub async fn commit_prs(
                     into_branch
                         .or_else(landed_here)
                         .map(|i| merged.swap_remove(i))
-                        .map_or((PrLink::None, None), |p| {
+                        .map_or((PrLink::None, None, None), |p| {
+                            let own = p.merge_commit.is_some_and(|m| m.oid == *oid);
                             (
                                 PrLink::Pr(p.number),
                                 Some(facts(p.title, p.author, p.author_association, p.reviews)),
+                                merge(p.merged_at, p.merged_by).filter(|_| own),
                             )
                         })
                 }
@@ -934,6 +981,7 @@ pub async fn commit_prs(
                 oid: oid.clone(),
                 link,
                 facts,
+                merge,
             });
         }
     }

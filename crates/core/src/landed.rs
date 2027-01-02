@@ -832,6 +832,22 @@ pub struct MergedPr {
     pub number: u64,
     pub merge_oid: String,
     pub facts: PrFacts,
+    /// When it merged and who merged it. `None`: this read does not ask.
+    pub merge: Option<Merge>,
+}
+
+/// The merge that put a commit on the branch, as the host says it of the
+/// PR: for a merge with no event (rule 119).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Merge {
+    /// The host's timestamp, verbatim.
+    pub at: String,
+    pub at_ms: i64,
+    /// Who merged it, as the events name an account (an app's login ends
+    /// in `[bot]`). `None`: the host named nobody.
+    pub by_login: Option<String>,
+    pub by_db_id: Option<u64>,
+    pub by_kind: gic_proto::AuthorKind,
 }
 
 /// A commit's PR as the host associates it, with what it says about it.
@@ -841,6 +857,8 @@ pub struct CommitPr {
     pub link: PrLink,
     /// Only with a PR link.
     pub facts: Option<PrFacts>,
+    /// Only when the commit is the PR's own merge commit.
+    pub merge: Option<Merge>,
 }
 
 /// A merged PR's size, as the host counts it. A merged PR's size does
@@ -3165,6 +3183,15 @@ impl Feed {
     }
 }
 
+/// Commits that no event landed asked for in one sync: one query.
+pub const MISSED_PER_SYNC: usize = 24;
+
+/// Their PRs are asked for only after this time from the event above: an
+/// event can come late. And once more a day later: GitHub can link a PR to
+/// its merge commit hours after the merge (#506).
+pub const MISSED_AFTER: Duration = Duration::from_secs(10 * 60);
+pub const MISSED_AGAIN: Duration = Duration::from_secs(24 * 3600);
+
 /// Runs-list pages read per event kind in one sync.
 pub const MAX_RUN_PAGES: u32 = 5;
 
@@ -3243,6 +3270,9 @@ pub struct LandedWork {
     /// before step 90, and no event landed it. Not one the host's repo
     /// does not have any more.
     pub chain_unread: Option<String>,
+    /// The newest commits on the branch that no event landed and whose PR
+    /// is not asked for yet (rule 119).
+    pub missed: Option<Missed>,
     pub tags: Vec<StoredTag>,
     /// The last read of the tag list, successful or not.
     pub tags_attempt_ms: Option<i64>,
@@ -3298,6 +3328,29 @@ pub struct LandedWork {
     pub passed_due: Vec<String>,
 }
 
+/// Chain commits between two landings that no stored event landed (rule
+/// 119). The newest is the `before` of the event above, so a push that no
+/// event tells of put it there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Missed {
+    /// Newest first, at most `MISSED_PER_SYNC`.
+    pub oids: Vec<String>,
+    /// When the landing below them landed.
+    pub from_ms: i64,
+    /// When the event above them happened: they were on the branch then.
+    pub until: String,
+    pub until_ms: i64,
+}
+
+/// What the host says of `Missed` (rule 119).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MissedRead {
+    /// The commits asked for. They are asked for at most twice.
+    pub asked: Vec<String>,
+    /// An event for each merge found, to store before its landings.
+    pub events: Vec<EventRecord>,
+}
+
 /// What a landed sync read of GitHub's rollups (NEX-333).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RollupsRead {
@@ -3312,6 +3365,8 @@ pub struct RepoLanded {
     pub branch: Option<String>,
     pub commits: Vec<LandedCommit>,
     pub events: Vec<(String, EventState)>,
+    /// What the host says of commits that no event landed (rule 119).
+    pub missed: MissedRead,
     pub runs: Vec<WorkflowRun>,
     /// `None`: the list was not read, or answered 304; keep what is stored.
     pub push: Option<RunsRead>,
@@ -3348,6 +3403,7 @@ impl RepoLanded {
             branch: None,
             commits: Vec::new(),
             events: Vec::new(),
+            missed: MissedRead::default(),
             runs: Vec::new(),
             push: None,
             queue: None,
@@ -4557,6 +4613,7 @@ impl Landings {
         let mut early = RepoLanded::nothing(self.out.repo_db_id);
         early.branch = self.out.branch.clone();
         early.commits = self.out.commits.clone();
+        early.missed = self.out.missed.clone();
         early.events = (self.out.events.iter())
             .filter(|(_, state)| *state != EventState::Unreached)
             .cloned()
@@ -4777,6 +4834,24 @@ pub(crate) async fn read_landings<P: crate::provider::Provider>(
             ),
         }
         steps.mark("below");
+    }
+    if let (Some(missed), Some(branch)) = (&work.missed, &out.branch) {
+        match missed_merges(provider, repo_db_id, &work, branch, missed).await {
+            Ok((read, commits)) => {
+                out.events
+                    .extend((read.events.iter()).map(|e| (e.key.clone(), EventState::Done)));
+                out.commits.extend(commits);
+                out.missed = read;
+            }
+            Err(e) if e.stops_all() => return Err(e),
+            // They are asked for again at the next sync.
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "merges with no event in repo {repo_db_id}: {}",
+                e.log_text()
+            ),
+        }
+        steps.mark("missed");
     }
     Ok(Landings {
         now_ms,
@@ -5387,6 +5462,113 @@ async fn below<P: crate::provider::Provider>(
         chain_below,
         reverts: reverts_in(&chain).collect(),
     })
+}
+
+/// The merges that put `missed` on the branch, as their PRs tell them
+/// (rule 119): GitHub sends no event for some. Each becomes an event of its
+/// own. A commit that is no PR's merge commit, nor a commit of the rebase
+/// above it, stays with no landing: who pushed it, and when, is not known.
+async fn missed_merges<P: crate::provider::Provider>(
+    provider: &P,
+    repo_db_id: u64,
+    work: &LandedWork,
+    branch: &str,
+    missed: &Missed,
+) -> crate::Result<(MissedRead, Vec<LandedCommit>)> {
+    let mut read = MissedRead {
+        asked: missed.oids.clone(),
+        events: Vec::new(),
+    };
+    let mut commits = Vec::new();
+    let Some(tip) = missed.oids.first() else {
+        return Ok((read, commits));
+    };
+    let Some(page) = provider.history_from(&work.node_id, tip, None).await? else {
+        return Ok((read, commits));
+    };
+    let chain = first_parents(tip, &page.commits);
+    let mut links: HashMap<String, CommitPr> = (provider
+        .commit_prs(&work.node_id, branch, &missed.oids)
+        .await?)
+        .into_iter()
+        .map(|c| (c.oid.clone(), c))
+        .collect();
+    // GitHub can link no PR to a commit that is a PR's merge commit (#506).
+    if links.values().any(|c| c.merge.is_none()) {
+        let overlap = crate::events::OVERLAP.as_millis() as i64;
+        let (from, to) = (missed.from_ms - overlap, missed.until_ms + overlap);
+        let merged = provider
+            .merged_prs_between(&work.full_name, branch, from, to)
+            .await?;
+        for p in merged.prs {
+            if let Some(c) = links.get_mut(&p.merge_oid) {
+                c.link = PrLink::Pr(p.number);
+                c.facts = Some(p.facts);
+                c.merge = p.merge;
+            }
+        }
+    }
+    let mut until = (missed.until.clone(), missed.until_ms);
+    for (c, oid) in chain.iter().zip(&missed.oids) {
+        let Some(link) = links.remove(oid).filter(|_| c.oid == *oid) else {
+            break;
+        };
+        let (PrLink::Pr(number), facts) = (link.link, link.facts) else {
+            continue;
+        };
+        let (event_key, position) = if let Some(m) = link.merge {
+            // The event above shows that the branch held it by then.
+            if m.at_ms < until.1 {
+                until = (m.at, m.at_ms);
+            }
+            let key = format!("activity:merge-{repo_db_id}-{oid}");
+            read.events.push(EventRecord {
+                key: key.clone(),
+                repo_db_id,
+                kind: "pr_merge".into(),
+                git_ref: format!("refs/heads/{branch}"),
+                before_oid: c.parent.clone(),
+                after_oid: Some(oid.clone()),
+                actor_login: m.by_login,
+                actor_db_id: m.by_db_id,
+                actor_kind: m.by_kind,
+                occurred_at: until.0.clone(),
+                occurred_at_ms: until.1,
+            });
+            (key, 0)
+        } else {
+            // A rebase merge: GitHub names only its last commit.
+            match commits.last() {
+                Some(LandedCommit {
+                    oid: above,
+                    event_key,
+                    position,
+                    pr: PrLink::Pr(n),
+                    ..
+                }) if *n == number
+                    && (chain.iter().find(|a| a.oid == *above))
+                        .is_some_and(|a| a.parent.as_ref() == Some(oid)) =>
+                {
+                    if let Some(e) = read.events.last_mut() {
+                        e.before_oid.clone_from(&c.parent);
+                    }
+                    (event_key.clone(), position + 1)
+                }
+                _ => continue,
+            }
+        };
+        commits.push(LandedCommit {
+            oid: oid.clone(),
+            event_key,
+            position,
+            headline: c.headline.clone(),
+            author_login: c.author_login.clone(),
+            pr: PrLink::Pr(number),
+            pr_facts: facts,
+            reverts: c.reverts.clone(),
+        });
+    }
+    Ok((read, commits))
 }
 
 /// A landed commit to store, with its PR as found.

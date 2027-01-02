@@ -4249,6 +4249,34 @@ No CLI or MCP command starts this optional work.
     - The step makes each repo with no known setting due, so the next sync
       asks at once.
 
+119. Merges that GitHub sends no event for (schema step 118).
+    - GitHub's activity feed leaves out some merges. In January 2027 that
+      was 2 of 963 landings of home-assistant/core and 1 of 263 of
+      NixOS/nixpkgs in 30 days. The commit was on the stored chain with no
+      landing: it was missing from `landed`, and a followed PR never
+      showed the CI on main or its release.
+    - Found by: a mapped event names it as `before`, so the branch held it
+      then; no stored event has it as `after`; and a landing is below it
+      on the chain. Those commits down to that landing are asked for, at
+      most 24 in a sync (`LandedWork::missed`).
+    - Who says so: their PRs. GitHub's own link from the commit comes
+      first, then a search for the PRs merged between the two landings, as
+      GitHub can leave out that link (#506). When the commit is the PR's
+      merge commit, the PR's `mergedAt` and `mergedBy` become an event of
+      the kind `pr_merge`, with the key `activity:merge-<repo>-<commit>`,
+      and its landing. The commits of a rebase below it go to the same
+      event. The time is never later than the event above, which found the
+      commit on the branch.
+    - A commit that no PR names stays with no landing: who pushed it, and
+      when, is not known. One of the two of home-assistant/core is such a
+      commit: GitHub made the merge of its PR twice and names the second.
+    - Asked 10 minutes after the event above at the earliest, as an event
+      can come late, and once more a day later
+      (`main_chain.missed_asked_ms`). A read that fails stores nothing, and
+      the next sync asks again.
+    - When GitHub's own event comes later, it takes the landings, and the
+      event from the PR is removed.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

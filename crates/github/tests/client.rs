@@ -4358,6 +4358,61 @@ mod landed {
         mock.assert_async().await;
     }
 
+    /// Rule 119, a real answer (NixOS/nixpkgs and home-assistant/core,
+    /// 2027-01-02): two merges that GitHub sent no event for. Each says who
+    /// merged it and when, an app with the login its events have. Only a
+    /// PR's own merge commit says so: not a commit inside a rebase.
+    #[tokio::test]
+    async fn a_merge_commit_says_who_merged_it_and_when() {
+        let (server, gh) = setup().await;
+        let queue = "0902b4426e4546b6e24223c2cab680dc66b401df";
+        let person = "b50ff05c5a19b133c39c3eba3f625a8ebaafda69";
+        let pr = |oid: &str, number: u64, at: &str, by: Value| {
+            json!({ "associatedPullRequests": { "nodes": [
+                { "number": number, "merged": true, "baseRefName": "trunk",
+                  "mergeCommit": { "oid": oid }, "title": "t", "author": null,
+                  "mergedAt": at, "mergedBy": by } ] } })
+        };
+        let bot =
+            json!({ "__typename": "Bot", "login": "github-merge-queue", "databaseId": 118344674 });
+        let user = json!({ "__typename": "User", "login": "frenck", "databaseId": 195327 });
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("mergedAt mergedBy { __typename login");
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "c0": pr(queue, 609858, "2027-01-01T15:49:22Z", bot),
+                    "c1": pr(person, 200325, "2026-12-30T13:38:23Z", user.clone()),
+                    "c2": pr(person, 200325, "2026-12-30T13:38:23Z", user),
+                } } }));
+            })
+            .await;
+        let oids = [queue.to_owned(), person.to_owned(), "a".repeat(40)];
+        let got = gh.commit_prs("R_1", "trunk", &oids).await.unwrap();
+        let merges: Vec<_> = got.into_iter().map(|c| c.merge).collect();
+        assert_eq!(
+            merges,
+            [
+                Some(gic_core::landed::Merge {
+                    at: "2027-01-01T15:49:22Z".into(),
+                    at_ms: 1_798_818_562_000,
+                    by_login: Some("github-merge-queue[bot]".into()),
+                    by_db_id: Some(118_344_674),
+                    by_kind: gic_proto::AuthorKind::Bot,
+                }),
+                Some(gic_core::landed::Merge {
+                    at: "2026-12-30T13:38:23Z".into(),
+                    at_ms: 1_798_637_903_000,
+                    by_login: Some("frenck".into()),
+                    by_db_id: Some(195_327),
+                    by_kind: gic_proto::AuthorKind::User,
+                }),
+                None
+            ]
+        );
+        mock.assert_async().await;
+    }
+
     /// NEX-335, a real answer (astral-sh/uv, 2026-11-10): run
     /// 42696859945 on f4dc197fe passed at attempt 2; attempt 1 failed.
     /// An attempt GitHub does not have is `not_found`.
@@ -5823,6 +5878,7 @@ mod landed {
                 })
             };
             let landed = RepoLanded {
+                missed: Default::default(),
                 repo_db_id: 212_613_049,
                 branch: Some("trunk".into()),
                 commits: vec![],

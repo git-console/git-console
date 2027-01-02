@@ -9353,6 +9353,10 @@ pub(super) fn landed_work(
         )
         .and_then(|mut s| s.query_row([repo], |r| r.get(0)).optional())
         .map_err(|e| Error::cache("read the chain's unread commits", e))?;
+    let missed = match &branch {
+        Some(branch) => missed(&tx, repo, branch, from_ms, now_ms)?,
+        None => None,
+    };
     let tags = release_tags(&tx, repo)?;
     let rewritten_ms = rewrites(&tx)?.get(&repo).copied();
     // A stored run in reach that failed or has not finished (NEX-91).
@@ -9684,6 +9688,7 @@ pub(super) fn landed_work(
         chain,
         chain_top,
         chain_unread,
+        missed,
         tags,
         tags_attempt_ms,
         tags_complete_from_ms,
@@ -9701,6 +9706,76 @@ pub(super) fn landed_work(
         checks_due,
         passed_due,
     })
+}
+
+/// The newest commits on the branch that no stored event landed, if their
+/// PR is due to be asked for (rule 119): the `before` of a mapped event is
+/// on the chain with no landing of its own, and a landing is below it. Not
+/// while an event for it is stored: the next walk maps that one.
+fn missed(
+    tx: &Connection,
+    repo: i64,
+    branch: &str,
+    from_ms: i64,
+    now_ms: i64,
+) -> Result<Option<crate::landed::Missed>> {
+    let tip: Option<(i64, String, i64, i64, i64)> = tx
+        .prepare_cached(
+            "SELECT m.seq, e.occurred_at, e.occurred_at_ms, b.seq, b.at FROM events e
+             JOIN landed_commits t ON t.event_key = e.event_key AND t.oid = e.after_oid
+             JOIN main_chain m ON m.repo_db_id = e.repo_db_id AND m.oid = e.before_oid
+             JOIN (SELECT n.seq AS seq, x.occurred_at_ms AS at FROM main_chain n
+                   JOIN landed_commits l ON l.repo_db_id = n.repo_db_id AND l.oid = n.oid
+                   JOIN events x ON x.event_key = l.event_key
+                   WHERE n.repo_db_id = ?1) b ON b.seq < m.seq
+             WHERE e.repo_db_id = ?1 AND e.git_ref = 'refs/heads/' || ?2
+               AND e.occurred_at_ms BETWEEN ?3 AND ?4 AND e.kind <> 'force_push'
+               AND NOT EXISTS (SELECT 1 FROM landed_commits c
+                               WHERE c.repo_db_id = ?1 AND c.oid = m.oid)
+               AND NOT EXISTS (SELECT 1 FROM events a
+                               WHERE a.repo_db_id = ?1 AND a.git_ref = e.git_ref
+                                 AND a.after_oid = m.oid)
+               AND (m.missed_asked_ms IS NULL
+                    OR (e.occurred_at_ms <= ?5 AND m.missed_asked_ms < e.occurred_at_ms + ?6))
+             ORDER BY m.seq DESC, b.seq DESC LIMIT 1",
+        )
+        .and_then(|mut s| {
+            s.query_row(
+                params![
+                    repo,
+                    branch,
+                    from_ms,
+                    now_ms - crate::landed::MISSED_AFTER.as_millis() as i64,
+                    now_ms - crate::landed::MISSED_AGAIN.as_millis() as i64,
+                    crate::landed::MISSED_AGAIN.as_millis() as i64
+                ],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()
+        })
+        .map_err(|e| Error::cache("read merges with no event", e))?;
+    let Some((top, until, until_ms, below, from_ms)) = tip else {
+        return Ok(None);
+    };
+    let oids = tx
+        .prepare_cached(
+            "SELECT oid FROM main_chain WHERE repo_db_id = ?1 AND seq <= ?2 AND seq > ?3
+             ORDER BY seq DESC LIMIT ?4",
+        )
+        .and_then(|mut s| {
+            s.query_map(
+                params![repo, top, below, crate::landed::MISSED_PER_SYNC as i64],
+                |r| r.get(0),
+            )?
+            .collect::<rusqlite::Result<Vec<String>>>()
+        })
+        .map_err(|e| Error::cache("read merges with no event", e))?;
+    Ok(Some(crate::landed::Missed {
+        oids,
+        from_ms,
+        until,
+        until_ms,
+    }))
 }
 
 /// A repo's node ID and its pushes to a branch from `from_ms` on whose
