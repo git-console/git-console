@@ -2528,6 +2528,9 @@ mod journey_line {
         let only_bot = |state: PrState| {
             let mut v = merged_red();
             v.summary.state = state;
+            if state == PrState::Closed {
+                v.landing = None;
+            }
             let c = v.summary.created_at_ms;
             let life = v.detail.as_mut().unwrap().life.as_mut().unwrap();
             life.reviews = vec![bot(c + 9 * HOUR)];
@@ -2549,6 +2552,24 @@ mod journey_line {
             !words.contains("CI on"),
             "a closed PR did not land: {words}"
         );
+    }
+
+    /// A closed PR that a push landed (pytorch/pytorch, curl/curl) keeps
+    /// GitHub's word, and goes on to CI on main and its release.
+    #[test]
+    fn a_closed_pr_that_landed_goes_on_to_main() {
+        let mut v = released();
+        v.summary.state = PrState::Closed;
+        let life = v.detail.as_mut().unwrap().life.as_mut().unwrap();
+        life.merged_at_ms = None;
+        life.journey.as_mut().unwrap().merged_by = None;
+        let said = words(&v, 200);
+        assert!(said.contains("closed +42m · CI on main ✓ · "), "{said}");
+        assert!(said.contains(" · v2.102.0"), "{said}");
+        assert!(!said.contains("merged"), "{said}");
+        let v = on_path(v, Stage::Released, Track::On);
+        let screen = path_rows(&screen_of(IconSet::Unicode, &v, 200, 50));
+        assert!(screen.contains("landed as aaaaaaa"), "{screen}");
     }
 
     /// NEX-393: a bot's review after the person's first review is no note.

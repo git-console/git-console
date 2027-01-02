@@ -16308,6 +16308,10 @@ mod next {
             p.state = PrState::Merged;
             p
         };
+        let closed = |n| PrRecord {
+            state: PrState::Closed,
+            ..failing(n)
+        };
         // 1 asks my review, with auto-merge on (from the list, #942) and
         // a detail of its head: checks and a thread. 3 asks it, with no
         // detail.
@@ -16332,11 +16336,12 @@ mod next {
         // Mine, all failing. 2 has only a detail of an older head: the
         // list read since saw a new one. 5 has a detail of its head with
         // a failing check. 4 merged since, with a detail; 6 too, with no
-        // detail but a landing.
+        // detail but a landing. 7 and 8 are closed: a push landed 7.
         let mut older = failing(2);
         older.details.as_mut().unwrap().head_sha = Some("b".repeat(40));
         stored_detail(&cache, older, facts("BLOCKED", None)).await;
-        let mine = vec![failing(2), merged(4), failing(5), merged(6)];
+        let mut mine = vec![failing(2), merged(4), failing(5), merged(6)];
+        mine.extend([closed(7), closed(8)]);
         cache
             .record_section_fetch(fetch(&Source::Mine.section().key, 300, true, mine))
             .await
@@ -16359,14 +16364,15 @@ mod next {
         });
         cache.record_pr_detail(NOW - 500, d).await.unwrap();
         let commit = (9, NOW - 2_000, "Land it", PrLink::Pr(6));
-        search_more::landed(&cache, &[commit], NOW - 1_000).await;
+        let pushed = (8, NOW - 3_000, "Push it", PrLink::Pr(7));
+        search_more::landed(&cache, &[commit, pushed], NOW - 1_000).await;
         let q = derive(
             cache.next_inputs_with_standings(100, NOW).await.unwrap(),
             NOW,
         );
         let mut numbers: Vec<u64> = q.rows.iter().map(|r| r.pr.id.number).collect();
         numbers.sort_unstable();
-        assert_eq!(numbers, [1, 2, 3, 4, 5, 6], "{:?}", codes(&q));
+        assert_eq!(numbers, [1, 2, 3, 4, 5, 6, 7, 8], "{:?}", codes(&q));
         let standing = |n: u64| {
             let row = q.rows.iter().find(|r| r.pr.id.number == n).unwrap();
             row.standing.clone()
@@ -16374,7 +16380,7 @@ mod next {
         assert_eq!(standing(3), None, "no stored detail: not known");
         assert_eq!(standing(2), None, "a detail of an older head: not known");
         let mut choices = Choices::new();
-        for n in 1..=6 {
+        for n in 1..=8 {
             let follow = Choice {
                 how: How::Follow,
                 at_ms: 1,
@@ -16386,7 +16392,9 @@ mod next {
             let row = followed.rows.iter().find(|r| r.number() == n).unwrap();
             row.standing.clone()
         };
-        for n in [1, 4, 5, 6] {
+        let stages = [7, 8].map(|n| standing(n).unwrap().stage);
+        assert_eq!(stages, [Stage::MainCi, Stage::Closed]);
+        for n in [1, 4, 5, 6, 7, 8] {
             let got = standing(n).expect("a standing");
             assert_eq!(Some(&got), following(n).as_ref(), "#{n}");
         }
@@ -16412,7 +16420,7 @@ mod next {
         }
         // A read that does not ask gives no row one.
         let q = derive(cache.next_inputs(100).await.unwrap(), NOW);
-        assert_eq!(q.rows.len(), 6);
+        assert_eq!(q.rows.len(), 8);
         assert!(q.rows.iter().all(|r| r.standing.is_none()));
     }
 
@@ -23134,6 +23142,139 @@ mod flow_rows {
             .unwrap();
         let whole = super::repos_by_the_whole_read(&cache, Default::default(), later).await;
         assert_eq!((repos.as_slice(), whole.as_slice()), (&[][..], &[][..]));
+    }
+
+    /// A PR that GitHub says is closed, and that a push landed (rule 121),
+    /// goes on to main in each view: PR #70. #71 is closed and nothing
+    /// landed it: `closed`, its end. Its repo is still read for an hour
+    /// after the close, as an issue's fix's: Landed can learn until then
+    /// that a push landed it, and only from that repo.
+    #[tokio::test]
+    async fn a_closed_pr_that_a_push_landed_goes_on_to_main() {
+        use crate::follows::{Choice, Choices, How};
+        use crate::shipped::{Census, CensusPr, Kind, KindRead, Word};
+        use crate::standing::{MainCi, Stage};
+        const HOUR: i64 = 3_600_000;
+        let (_dir, cache) = setup(
+            "closed-landed",
+            vec![ev(21, "push", "refs/heads/main", 'b')],
+        )
+        .await;
+        let closed = |repo, n| PrRecord {
+            state: PrState::Closed,
+            author_login: Some("user1".into()),
+            ..pr(repo, n, "Mine", T - 20 * 60_000)
+        };
+        let fix = PrRecord {
+            author_login: Some("octocat".into()),
+            ..closed(3, 73)
+        };
+        for p in [closed(1, 70), closed(2, 71), closed(1, 74), fix] {
+            let mut d = detail(vec![], vec![]);
+            d.pr = p;
+            // GitHub's `mergeCommit` of a closed PR is none; a test merge
+            // must never find a landing.
+            d.merge_oid = Some(oid('b'));
+            d.life = Some(crate::life::Life {
+                merged_at_ms: None,
+                closed_at_ms: Some(T - 20 * 60_000),
+                reviews: vec![],
+                reviews_total: 0,
+                journey: None,
+            });
+            cache.record_pr_detail(T, d).await.unwrap();
+        }
+        let commits = vec![commit(21, 'b', 0, PrLink::Pr(70), Some("Mine"))];
+        let runs = vec![run(1, 1, "CI", 'b', "success", 1)];
+        let read = listed(landed(commits, &[21], runs), T - 40 * 24 * HOUR);
+        cache.record_landed(read, T, T).await.unwrap();
+
+        let id = |repo, n| PrId {
+            host: Host::github_com(),
+            repo_db_id: repo,
+            number: n,
+        };
+        let view = cache.followed(Default::default(), T).await.unwrap();
+        let stands = |n| {
+            let row = view.rows.iter().find(|r| r.number() == n).unwrap();
+            let s = row.standing.as_ref().unwrap();
+            (s.stage, s.ci, s.since_ms)
+        };
+        let landed_at = T - 21 * 60_000;
+        let on_main = (Stage::Unreleased, MainCi::Passed, Some(landed_at));
+        let end = (Stage::Closed, MainCi::NotKnown, Some(T - 20 * 60_000));
+        assert_eq!((stands(70), stands(71)), (on_main, end));
+        assert_eq!(stands(74), end, "its test merge landed nothing");
+
+        let view = cache.get_pr(id(1, 70)).await.unwrap().unwrap();
+        assert_eq!(view.summary.state, PrState::Closed, "GitHub's own word");
+        assert_eq!(view.landing.unwrap().commits[0].oid, oid('b'));
+        let view = cache.get_pr(id(2, 71)).await.unwrap().unwrap();
+        assert!(view.landing.is_none(), "nothing landed it");
+
+        let listed = |repo, n| CensusPr {
+            repo: pr(repo, n, "", 1).repo,
+            number: n,
+            node_id: format!("PR_{repo}_{n}"),
+            url: format!("https://github.com/org/repo{repo}/pull/{n}"),
+            state: PrState::Closed,
+            is_draft: false,
+            created_at_ms: T - HOUR,
+            merged_at_ms: None,
+            closed_at_ms: Some(T - 20 * 60_000),
+            head_ref: None,
+            base_ref: Some("main".into()),
+            merge_oid: None,
+            labels: vec![],
+            labels_whole: true,
+        };
+        let kind = |kind, prs: Vec<CensusPr>| KindRead {
+            kind,
+            total: prs.len() as u64,
+            hidden: 0,
+            prs,
+        };
+        let census = Census {
+            days: 30,
+            from_ms: T - 30 * 24 * HOUR,
+            to_ms: T,
+            read_at_ms: T,
+            kinds: vec![
+                kind(Kind::Merged, vec![]),
+                kind(Kind::Closed, vec![listed(1, 70), listed(2, 71)]),
+                kind(Kind::Created, vec![]),
+            ],
+        };
+        cache.record_census(census).await.unwrap();
+        let rows = cache.census(T).await.unwrap().unwrap().rows;
+        let shipped = |n| {
+            let row = rows.iter().find(|r| r.pr.number == n).unwrap();
+            let s = row.standing.as_ref().unwrap();
+            ((s.stage, s.ci, s.since_ms), crate::shipped::words(row))
+        };
+        // GitHub's search counts it as closed, and so does Shipped.
+        assert_eq!(shipped(70), (on_main, vec![Word::Closed]));
+        assert_eq!(shipped(71), (end, vec![Word::Closed]));
+
+        // An issue that closed with its fix, in repo 3.
+        let mut issue = issues::issue(3, 72, 100);
+        issue.state = gic_proto::IssueState::Closed;
+        issue.closed_at_ms = Some(T - 20 * 60_000);
+        let fix = &mut issue.fixes.as_mut().unwrap().prs[0];
+        (fix.state, fix.number) = (PrState::Closed, 73);
+        (fix.merged_at_ms, fix.merge_oid) = (None, None);
+        fix.repo.db_id = 3;
+        let tab = issues::tab("t", 100, true, vec![issue]);
+        cache.record_issue_tab(tab).await.unwrap();
+        let follow = Choice {
+            how: How::Follow,
+            at_ms: 1,
+        };
+        let choices = Choices::from([(issues::id(3, 72).to_string(), follow)]);
+        for (at, want) in [(T, &[1, 2, 3][..]), (T + HOUR, &[1])] {
+            let repos = cache.followed_repos(choices.clone(), at).await.unwrap();
+            assert_eq!(repos, want);
+        }
     }
 
     /// #904: a prerelease is a stop on the way; only a stable release
