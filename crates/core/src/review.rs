@@ -692,8 +692,11 @@ pub fn place(
         let why = file.no_patch_reason().unwrap_or_default();
         return Err(format!("the diff shows no line of {shown}: {why}"));
     };
-    let hunks = crate::diff::parse_patch(patch)
-        .map_err(|e| format!("gic cannot read the diff of {shown}: {e}"))?;
+    let hunks = crate::diff::parse_patch(patch).map_err(|e| {
+        // The error can quote the patch.
+        let why = crate::text::clean(&e.to_string());
+        format!("gic cannot read the diff of {shown}: {why}")
+    })?;
     let all: Vec<&crate::diff::DiffLine> = hunks.iter().flat_map(|h| &h.lines).collect();
     let find = |want: DiffLine| {
         all.iter()

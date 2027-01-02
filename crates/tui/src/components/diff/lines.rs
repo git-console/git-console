@@ -7,6 +7,17 @@ use ratatui::layout::Rect;
 
 use super::*;
 
+/// The lines a comment on the choice covers.
+struct Chosen {
+    /// From one row of the diff to another, in its own order. `None`: an
+    /// end is a line that `e` added.
+    rows: Option<(usize, usize)>,
+    /// The first and the last row that show an end.
+    shown: (usize, usize),
+    /// Side by side, the lines of one side only: the old one for `true`.
+    side: Option<bool>,
+}
+
 impl DiffView {
     /// The line cursor works here: on the PR's diff, and on the change
     /// since my review. A commit's lines and those between two versions
@@ -42,6 +53,52 @@ impl DiffView {
         Some((first, last))
     }
 
+    /// The sides of the diff that have line `at`: the old one, the new one.
+    fn sides(&self, at: line_card::At) -> (bool, bool) {
+        match at {
+            line_card::At::Row(r) => match self.row_at(r) {
+                Some(Row::Line(l)) => (l.old.is_some(), l.new.is_some()),
+                _ => (false, false),
+            },
+            line_card::At::Ctx(..) => (true, true),
+        }
+    }
+
+    /// The side that line `at` is on: its only one, else `old`.
+    fn side_of(&self, at: line_card::At, old: bool) -> bool {
+        match self.sides(at) {
+            (true, false) => true,
+            (false, true) => false,
+            _ => old,
+        }
+    }
+
+    /// The side a comment on the chosen lines counts on, where one has them
+    /// all: a range of removed lines and the unchanged line under it has
+    /// old numbers. `None`: it goes from one side to the other.
+    fn comment_side(&self, pick: Picked) -> Option<bool> {
+        let ends = [Some(pick.at), pick.from];
+        let only = |want| ends.iter().flatten().any(|at| self.sides(*at) == want);
+        match (only((true, false)), only((false, true))) {
+            (true, true) => None,
+            (true, false) => Some(true),
+            (false, true) => Some(false),
+            (false, false) => Some(pick.old && self.picked_pair()),
+        }
+    }
+
+    /// The ends of the choice in the diff's own order: side by side, a
+    /// removed line can show under an added one that comes after it.
+    fn ends(&self, pick: Picked) -> (line_card::At, line_card::At) {
+        let (a, b) = (pick.from.unwrap_or(pick.at), pick.at);
+        let row = |at| self.rows_of(at).map(|(first, _)| first);
+        let after = match (a, b) {
+            (line_card::At::Row(x), line_card::At::Row(y)) => x > y,
+            _ => row(a) > row(b),
+        };
+        if after { (b, a) } else { (a, b) }
+    }
+
     /// The row the cursor's line starts at.
     pub(super) fn picked_row(&self) -> Option<usize> {
         let (first, _) = self.rows_of(self.picked.get()?.at)?;
@@ -72,8 +129,20 @@ impl DiffView {
     /// The cursor goes to `at`, and a range ends.
     fn pick(&self, at: Option<line_card::At>) {
         let old = self.picked.get().is_some_and(|p| p.old);
-        let from = None;
-        self.picked.set(at.map(|at| Picked { at, from, old }));
+        match at {
+            Some(at) => self.put(at, None, old),
+            None => self.picked.set(None),
+        }
+    }
+
+    /// The cursor on `at`. In one column the line gives the side, so the
+    /// split view goes on from there.
+    fn put(&self, at: line_card::At, from: Option<line_card::At>, old: bool) {
+        self.picked.set(Some(Picked { at, from, old }));
+        if !self.picked_pair() {
+            let old = self.side_of(at, false);
+            self.picked.set(Some(Picked { at, from, old }));
+        }
     }
 
     /// The cursor on the first line from row `p` on.
@@ -81,6 +150,20 @@ impl DiffView {
         if self.picked.get().is_some() {
             let n = self.shown().items.len();
             self.pick(self.first_line(p..n));
+        }
+    }
+
+    /// The first row with a line from the hunk head at row `h` on: the
+    /// next hunk's where `_` folds this one's.
+    pub(super) fn hunk_line(&self, s: &Shown, h: usize) -> Option<usize> {
+        (h..s.items.len()).find(|&p| self.line_at(s.items[p]).is_some())
+    }
+
+    /// After a key that had a cursor (`was`) and left none: `c` is about
+    /// the whole pull request again.
+    pub(super) fn say_no_line(&mut self, was: bool) {
+        if was && self.picked.get().is_none() {
+            self.note("no line to choose here: J chooses one again");
         }
     }
 
@@ -107,9 +190,20 @@ impl DiffView {
             }
             return;
         };
+        // A range that grows stays on its side.
+        let old = if grow {
+            self.side_of(pick.at, pick.old)
+        } else {
+            pick.old
+        };
         let next = {
             let s = self.shown();
-            let other = |p: usize| self.line_of(s.items[p], pick.old).filter(|a| *a != pick.at);
+            let other = |p: usize| {
+                let item = s.items[p];
+                let at = self.line_of(item, old).filter(|a| *a != pick.at)?;
+                let beside = grow && matches!(item, Item::Pair(..));
+                (!beside || self.side_of(at, old) == old).then_some(at)
+            };
             if down {
                 (last + 1..s.items.len()).find_map(other)
             } else {
@@ -128,11 +222,7 @@ impl DiffView {
             return self.note("a comment is on lines of one file");
         }
         let from = grow.then(|| pick.from.unwrap_or(pick.at));
-        self.picked.set(Some(Picked {
-            at: next,
-            from: from.filter(|f| *f != next),
-            ..pick
-        }));
+        self.put(next, from.filter(|f| *f != next), old);
         self.show_picked(CURSOR_MARGIN, self.page.get() + 1);
         // A range can start far off the screen.
         if let Some(n) = self.picked_count() {
@@ -140,22 +230,53 @@ impl DiffView {
         }
     }
 
-    /// The rows that start a line of the range.
+    /// How many lines the range has.
     fn picked_count(&self) -> Option<usize> {
         let pick = self.picked.get()?;
-        let (a, b) = (self.rows_of(pick.at)?, self.rows_of(pick.from?)?);
+        pick.from?;
+        let chosen = self.chosen_lines(pick)?;
         let s = self.shown();
-        let starts = s.items[a.0.min(b.0)..=a.1.max(b.1)].iter().filter(|it| {
-            !matches!(
-                it,
-                Item::Wrap(..) | Item::Pair(_, _, 1..) | Item::Ctx(_, _, 1..)
-            )
-        });
-        Some(
-            starts
-                .filter(|it| self.line_of(**it, pick.old).is_some())
+        // The lines `e` added show between the diff's own.
+        let added = s.items[chosen.shown.0..=chosen.shown.1]
+            .iter()
+            .filter(|it| matches!(it, Item::Ctx(_, _, 0)))
+            .count();
+        let own = match chosen.rows {
+            Some((a, b)) => (a..=b)
+                .filter(|r| self.line_at(Item::Row(*r)).is_some())
+                .filter(|r| self.in_choice(&chosen, line_card::At::Row(*r), 0))
                 .count(),
-        )
+            None => s.items[chosen.shown.0..=chosen.shown.1]
+                .iter()
+                .filter(|it| matches!(it, Item::Row(_) | Item::Pair(_, _, 0)))
+                .filter(|it| self.line_at(**it).is_some())
+                .count(),
+        };
+        Some(own + added)
+    }
+
+    /// What the comment on the choice covers: the colour, the count and
+    /// the comment all come from here.
+    fn chosen_lines(&self, pick: Picked) -> Option<Chosen> {
+        let (a, b) = self.ends(pick);
+        let (x, y) = (self.rows_of(a)?, self.rows_of(b)?);
+        Some(Chosen {
+            rows: match (a, b) {
+                (line_card::At::Row(a), line_card::At::Row(b)) => Some((a, b)),
+                _ => None,
+            },
+            shown: (x.0.min(y.0), x.1.max(y.1)),
+            side: self.comment_side(pick).filter(|_| self.picked_pair()),
+        })
+    }
+
+    /// Line `at`, which shows in row `p`, is one of the chosen lines.
+    fn in_choice(&self, chosen: &Chosen, at: line_card::At, p: usize) -> bool {
+        let between = match (at, chosen.rows) {
+            (line_card::At::Row(r), Some((a, b))) => (a..=b).contains(&r),
+            _ => (chosen.shown.0..=chosen.shown.1).contains(&p),
+        };
+        between && chosen.side.is_none_or(|old| self.side_of(at, old) == old)
     }
 
     /// `h` and `l` where the lines show side by side: the old or the new
@@ -171,7 +292,7 @@ impl DiffView {
         let Some(at) = to(pick.at) else {
             return;
         };
-        let same = at == pick.at && pick.old != old && !self.both_sides(at);
+        let same = at == pick.at && pick.old != old && self.side_of(at, old) != old;
         let from = pick.from.and_then(to).filter(|f| *f != at);
         self.picked.set(Some(Picked { at, from, old }));
         if same {
@@ -183,28 +304,34 @@ impl DiffView {
         }
     }
 
-    /// An unchanged line: it is on both sides.
-    fn both_sides(&self, at: line_card::At) -> bool {
-        match at {
-            line_card::At::Row(r) => {
-                matches!(self.row_at(r), Some(Row::Line(l)) if l.old.is_some() && l.new.is_some())
-            }
-            line_card::At::Ctx(..) => true,
-        }
+    /// Rows `first..=last` of a line are on `screen`: its first one, where
+    /// the cursor shows, or any one when they are too many for it.
+    fn on(screen: &std::ops::Range<usize>, (first, last): (usize, usize)) -> bool {
+        let tall = last - first + 1 >= screen.len();
+        screen.contains(&first) || tall && first < screen.end && last >= screen.start
     }
 
     /// After a key that is not the cursor's: it stays on its line while the
     /// line is on screen, else it goes to the nearest line there.
-    pub(super) fn follow_screen(&self) {
+    pub(super) fn follow_screen(&mut self) {
         let Some(pick) = self.picked.get() else {
             return;
         };
         let screen = self.screen();
-        let at = self.rows_of(pick.at).map(|(first, _)| first);
-        if at.is_some_and(|p| screen.contains(&p)) {
+        let at = self.rows_of(pick.at);
+        if at.is_some_and(|rows| Self::on(&screen, rows)) {
+            // `_` or `/` hid the other end: what shows is what is chosen.
+            if pick.from.is_some_and(|f| self.rows_of(f).is_none()) {
+                self.put(pick.at, None, pick.old);
+                self.note("the other end of the range is hidden: one line is chosen");
+            }
             return;
         }
-        let line = if at.is_some_and(|p| p >= screen.end) {
+        // The sticky rows cover the last one: the end of the diff.
+        if screen.is_empty() {
+            return self.pick_last();
+        }
+        let line = if at.is_some_and(|(first, _)| first >= screen.end) {
             self.first_line(screen.rev())
         } else {
             self.first_line(screen)
@@ -212,24 +339,30 @@ impl DiffView {
         self.pick(line);
     }
 
+    /// The row of the chosen thread, while it is on screen.
+    pub(super) fn chosen_row(&self, s: &Shown) -> Option<usize> {
+        let chosen = self.chosen.as_deref()?;
+        self.screen()
+            .find(|p| matches!(s.items[*p], Item::Thread(k) if self.list[k].node_id == chosen))
+    }
+
     /// `n` and the other thread keys: the cursor goes to the line the
     /// chosen thread is on.
-    pub(super) fn follow_thread(&self) {
+    pub(super) fn follow_thread(&mut self) {
         if self.picked.get().is_none() {
             return;
         }
-        let screen = self.screen();
-        let line = {
-            let s = self.shown();
-            let chosen = self.chosen.as_deref();
-            let row = screen.clone().find(|&p| {
-                matches!(s.items[p], Item::Thread(k)
-                    if chosen == Some(self.list[k].node_id.as_str()))
-            });
-            row.map(|p| (screen.start..p).rev())
+        let row = self.chosen_row(&self.shown());
+        let Some(thread) = row else {
+            return self.follow_screen();
         };
-        let line = line.and_then(|rows| self.first_line(rows));
-        self.pick(line.or_else(|| self.first_line(screen)));
+        // Other threads of the line can be between it and this one.
+        let line = self.first_line((0..thread).rev());
+        let fits = |at| {
+            self.rows_of(at)
+                .is_some_and(|(first, _)| thread - first + 3 <= self.page.get())
+        };
+        self.pick(line.filter(|at| fits(*at)));
     }
 
     /// Scroll so the cursor's line is on screen, `margin` rows from its
@@ -243,6 +376,13 @@ impl DiffView {
         let Some((first, last)) = self.rows_of(pick.at) else {
             return self.pick(self.first_line(self.screen()));
         };
+        if pick.from.is_some_and(|f| self.rows_of(f).is_none()) {
+            self.put(pick.at, None, pick.old);
+        }
+        // Space reads a line with more rows than the screen page by page.
+        if margin == 0 && Self::on(&self.screen(), (first, last)) {
+            return;
+        }
         let (n, covered) = {
             let s = self.shown();
             (s.items.len(), self.covered(&s))
@@ -262,8 +402,8 @@ impl DiffView {
     }
 
     /// The chosen lines on screen, each with its row there and the cells it
-    /// takes of a row `cols` wide after the rail: in the split view, one
-    /// side. The cursor's own row is the `bool`.
+    /// takes of a row `cols` wide after the rail: in the split view, those
+    /// of its side. The cursor's own row is the `bool`.
     pub(super) fn picked_cells(
         &self,
         height: usize,
@@ -272,38 +412,52 @@ impl DiffView {
         let Some(pick) = self.picked.get().filter(|_| self.pane.is_none()) else {
             return Vec::new();
         };
-        let Some((first, last)) = self.rows_of(pick.at) else {
+        let (Some((first, _)), Some(chosen)) = (self.rows_of(pick.at), self.chosen_lines(pick))
+        else {
             return Vec::new();
-        };
-        let (from, to) = match pick.from.and_then(|f| self.rows_of(f)) {
-            Some((a, b)) => (a.min(first), b.max(last)),
-            None => (first, last),
         };
         let s = self.shown();
         let top = self.top.get();
         let (left, right) = side_width(cols);
         let (old, new) = (0..1 + left, 2 + left..3 + left + right);
         let screen = top + self.covered(&s)..(top + height).min(s.items.len());
-        screen
-            .filter(|p| (from..=to).contains(p))
-            .filter_map(|p| {
-                let item = s.items[p];
-                let at = self.line_of(item, pick.old)?;
-                let cells = match (item, at) {
-                    (Item::Pair(l, r, _), line_card::At::Row(x)) if l != r => {
-                        if l == Some(x) {
-                            old.clone()
-                        } else {
-                            new.clone()
-                        }
+        // The rest of a long line: its first row is over the screen.
+        let cursor = first.max(screen.start);
+        let mut cells = Vec::new();
+        for p in screen {
+            let has = |at| self.in_choice(&chosen, at, p);
+            let mut add = |at, cols| {
+                if has(at) {
+                    cells.push((p - top, cols, p == cursor));
+                }
+            };
+            match s.items[p] {
+                // An unchanged line, on one side or on both.
+                Item::Pair(Some(x), Some(y), _) if x == y => {
+                    let at = line_card::At::Row(x);
+                    match chosen.side {
+                        Some(true) => add(at, old.clone()),
+                        Some(false) => add(at, new.clone()),
+                        None => add(at, 0..cols),
                     }
-                    (Item::Pair(..), _) if pick.old => old.clone(),
-                    (Item::Pair(..), _) => new.clone(),
-                    _ => 0..cols,
-                };
-                Some((p - top, cells, p == first))
-            })
-            .collect()
+                }
+                Item::Pair(l, r, _) => {
+                    let line = |x: Option<usize>| self.line_at(Item::Row(x?));
+                    if let Some(at) = line(l) {
+                        add(at, old.clone());
+                    }
+                    if let Some(at) = line(r) {
+                        add(at, new.clone());
+                    }
+                }
+                item => {
+                    if let Some(at) = self.line_at(item) {
+                        add(at, 0..cols);
+                    }
+                }
+            }
+        }
+        cells
     }
 
     /// Draw the chosen lines over the rows: the cursor in the first column,
@@ -347,8 +501,7 @@ impl DiffView {
     }
 
     /// The chosen lines as GitHub names them, or why it takes no comment
-    /// there. Both ends count on one side when they can: a range of
-    /// removed lines and the unchanged line under it has old numbers.
+    /// there.
     fn chosen_place(&self) -> Result<Place, String> {
         const ELSEWHERE: &str = "the PR's diff does not show this line: i goes back to it";
         let pick = self.picked.get().ok_or("no line is chosen")?;
@@ -362,11 +515,7 @@ impl DiffView {
         if pr.diff.head_oid != d.diff.head_oid {
             return Err("the PR has new commits: i goes back to its diff".into());
         }
-        let row = |at| self.rows_of(at).map(|(first, _)| first);
-        let (mut a, mut b) = (pick.from.unwrap_or(pick.at), pick.at);
-        if row(a) > row(b) {
-            std::mem::swap(&mut a, &mut b);
-        }
+        let (a, b) = self.ends(pick);
         let (file, _) = self.old_line(a).ok_or(ELSEWHERE)?;
         let numbers = |at| match at {
             line_card::At::Row(r) => match self.row_at(r) {
@@ -386,9 +535,7 @@ impl DiffView {
             }
         };
         let (a, b) = (numbers(a)?, numbers(b)?);
-        let only = |f: fn(&(Option<u32>, Option<u32>)) -> bool| f(&a) || f(&b);
-        let (removed, added) = (only(|n| n.1.is_none()), only(|n| n.0.is_none()));
-        let old_side = !added && (removed || (pick.old && self.picked_pair()));
+        let old_side = self.comment_side(pick) == Some(true);
         let line = |(old, new): (Option<u32>, Option<u32>)| {
             let (old, new) = (old.map(DiffLine::Old), new.map(DiffLine::New));
             if old_side { old.or(new) } else { new.or(old) }
@@ -401,7 +548,9 @@ impl DiffView {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::{asked, thread_on, view_with};
     use super::*;
+    use gic_core::cache::ThreadRecord;
     use gic_core::diff::PrDiff;
     use gic_proto::{Host, PrRef, PrState};
 
@@ -612,6 +761,323 @@ mod tests {
         v.show_picked(0, 4);
         assert!(seen(&v));
         assert_eq!(words(&mut v), "a.rs, line 3");
+    }
+
+    /// A view of one file with `patch`, and `threads` on it.
+    fn view_of(patch: &str, threads: &[ThreadRecord]) -> DiffView {
+        let mut v = view_with(threads);
+        v.node_id = Some("PR_1".into());
+        v.set_diff(one_file("a", patch), true);
+        v.cols.set(60);
+        v.page.set(11);
+        v
+    }
+
+    fn one_file(head: &str, patch: &str) -> Arc<DiffRows> {
+        let mut d = diff(head).diff.clone();
+        d.files.truncate(1);
+        d.files[0].patch = Some(patch.into());
+        d.files_total = 1;
+        Arc::new(DiffRows::new(d))
+    }
+
+    /// The lines of `patch` that a comment on `place` covers, by their row
+    /// in the diff: on one side only, or from one side to the other all of
+    /// them, as GitHub shows a range.
+    fn covered(v: &DiffView, place: &Place, split: bool) -> Vec<usize> {
+        let d = v.diff.as_ref().unwrap();
+        let line = |r: usize| match &d.rows[r] {
+            Row::Line(l) => Some((l.old, l.new)),
+            _ => None,
+        };
+        let row = |want: DiffLine| {
+            let is = |(old, new): (Option<u32>, Option<u32>)| match want {
+                DiffLine::Old(n) => old == Some(n),
+                DiffLine::New(n) => new == Some(n),
+            };
+            (0..d.rows.len())
+                .find(|r| line(*r).is_some_and(is))
+                .unwrap()
+        };
+        let (a, b) = (place.start.unwrap_or(place.line), place.line);
+        let on = |(old, new): (Option<u32>, Option<u32>)| match (a, b) {
+            _ if !split => true,
+            (DiffLine::Old(_), DiffLine::Old(_)) => old.is_some(),
+            (DiffLine::New(_), DiffLine::New(_)) => new.is_some(),
+            _ => true,
+        };
+        (row(a)..=row(b))
+            .filter(|r| line(*r).is_some_and(on))
+            .collect()
+    }
+
+    /// The rows of the diff that are coloured.
+    fn coloured(v: &DiffView, cols: usize) -> Vec<usize> {
+        let (left, _) = side_width(cols);
+        let s = v.shown();
+        let mut rows: Vec<usize> = v
+            .picked_cells(60, cols)
+            .into_iter()
+            .map(|(p, cells, _)| match s.items[v.top.get() + p] {
+                Item::Row(r) => r,
+                Item::Pair(_, r, _) if cells.start > left => r.unwrap(),
+                Item::Pair(l, _, _) => l.unwrap(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        rows.sort_unstable();
+        rows
+    }
+
+    /// What is coloured is what the comment covers, after any keys and in
+    /// both layouts: the user reads the one and sends the other. The header
+    /// counts the same lines.
+    #[test]
+    fn the_coloured_lines_are_those_the_comment_covers() {
+        let mut checked = 0;
+        for patch in [
+            "@@ -1,3 +1,3 @@\n one\n-two\n-three\n+TWO\n+THREE",
+            // Uneven changes: a row with one side only.
+            "@@ -1,3 +1,2 @@\n-a\n-b\n+x\n z",
+            "@@ -1,2 +1,3 @@\n-a\n+x\n+y\n z",
+            "@@ -1,2 +1,2 @@\n-a\n+x\n k\n@@ -8,2 +8,2 @@\n k\n-b\n+y",
+        ] {
+            let keys = ['j', 'J', 'K', 'h', 'l', '|'];
+            for n in 0..keys.len().pow(5) {
+                let mut v = view_of(patch, &[]);
+                v.page.set(40);
+                v.mode = Mode::Unified;
+                let mut typed = String::from("J");
+                press(&mut v, "J");
+                let mut n = n;
+                for _ in 0..5 {
+                    let key = keys[n % keys.len()];
+                    n /= keys.len();
+                    typed.push(key);
+                    if key == '|' {
+                        v.mode = match v.mode {
+                            Mode::Split => Mode::Unified,
+                            _ => Mode::Split,
+                        };
+                        v.reshow();
+                        v.show_picked(0, 41);
+                    } else {
+                        press(&mut v, &key.to_string());
+                    }
+                }
+                let case = format!("{typed} on {patch:?}");
+                let place = v.chosen_place().unwrap_or_else(|e| panic!("{case}: {e}"));
+                let want = covered(&v, &place, v.mode == Mode::Split);
+                let words = place.words();
+                assert_eq!(coloured(&v, 60), want, "{case}: {words}");
+                if let Some(count) = v.picked_count() {
+                    assert_eq!(count, want.len(), "{case}: {words}");
+                }
+                let cursor = v.picked_cells(60, 60).iter().filter(|c| c.2).count();
+                assert!(cursor > 0, "{case}");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 4 * 6usize.pow(5));
+    }
+
+    /// Side by side, a range that grows stays on its side: a row with no
+    /// line there is passed over.
+    #[test]
+    fn a_range_stays_on_its_side() {
+        for (patch, keys, want) in [
+            (
+                "@@ -1,3 +1,2 @@\n-a\n-b\n+x\n z",
+                "JJ",
+                "a.rs, lines 1 to 2",
+            ),
+            (
+                "@@ -1,2 +1,3 @@\n-a\n+x\n+y\n z",
+                "JhJ",
+                "a.rs, old lines 1 to 2",
+            ),
+        ] {
+            let mut v = view_of(patch, &[]);
+            v.mode = Mode::Split;
+            press(&mut v, keys);
+            assert_eq!(words(&mut v), want, "{keys}");
+        }
+    }
+
+    /// In one column the line gives the side: back side by side, an
+    /// unchanged line has its new number again.
+    #[test]
+    fn one_column_forgets_the_old_side() {
+        let mut v = view();
+        v.mode = Mode::Split;
+        press(&mut v, "Jh");
+        assert_eq!(words(&mut v), "a.rs, old line 1");
+        for (mode, keys) in [(Mode::Unified, "jk"), (Mode::Split, "")] {
+            v.mode = mode;
+            v.reshow();
+            press(&mut v, keys);
+            assert_eq!(words(&mut v), "a.rs, line 1", "{mode:?}");
+        }
+    }
+
+    /// A range with an end that `_` or `/` hides is one line again, and
+    /// says so: the comment never covers lines you do not see.
+    #[test]
+    fn a_hidden_end_ends_the_range() {
+        let patch = "@@ -1 +1 @@\n-a b\n+a  b\n@@ -8,2 +8,2 @@\n k\n-b\n+y";
+        for keys in ["JjJJ", "jjjjJKKK"] {
+            let mut v = view_of(patch, &[]);
+            press(&mut v, keys);
+            assert!(words(&mut v).contains(" to "), "{keys}");
+            press(&mut v, "_");
+            let all = v.picked.get().unwrap();
+            assert_eq!(all.from, None, "{keys}");
+            assert_eq!(coloured(&v, 60).len(), 1, "{keys}");
+            assert!(!words(&mut v).contains(" to "), "{keys}");
+        }
+        let mut v = view_of(patch, &[]);
+        press(&mut v, "JjJJ_");
+        let said = &v.said.as_ref().unwrap().0;
+        assert!(said.contains("one line is chosen"), "{said}");
+    }
+
+    /// `U` and `[` go to the hunk they name, also where hunks follow each
+    /// other with no line between, or where `_` folds one.
+    #[test]
+    fn hunk_keys_put_the_cursor_in_their_hunk() {
+        let patch = "@@ -1 +0,0 @@\n-a\n@@ -5 +3,0 @@\n-b\n@@ -9 +6,0 @@\n-c";
+        for (keys, want) in [
+            ("JU", "a.rs, old line 5"),
+            ("JUU", "a.rs, old line 9"),
+            ("JU[", "a.rs, old line 1"),
+            ("J]", "a.rs, old line 5"),
+            ("J]]", "a.rs, old line 9"),
+            ("J]][", "a.rs, old line 5"),
+        ] {
+            let mut v = view_of(patch, &[]);
+            press(&mut v, keys);
+            assert_eq!(words(&mut v), want, "{keys}");
+        }
+        // The hunk between is only spaces: `_` folds it to its head.
+        let patch = "@@ -1 +0,0 @@\n-a\n@@ -5 +4 @@\n-b c\n+b  c\n@@ -9 +7,0 @@\n-d";
+        for (keys, want) in [("J_]", "a.rs, old line 9"), ("J_][", "a.rs, old line 1")] {
+            let mut v = view_of(patch, &[]);
+            press(&mut v, keys);
+            assert_eq!(words(&mut v), want, "{keys}");
+        }
+        // Nothing but a folded hunk below: the cursor stays.
+        let patch = "@@ -1 +0,0 @@\n-a\n@@ -5 +4 @@\n-b c\n+b  c";
+        let mut v = view_of(patch, &[]);
+        press(&mut v, "J_]");
+        assert_eq!(v.said.as_ref().unwrap().0, "this is the last hunk");
+        assert_eq!(words(&mut v), "a.rs, old line 1");
+    }
+
+    /// Space reads a line that wraps to more rows than the screen page by
+    /// page, and then goes on.
+    #[test]
+    fn space_gets_past_a_long_line() {
+        let patch = format!("@@ -0,0 +1,3 @@\n+{}\n+next\n+last", "word ".repeat(300));
+        let mut v = view_of(&patch, &[]);
+        v.wrap = true;
+        press(&mut v, "J");
+        let mut tops = vec![v.top.get()];
+        for _ in 0..20 {
+            press(&mut v, " ");
+            v.show_picked(0, 12);
+            let rows = v.picked_cells(12, 60);
+            let (n, top) = (v.shown().items.len(), v.top.get());
+            let at = v.picked.get();
+            assert!(rows.iter().any(|r| r.2), "no cursor: {top} of {n}, {at:?}");
+            tops.push(v.top.get());
+        }
+        // Page by page, then it stays at the end.
+        assert!(tops[..4].windows(2).all(|w| w[0] < w[1]), "{tops:?}");
+        assert_eq!(words(&mut v), "a.rs, line 3", "{tops:?}");
+    }
+
+    /// `/` puts its first match on top and the cursor with it.
+    #[test]
+    fn slash_takes_the_cursor_to_its_match() {
+        let mut v = view();
+        press(&mut v, "J/line 5");
+        let (_, answer) = asked(&mut v);
+        v.update(&answer);
+        let top = v.top.get();
+        v.show_picked(0, 12);
+        assert_eq!(v.top.get(), top, "the frame does not scroll back");
+        v.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(words(&mut v), "c.rs, line 1");
+        // Also where its own line still shows, far from the match.
+        press(&mut v, "G");
+        assert_eq!(words(&mut v), "c.rs, line 60");
+        press(&mut v, "/0");
+        let (_, answer) = asked(&mut v);
+        v.update(&answer);
+        v.show_picked(0, 12);
+        assert_eq!(v.top.get(), top);
+        v.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(words(&mut v), "c.rs, line 1");
+        // The arrow keys scroll while the text is typed.
+        press(&mut v, "/");
+        for n in 1..=20 {
+            v.handle_key(KeyEvent::from(KeyCode::Down));
+            v.show_picked(0, 12);
+            assert!(v.top.get() >= top + n, "{n}");
+        }
+    }
+
+    /// `n` and the other thread keys: the cursor is on the thread's line,
+    /// also with another thread of that line between them.
+    #[test]
+    fn a_thread_key_puts_the_cursor_on_its_line() {
+        let on = |id: &str, line| thread_on(id, "a.rs", Some(line), false, &["Why?"]);
+        let patch = "@@ -1,4 +1,4 @@\n one\n two\n three\n four";
+        let mut v = view_of(patch, &[on("A", 2), on("B", 2), on("C", 4)]);
+        for (keys, want) in [
+            ("Jn", "a.rs, line 2"),
+            ("n", "a.rs, line 2"),
+            ("n", "a.rs, line 4"),
+            ("N", "a.rs, line 2"),
+        ] {
+            press(&mut v, keys);
+            v.show_picked(0, 12);
+            assert_eq!(words(&mut v), want, "{keys}");
+        }
+    }
+
+    /// A key that leaves no line to choose says so: `c` is about the whole
+    /// pull request again.
+    #[test]
+    fn a_cursor_that_ends_says_so() {
+        let mut v = view();
+        let mut d = diff("a").diff.clone();
+        d.files[2].patch = None;
+        v.set_diff(Arc::new(DiffRows::new(d)), true);
+        press(&mut v, "J}}");
+        assert!(v.picked.get().is_none());
+        let said = &v.said.as_ref().unwrap().0;
+        assert_eq!(said, "no line to choose here: J chooses one again");
+        press(&mut v, "gJ~");
+        assert!(v.said.is_none(), "Esc ends it on purpose");
+        // Another order of the files.
+        let mut v = view();
+        press(&mut v, "J");
+        let mut d = DiffRows::new(diff("a").diff.clone());
+        d.order = d.order.next();
+        v.set_diff(Arc::new(d), true);
+        let said = &v.said.as_ref().unwrap().0;
+        assert!(said.contains("choose the lines again"), "{said}");
+    }
+
+    /// `y` and the other keys for a file act on the cursor's.
+    #[test]
+    fn the_subject_is_the_cursors_file() {
+        let mut v = view();
+        press(&mut v, "Jjjjjjj");
+        assert_eq!(words(&mut v), "b.rs, line 8");
+        assert_eq!(v.file_at(v.top.get()), Some(0), "a.rs is on top");
+        assert_eq!(v.subject().path, Some(("o/r", "b.rs")));
     }
 
     /// The chosen lines are of the diff on screen: the same diff read again

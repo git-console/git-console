@@ -208,11 +208,13 @@ comment sent them away from it. The same three steps.
   GitHub sends it whole or not at all.
 - With a review pending on GitHub, the thread joins it
   (`addPullRequestReviewThread`) and stays hidden until that review is
-  submitted; the question says so.
+  submitted; the question says so. That mutation takes no commit, so the
+  session reads the head and the pending review again after `y`. It sends
+  nothing when one of them changed.
 
 Checked on github.com with a private sandbox repo (2027-01-02):
 - It takes an unchanged line by either side's number, a range across hunks,
-  and a range from a removed to an added line. A line outside the diff:
+  and a range from a removed to an added line or back. A line outside the diff:
   "Line could not be resolved", and no empty review stays behind. A range
   that ends before it starts: "Start position could not be resolved".
 - A second review while one is pending: "User can only have one pending

@@ -459,10 +459,10 @@ struct BarWrite {
 /// write never loses what was typed.
 type DraftKey = (PrId, WriteKind, Option<String>);
 
-fn draft_key(w: &Write) -> DraftKey {
-    let on = w.target.thread.clone();
-    let on = on.or_else(|| w.target.place.as_ref().map(review::Place::key));
-    (w.target.pr.clone(), w.kind, on)
+fn draft_key(target: &WriteTarget, kind: WriteKind) -> DraftKey {
+    let on = target.thread.clone();
+    let on = on.or_else(|| target.place.as_ref().map(review::Place::key));
+    (target.pr.clone(), kind, on)
 }
 
 /// The `y` menu (NEX-158): what to copy of the item `o` opens. The URL
@@ -1646,7 +1646,8 @@ impl App {
             Ok(text) => text,
             Err(e) => return self.notify(e, true),
         };
-        self.drafts.insert(draft_key(&w), text.clone());
+        self.drafts
+            .insert(draft_key(&w.target, w.kind), text.clone());
         match review::check_body(&text) {
             Ok(body) => {
                 w.body = Some(body.text);
@@ -1837,7 +1838,12 @@ impl App {
             w.body = Some(gic_core::demo::EXAMPLE_TEXT.to_owned());
             self.confirm(w, marks);
         } else if w.kind.needs_body() {
-            self.edit = Some(self.drafts.get(&draft_key(&w)).cloned().unwrap_or_default());
+            self.edit = Some(
+                self.drafts
+                    .get(&draft_key(&w.target, w.kind))
+                    .cloned()
+                    .unwrap_or_default(),
+            );
             self.flow = Some(Flow::Editing(w));
         } else if w.kind == WriteKind::RequestReview {
             // The reviewer last chosen for this PR (NEX-246), by node ID;
@@ -4951,8 +4957,7 @@ impl App {
                     Some(Flow::Sending(_, _, marks)) => marks,
                     _ => None,
                 };
-                self.drafts
-                    .remove(&(target.pr.clone(), *kind, target.thread.clone()));
+                self.drafts.remove(&draft_key(target, *kind));
                 // A merge says how it went (NEX-167): queued and
                 // auto-merge are not merged yet. Each names its PR: the
                 // verbs take it as their object (NEX-200).

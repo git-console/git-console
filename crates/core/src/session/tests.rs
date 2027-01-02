@@ -8235,6 +8235,75 @@ mod writes {
         assert_eq!(*state.writes.lock().unwrap(), [WriteKind::Merge]);
     }
 
+    /// A comment on a line that joins a pending review names no commit, so
+    /// GitHub counts its line at the newest one: a push while the user
+    /// writes sends nothing. Nor does a review that was submitted or
+    /// deleted since.
+    #[tokio::test(start_paused = true)]
+    async fn a_line_comment_waits_for_no_other_commit() {
+        use crate::review::PendingReview;
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("line-comment-again").await;
+        let asked = |head: char, review: Option<&str>| WriteContext {
+            head_oid: head.to_string().repeat(40),
+            state: Some(PrState::Open),
+            pending: review.map(|id| PendingReview {
+                id: id.into(),
+                comments: 1,
+                commit_oid: None,
+            }),
+            ..WriteContext::default()
+        };
+        for (first, then, refused) in [
+            (
+                asked('a', Some("R")),
+                Some(asked('b', Some("R"))),
+                Some("new commits"),
+            ),
+            (
+                asked('a', Some("R")),
+                Some(asked('a', None)),
+                Some("not there any more"),
+            ),
+            (
+                asked('a', Some("R")),
+                Some(asked('a', Some("S"))),
+                Some("not there any more"),
+            ),
+            (asked('a', Some("R")), Some(asked('a', Some("R"))), None),
+            // With no pending review the comment names its commit.
+            (asked('a', None), None, None),
+        ] {
+            let case = format!("{first:?} then {then:?}");
+            state.writes.lock().unwrap().clear();
+            let mut contexts = vec![Ok(first.clone())];
+            contexts.extend(then.map(Ok));
+            state.contexts.lock().unwrap().extend(contexts);
+            run.send(Command::Prepare {
+                target: target(),
+                kind: WriteKind::LineComment,
+            })
+            .await;
+            let u = run.until(is_write_answer).await;
+            assert!(matches!(u, Update::Prepared { .. }), "{u:?}");
+            let mut w = write(WriteKind::LineComment);
+            w.context = first;
+            run.send(Command::Write(w)).await;
+            let u = run.until(is_write_answer).await;
+            match (&u, refused) {
+                (Update::Written { .. }, None) => {}
+                (Update::WriteFailed { message, .. }, Some(why)) => {
+                    assert!(message.contains(why), "{case}: {message}");
+                    assert!(message.contains("nothing was sent"), "{message}");
+                }
+                _ => panic!("{case}: {u:?}"),
+            }
+            let sent = state.writes.lock().unwrap().len();
+            assert_eq!(sent, usize::from(refused.is_none()), "{case}");
+            assert!(state.contexts.lock().unwrap().is_empty(), "{case}");
+        }
+    }
+
     /// NEX-154: every write step is a request the user waits for: the
     /// prepare read, the write, and the read of the PR after it.
     #[tokio::test(start_paused = true)]

@@ -178,8 +178,14 @@ fn c_asks_with_the_lines_it_is_on() {
     });
     let sent = sent.expect("y sends");
     assert_eq!(sent.kind, WriteKind::LineComment);
-    assert_eq!(
-        sent.target.place.unwrap().words(),
-        "src/session.rs, line 84"
-    );
+    let place = sent.target.place.clone().unwrap();
+    assert_eq!(place.words(), "src/session.rs, line 84");
+    // It was sent: the next comment there starts empty.
+    h.app.update(&Update::Written {
+        target: sent.target,
+        kind: sent.kind,
+        refresh_failed: None,
+    });
+    h.press(KeyCode::Char('c'));
+    assert_eq!(draft(&mut h), "", "the comment that was sent");
 }

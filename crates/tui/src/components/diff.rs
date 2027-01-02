@@ -1781,9 +1781,14 @@ impl DiffView {
         // The chosen lines are rows of the diff that leaves.
         if same_rows.is_none() && self.picked.take().is_some() {
             let head = self.diff.as_ref().map(|d| &d.diff.head_oid);
-            if head.is_some_and(|h| *h != diff.diff.head_oid) {
-                self.note("the PR has new commits: choose the lines again");
-            }
+            let why = if head.is_some_and(|h| *h != diff.diff.head_oid) {
+                "the PR has new commits".to_owned()
+            } else if reordered {
+                format!("file order: {}", diff.order.label())
+            } else {
+                "the diff changed".to_owned()
+            };
+            self.note(&format!("{why}: choose the lines again"));
         }
         self.mark_rows(&diff);
         // New rows: `/` searches them again (NEX-296). An answer for the
@@ -3279,6 +3284,7 @@ impl DiffView {
                 });
                 let top = p.saturating_sub(head.unwrap_or(2));
                 self.top.set(top.min(self.max_top()));
+                self.pick_from(p);
             }
             None if self.hunk_ids.is_empty() => self.note("no hunk to see"),
             None if self.found().is_some() && unseen() => {
@@ -3359,17 +3365,17 @@ impl DiffView {
             let s = self.shown();
             // While `/` filters, only to hunks with a match (NEX-296).
             let shows = |h: &usize| !self.search_folds(s.items[*h]);
-            let hunks = s.hunks.iter().copied().filter(shows);
-            // From the line cursor while it is on: `[` goes to the start of
-            // its hunk first.
+            let mut hunks = s.hunks.iter().copied().filter(shows);
             let top = self.top.get();
-            let (after, before) = self
-                .picked_row()
-                .map_or((top + 1, top), |p| (p, p.saturating_sub(2)));
-            if forward {
-                hunks.into_iter().find(|&h| h > after)
-            } else {
-                hunks.into_iter().rev().find(|&h| h <= before)
+            match (self.picked_row(), forward) {
+                // From the line cursor while it is on, to a hunk with a
+                // line for it: `[` goes to the start of its hunk first.
+                (Some(p), true) => hunks.find(|&h| h > p && self.hunk_line(&s, h).is_some()),
+                (Some(p), false) => hunks
+                    .rev()
+                    .find(|&h| self.hunk_line(&s, h).is_some_and(|first| first < p)),
+                (None, true) => hunks.find(|&h| h > top + 1),
+                (None, false) => hunks.rev().find(|&h| h <= top),
             }
         };
         match target {
@@ -3406,6 +3412,9 @@ impl DiffView {
                 _ => false,
             };
             let here = self.top.get() + 2 + usize::from(lower);
+            // The line cursor keeps its line in view, over the thread's row.
+            let chosen = self.picked.get().and_then(|_| self.chosen_row(&shown));
+            let here = chosen.unwrap_or(here);
             let wanted = |p: &usize| match shown.items[*p] {
                 Item::Thread(k) => !open_only || !self.list[k].is_resolved,
                 _ => false,
@@ -3439,6 +3448,7 @@ impl DiffView {
     /// A key or a paste in the `/` input (NEX-296), as in the list. `on`:
     /// the rows were filtered before it.
     fn search_step(&mut self, step: filter_line::Step, on: bool) -> Action {
+        let moves = matches!(step, filter_line::Step::Move(_));
         match step {
             // The rows change when the answer comes; only an emptied
             // query shows them all at once.
@@ -3449,6 +3459,9 @@ impl DiffView {
                 self.top.set(self.top.get().saturating_sub(1));
             }
             filter_line::Step::Move(_) => self.top.set((self.top.get() + 1).min(self.max_top())),
+        }
+        if moves {
+            self.follow_screen();
         }
         Action::Consumed
     }
@@ -3507,6 +3520,7 @@ impl DiffView {
         let kept = anchor.is_some_and(|a| place_of(&self.shown().items, a).is_some());
         if new_query || !kept {
             self.go_to_first_match();
+            self.pick_from(self.top.get());
         }
     }
 
@@ -7894,8 +7908,9 @@ impl Component for DiffView {
     }
 
     fn subject(&self) -> Subject<'_> {
+        // The line cursor's file, while it is on.
         let file = self
-            .file_at(self.top.get())
+            .file_at(self.picked_row().unwrap_or(self.top.get()))
             .and_then(|i| self.files().get(i));
         let path = file.map(|f| (self.pr.pr_ref.full_name.as_str(), f.path.as_str()));
         if let Some(card) = &self.card {
@@ -8135,9 +8150,11 @@ impl Component for DiffView {
         // The user leads now: the diff never moves to resume (NEX-295).
         self.resume = false;
         let top = self.top.get();
+        let picked = self.picked.get().is_some();
         if self.pane.is_some() {
             let action = self.run_pane(index, key);
             self.follow_screen();
+            self.say_no_line(picked);
             return action;
         }
         let action = self.act(index, key);
@@ -8145,14 +8162,15 @@ impl Component for DiffView {
         // or another scope has other lines: it ends there.
         match index {
             _ if self.picked.get().is_none() => {}
-            SCROLL | LINES | HUNK | COMMENT => {}
+            SCROLL | LINES | HUNK | UNSEEN | COMMENT => {}
             COMMITS | SINCE => self.picked.set(None),
             THREAD | OPEN_THREAD => self.follow_thread(),
-            FILE | UNVIEWED | UNSEEN if self.top.get() != top => self.pick_from(self.top.get()),
+            FILE | UNVIEWED if self.top.get() != top => self.pick_from(self.top.get()),
             ENDS if matches!(key.code, KeyCode::Char('g') | KeyCode::Home) => self.pick_from(0),
             ENDS => self.pick_last(),
             _ => self.follow_screen(),
         }
+        self.say_no_line(picked && !matches!(index, CLEAR | COMMITS | SINCE));
         action
     }
 
@@ -8556,7 +8574,7 @@ mod tests {
     use gic_proto::{Host, PrRef, PrState};
 
     /// A view with `threads` and the blocks the cache finds in them.
-    fn view_with(threads: &[ThreadRecord]) -> DiffView {
+    pub(super) fn view_with(threads: &[ThreadRecord]) -> DiffView {
         let code = BodiesCode {
             thread_comments: gic_core::cache::threads_code(threads),
             ..BodiesCode::default()
@@ -9285,7 +9303,7 @@ mod tests {
     }
 
     /// A review thread on `path`, with one comment per text.
-    fn thread_on(
+    pub(super) fn thread_on(
         id: &str,
         path: &str,
         line: Option<u64>,
@@ -10863,7 +10881,7 @@ mod tests {
 
     /// The search the view asks for after a frame, and the session's
     /// answer to it, found as the session finds it.
-    fn asked(v: &mut DiffView) -> (u64, Update) {
+    pub(super) fn asked(v: &mut DiffView) -> (u64, Update) {
         let Some(Command::DiffSearch {
             seq,
             rows,

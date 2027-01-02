@@ -339,7 +339,11 @@ is on:
 | Esc | the cursor goes, the view stays |
 
 The cursor is always on a line you see: a page, a hunk, a file or a
-thread key takes it along. New commits end the choice and say so. The
+thread key takes it along. The coloured lines are those the comment
+covers. Side by side, a range stays on its side, and passes over a row
+with no line there. When `_` or `/` hides one end of a range, one line is
+chosen. New commits and another file order (`O`) end the choice. So does a
+key that leaves no line on screen. Each says so. The
 cursor also works in the change since your review (`i`), on lines that
 the PR's diff has too. Commit steps (`C`) and the line diff of two
 versions have no cursor: their line numbers are not the PR's. GitHub takes
