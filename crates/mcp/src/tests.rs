@@ -364,6 +364,28 @@ fn every_tool_is_read_only_and_mirrors_a_command() {
     assert!(TOOLS.iter().all(|t| !t.sends), "only pr_write_send sends");
 }
 
+/// An agent copies the field names from the tool's text: each is a field
+/// of the tool's rows, and `gic schema` is no help to it.
+#[test]
+fn the_fields_a_tool_names_are_fields_of_its_rows() {
+    let mut tools = vec![];
+    for def in TOOLS {
+        for p in def.params.iter().filter(|p| p.name == "fields") {
+            let named: Vec<String> = p
+                .about
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .map(String::from)
+                .collect();
+            assert!(named.len() >= 4, "{}: {}", def.name, p.about);
+            gic_core::agent::check_fields(&def.command.join(" "), &named).unwrap();
+            tools.push(def.name);
+        }
+    }
+    assert_eq!(tools, ["activity", "landed", "search"]);
+}
+
 /// `pr_write_send` (`--allow-writes`): destructive, not idempotent,
 /// open world; `pr_write_plan`'s arguments and a required `plan_id`.
 #[test]
