@@ -503,6 +503,7 @@ async fn land(cache: &Cache, oid: &str, link: crate::landed::PrLink, now: i64) {
     };
     cache.record_repo_events(events, now).await.unwrap();
     let landed = RepoLanded {
+        links: Vec::new(),
         missed: Default::default(),
         repo_db_id: 7,
         branch: Some("main".into()),

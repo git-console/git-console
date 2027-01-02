@@ -520,7 +520,8 @@ impl Client {
     /// Like `graphql_partial`, for a batch by node ID (`nodes(ids:)`): a
     /// node GitHub cannot find is named in `Answer::gone`, and the rest
     /// of the batch comes with it (#645; live on cli/cli, 2026-11-24:
-    /// one gone ID of 21 gave 20 nodes and a `null`).
+    /// one gone ID of 21 gave 20 nodes and a `null`). The same holds for
+    /// the fields `p{i}` of one `node`, a batch by number.
     pub async fn graphql_nodes<T: DeserializeOwned>(
         &self,
         query: &str,
@@ -1654,6 +1655,9 @@ fn decode<T: DeserializeOwned>(
         match e.path.as_deref() {
             Some([nodes, i]) if nodes.as_str() == Some("nodes") => {
                 i.as_u64().and_then(|i| usize::try_from(i).ok())
+            }
+            Some([node, p]) if node.as_str() == Some("node") => {
+                p.as_str()?.strip_prefix('p')?.parse().ok()
             }
             _ => None,
         }

@@ -3129,6 +3129,14 @@ ALTER TABLE landed_commits ADD COLUMN rollup_counted TEXT
              AND rollup_failed IS NULL
              AND rollup_counted IN ('failed', 'cancelled', 'unclear')));
 "#,
+    // Step 120: a PR closed by the commit that landed it was stored as a
+    // direct push (rule 121). The next sync maps each landing with no PR
+    // again, as step 63 did.
+    r#"
+DELETE FROM landed_events
+  WHERE state = 'done'
+    AND event_key IN (SELECT event_key FROM landed_commits WHERE pr_state = 'none');
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

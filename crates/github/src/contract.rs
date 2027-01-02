@@ -1092,6 +1092,46 @@ fn cases() -> Vec<Case> {
                 }),
             ),
         },
+        // Two commits that one push landed, and what closed the issue and
+        // the PR their messages name.
+        Case {
+            fixtures: &["commit_prs_curl_closed.json"],
+            replay: Replay::Graphql(
+                crate::landed::commit_prs_query(2),
+                json!({
+                    "id": "R_kgDOAAiu0Q",
+                    "o0": "826fa546f0ae33a8d52d8f0c56d0b26bba64a3c5",
+                    "o1": "d7d2ddffbb78aa77baeda65e804f56e5f5292972",
+                }),
+            ),
+        },
+        Case {
+            fixtures: &["closed_prs_curl.json"],
+            replay: Replay::Graphql(
+                crate::landed::closed_prs_query(2),
+                json!({ "id": "R_kgDOAAiu0Q", "n0": 24660, "n1": 24664 }),
+            ),
+        },
+        // The same for a PR that a person closed after the push. The
+        // e-mail addresses are cut from the messages.
+        Case {
+            fixtures: &["commit_prs_node_by_hand.json"],
+            replay: Replay::Graphql(
+                crate::landed::commit_prs_query(2),
+                json!({
+                    "id": "R_kgDOAZ7xsw",
+                    "o0": "b251f4503fa9313bb37ac3e0f441edeaec716e69",
+                    "o1": "d42beaf1b3e77ba7c8c303676b155a5db9cc4a6b",
+                }),
+            ),
+        },
+        Case {
+            fixtures: &["closed_prs_node_by_hand.json"],
+            replay: Replay::Graphql(
+                crate::landed::closed_prs_query(1),
+                json!({ "id": "R_kgDOAZ7xsw", "n0": 68672 }),
+            ),
+        },
         // NEX-162: merged PRs with their title and author, cut to 5.
         Case {
             fixtures: &["merged_cli_trunk.json"],

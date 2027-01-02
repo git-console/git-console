@@ -1083,7 +1083,7 @@ only when the stored field of its own direction is 0.
     `unknown`. The PR is the merged PR into the branch, else the merged
     PR whose merge commit is the commit: a stacked PR merges with the
     layer below as its base, and its merge commit lands on the branch
-    (ratatui#2872). `workflow_runs` holds the Actions runs of `push` (default
+    (ratatui#2872); else a PR that the push itself landed (rule 121). `workflow_runs` holds the Actions runs of `push` (default
     branch only) and `merge_group` (its queue branches), upserted by run
     ID. An upsert writes only a run whose state, attempt, name or times
     changed: the full re-read every 15 minutes rewrote
@@ -4307,6 +4307,28 @@ No CLI or MCP command starts this optional work.
     - A failure with no name says nothing of the branch later: no red
       streak, and a followed PR reads "main CI failed" and is not off
       track (`LandedRow::names_not_read`).
+121. Landings of a PR that GitHub does not call merged (schema step
+    120, data only).
+    - Some projects land a PR by a push of its commits and then close it:
+      pytorch/pytorch, curl/curl, apache/spark, openssl/openssl and
+      nodejs/node. GitHub links no PR to these commits. Each was stored
+      as `none`, a direct push that skipped review: all 451 landings of
+      curl/curl in 30 days, and all 381 of apache/spark (January 2027).
+    - A commit with no merged PR is read for numbers: what it says it
+      closes (`Closes #12`, `Close GH-12`) and links to a PR of its repo
+      (`PR-URL: …/pull/12`). That is only what to ask for. Two facts of
+      GitHub's make the link: the PR's close event names this commit, or
+      the PR holds a commit with this headline or has it as its title
+      (`closed_prs`).
+    - A commit that names a PR which did not merge, with neither fact, is
+      `unknown`, never `none`.
+    - GitHub closes the PR seconds after the push. So each sync asks
+      again for landings of the last hour that are `unknown`, at most 24
+      (`LandedWork::links_due`). A link that is known stays.
+    - The size of such a PR is read once it is closed.
+    - The PR itself stays `closed`: GitHub did not merge it.
+    - The step deletes the `done` mark of each event with a `none`
+      commit, as step 63 did. The next landed sync maps it again, once.
 
 ## Tests the implementation must have
 
