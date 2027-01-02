@@ -983,6 +983,9 @@ impl Update {
 pub enum CopyWhat {
     /// The page's URL.
     Url,
+    /// The URL of the place in a diff (`web::Page::InDiff`): its file, and
+    /// its line when one is known.
+    Place,
     /// Its ref, `owner/name#123` or `owner/name@<oid>`.
     Label,
     /// A PR's number, `#123`.
@@ -8106,7 +8109,10 @@ impl<P: Provider + Send + Sync> Session<P> {
                 })
                 .await;
         };
-        if !self.send(Update::Browsing { url: url.clone() }).await {
+        // A place in a diff adds 70 characters that nobody reads: the
+        // message names the page, and `y` copies the whole link.
+        let shown = crate::web::without_place(&url).to_owned();
+        if !self.send(Update::Browsing { url: shown.clone() }).await {
             return false;
         }
         let updates = self.updates.clone();
@@ -8120,11 +8126,11 @@ impl<P: Provider + Send + Sync> Session<P> {
             let message = match opened {
                 Ok(crate::web::Opened::Started) => return,
                 Ok(crate::web::Opened::NoDisplay) => {
-                    format!("no display to open a browser on; open it yourself: {url}")
+                    format!("no display to open a browser on; open it yourself: {shown}")
                 }
                 Err(e) => {
                     tracing::warn!("opening the browser failed: {e}");
-                    format!("cannot open the browser: {e}; the page is {url}")
+                    format!("cannot open the browser: {e}; the page is {shown}")
                 }
             };
             let _ = updates.send(Update::BrowseFailed { message }).await;

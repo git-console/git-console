@@ -73,7 +73,7 @@ use gic_core::markdown::{BodiesCode, HiddenCode};
 use gic_core::review::{self, WriteKind};
 use gic_core::session::{Command, Update};
 use gic_core::syntax::{Colour, LineColours, paint};
-use gic_core::web::Page;
+use gic_core::web::{DiffLine, Page};
 use gic_core::xray::compare::Size;
 use gic_core::xray::version_diff::Kind;
 use gic_proto::PrId;
@@ -3804,6 +3804,85 @@ impl DiffView {
         // The new read takes the place of the one before.
         self.card_left = false;
         Action::Send(read)
+    }
+
+    /// What `o` opens: the diff on GitHub, at the place on screen. New line
+    /// comments belong in the browser (founder, 2026-09-25), so it opens
+    /// where they are written: the line of the chosen thread, else the
+    /// first line on screen of the file in view, else that file.
+    fn page_here(&self) -> Page {
+        let repo = self.pr.pr_ref.full_name.clone();
+        let page = match (&self.versions, self.shown_commit()) {
+            (Some(v), _) => Page::Range {
+                repo,
+                from: v.a.clone(),
+                to: v.b.clone(),
+            },
+            // The numbers are the commit's: in the PR's files they name
+            // other lines.
+            (None, Some(c)) => Page::Commit {
+                repo,
+                oid: c.oid.clone(),
+            },
+            (None, None) => Page::Pr {
+                repo,
+                number: self.pr.pr_ref.number,
+                files: true,
+            },
+        };
+        let Some((file, line)) = self.place_here() else {
+            return page;
+        };
+        Page::InDiff {
+            page: Box::new(page),
+            path: self.files()[file].path.clone(),
+            line,
+        }
+    }
+
+    fn place_here(&self) -> Option<(usize, Option<DiffLine>)> {
+        let shown = self.shown();
+        let chosen = self.on_screen().find(|&p| {
+            matches!(shown.items[p], Item::Thread(k)
+                if self.chosen.as_deref() == Some(&*self.list[k].node_id))
+        });
+        let file = match chosen {
+            Some(p) => self.file_at(p)?,
+            None => self.file_here()?,
+        };
+        let line = |p: usize| {
+            self.github_line(shown.items[p])
+                .filter(|(i, _)| *i == file)
+                .map(|(_, line)| line)
+        };
+        let line = match chosen {
+            // A thread's row is under its line.
+            Some(p) => (0..p).rev().find_map(line),
+            None => self.on_screen().find_map(line),
+        };
+        Some((file, line))
+    }
+
+    /// A line as GitHub's page of this diff numbers it. None for a line
+    /// that `e` added: the page has it only after a click there. None for
+    /// a patch of patches, whose numbers are not the file's.
+    fn github_line(&self, item: Item) -> Option<(usize, DiffLine)> {
+        let r = match item {
+            Item::Row(r) => r,
+            // The new side: a review talks about the new code.
+            Item::Pair(old, new, _) => new.or(old)?,
+            _ => return None,
+        };
+        let Some(Row::Line(l)) = self.row_at(r) else {
+            return None;
+        };
+        if l.inner.is_some() || l.kind == LineKind::NoNewline {
+            return None;
+        }
+        // Since my review, the old side is that commit's, not the PR's.
+        let old = l.old.filter(|_| !self.narrowed());
+        let line = l.new.map(DiffLine::New).or(old.map(DiffLine::Old))?;
+        Some((self.file_of_row(r)?, line))
     }
 
     /// The file of a line, by its index, and the line's number on the old
@@ -7882,10 +7961,6 @@ impl Component for DiffView {
                     None => Action::Consumed,
                 };
             }
-            // New line comments belong in the browser (founder,
-            // 2026-09-25).
-            // GitHub's compare of the two versions: a link to one file in
-            // it needs a SHA-256 of its path, which gic has no crate for.
             (PATH, _) => {
                 let Some(i) = self.file_here() else {
                     self.note("no file on screen");
@@ -7901,21 +7976,7 @@ impl Component for DiffView {
                     }
                 };
             }
-            (BROWSE, _) if self.versions.is_some() => {
-                let v = self.versions.as_ref().expect("guarded");
-                return Action::Send(Command::Browse(Page::Range {
-                    repo: self.pr.pr_ref.full_name.clone(),
-                    from: v.a.clone(),
-                    to: v.b.clone(),
-                }));
-            }
-            (BROWSE, _) => {
-                return Action::Send(Command::Browse(Page::Pr {
-                    repo: self.pr.pr_ref.full_name.clone(),
-                    number: self.pr.pr_ref.number,
-                    files: true,
-                }));
-            }
+            (BROWSE, _) => return Action::Send(Command::Browse(self.page_here())),
             _ => return Action::None,
         }
         Action::Consumed
