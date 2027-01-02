@@ -6390,9 +6390,10 @@ fn a_keystroke_in_a_full_compare_repaints_within_budget() {
         unreachable!()
     };
     let oid = |c: u64| format!("{c:040x}");
-    // `c` on the first version, Enter on the second.
+    // `c` on the first version, where the newest is chosen; `g` and Enter:
+    // the second.
     draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-    for k in ['g', 'c'] {
+    for k in ['g', 'c', 'g'] {
         app.handle_key(KeyEvent::from(KeyCode::Char(k)));
     }
     app.handle_key(KeyEvent::from(KeyCode::Enter));
