@@ -4123,6 +4123,7 @@ mod tests {
                 old,
                 bots_only,
                 why,
+                after_request: None,
             },
         };
         let rows = vec![

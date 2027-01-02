@@ -2694,7 +2694,7 @@ const LETTERS: &[(char, &[&str])] = &[
     ('a', &["accept"]),
     ('b', &["all checks, or folded"]),
     ('c', &["compare with another version"]),
-    ('C', &["checks"]),
+    ('C', &["checks", "checks after the merge"]),
     ('d', &["diff"]),
     ('f', &["filter by value"]),
     ('g', &["first/last", "newest/oldest"]),

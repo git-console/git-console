@@ -402,6 +402,7 @@ mod tests {
         "actor_kind",
         "after",
         "approval_unknown",
+        "after_changes_requested",
         "asked_by",
         "assignees",
         "association",

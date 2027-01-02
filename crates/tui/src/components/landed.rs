@@ -770,6 +770,19 @@ fn c_opens_runs(r: &LandedRow, now_ms: i64) -> bool {
     opens_runs(r) || (r.ci_at(now_ms) != Ci::Pass && !r.oid.is_empty())
 }
 
+/// The runs of this landed commit: for one inside a push its tip's
+/// (NEX-335).
+pub(super) fn runs_of(r: &LandedRow, tz: TimeZone) -> super::runs::RunsView {
+    let (oid, title) = match &r.ci_on {
+        Some(tip) => (
+            tip.clone(),
+            format!("the push's tip, with {}", short_oid(&r.oid)),
+        ),
+        None => (r.oid.clone(), r.headline.clone()),
+    };
+    super::runs::RunsView::new(r.repo.clone(), oid, title, tz)
+}
+
 /// What the CI shown on this commit ran on, in words, when not on the
 /// commit itself (NEX-335): GitHub runs push workflows only on a push's
 /// newest commit.
@@ -2859,20 +2872,7 @@ impl LandedView {
             Goal::Diff | Goal::Xray => false,
         };
         if runs {
-            // NEX-335: a commit inside a push shows its tip's runs.
-            let (oid, title) = match &row.ci_on {
-                Some(tip) => (
-                    tip.clone(),
-                    format!("the push's tip, with {}", short_oid(&row.oid)),
-                ),
-                None => (row.oid.clone(), row.headline.clone()),
-            };
-            return Action::Push(Box::new(super::runs::RunsView::new(
-                row.repo.clone(),
-                oid,
-                title,
-                self.tz.clone(),
-            )));
+            return Action::Push(Box::new(runs_of(row, self.tz.clone())));
         }
         match row.pr {
             PrLink::Pr(number) => {

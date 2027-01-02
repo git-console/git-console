@@ -28,7 +28,7 @@ static BAR: LazyLock<clap::Command> = LazyLock::new(bar_command);
 
 /// Commands the TUI bar knows that the shared grammar does not.
 pub const TUI_ONLY: &[(&str, &str)] = &[
-    ("theme", "Pick the colours, or set a mode or theme"),
+    ("theme", "Light or dark, and the colours"),
     (
         "scope",
         "Show only some repos in every view: a name, owner/name, an org, label:bug, -owner/name, off",

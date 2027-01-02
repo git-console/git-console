@@ -1466,6 +1466,7 @@ pub fn next_row(
         approval_old: row.approvals.old,
         approval_bots_only: row.approvals.bots_only,
         approval_unknown: row.approvals.why.map(|w| w.as_str()),
+        after_changes_requested: row.approvals.after_request.map(|a| a.as_str()),
         trust: duplicates_trust(pr, vis),
     })))
 }
@@ -8862,6 +8863,7 @@ mod golden {
             old: Some(true),
             bots_only: Some(false),
             why: None,
+            after_request: None,
         };
         if let Some(d) = asked.pr.details.as_mut() {
             d.links = None;

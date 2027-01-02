@@ -11426,6 +11426,13 @@
         },
         "NextPr": {
           "properties": {
+            "after_changes_requested": {
+              "description": "What came after the change requests that stand, which GitHub's\ndecision does not say: `pushed` (each is on an older commit than\nthe head) or `asked_again` (each reviewer is asked to review\nagain). `null`: neither, or not known.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "approval_bots_only": {
               "description": "The head's approvals that count are bots' only, by the type\nGitHub gives each account (`/` `approval:bot`). `null`:\nnot known.",
               "type": [
@@ -11726,6 +11733,7 @@
             "approval_old",
             "approval_bots_only",
             "approval_unknown",
+            "after_changes_requested",
             "trust"
           ],
           "type": "object"

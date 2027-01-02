@@ -1840,6 +1840,9 @@ is the form for a column or a cut line; wide is the form for text.
   where someone asked me since my last reply; NEX-426, its rules in
   `docs/specs/issues.md`, "The `:next` issue lane"),
   YOUR MOVE (changes requested, CI failed, or a blocker you can fix;
+  GitHub's decision stays until the reviewer looks again, so WHY says
+  `changes requested, pushed since` when each such review is on an
+  older commit, and `asked again` when each reviewer is asked again;
   or your unsent review on any PR that does not ask your review, #676:
   WHY says `your unsent review · 3 comments`, from the stored detail,
   as the PR view says it; with no stored detail, or one read before

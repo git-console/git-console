@@ -1495,7 +1495,8 @@ impl App {
             Action::None => match keys::find(GLOBAL, &key) {
                 Some(i) if self.global_available(i) => self.run_global(i),
                 _ => {
-                    if let Some(m) = self.top_mut().no_room(&key) {
+                    let no_room = self.top_mut().no_room(&key);
+                    if let Some(m) = no_room.or_else(|| self.not_followable(&key)) {
                         self.say(m);
                     }
                     Action::None
@@ -3984,6 +3985,21 @@ impl App {
         }
     }
 
+    /// `*` on a row that names its PR by number only, and the set does not
+    /// hold it: the PR itself has the key.
+    fn not_followable(&self, key: &KeyEvent) -> Option<Message> {
+        self.followed.as_ref()?;
+        if keys::find(GLOBAL, key) != Some(FOLLOW) || self.typing() {
+            return None;
+        }
+        match self.top().subject().pr {
+            Some(crate::subject::PrAt::Number(_, n)) => Some(Message::info(format!(
+                "open #{n} first: * follows it there"
+            ))),
+            _ => None,
+        }
+    }
+
     /// `*`: the session decides against the follow file what it does
     /// (`follows::toggle`), and `FollowChanged` says it. While the follow
     /// file cannot be read, it is refused: a toggle then would act on no
@@ -5209,6 +5225,10 @@ impl App {
                     saved.words(),
                     home_short(path)
                 )));
+            }
+            // The demo shows the theme and keeps none: no failure.
+            Update::ThemeNotSaved { .. } if self.demo => {
+                self.say(Message::info("theme changed · the demo saves nothing"));
             }
             Update::ThemeNotSaved { message } | Update::NotSaved { message } => {
                 self.say(Message::failure(message.clone()));

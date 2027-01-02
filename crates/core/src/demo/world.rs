@@ -860,7 +860,8 @@ pub(super) fn reviewed(p: &Pr) -> Vec<(&'static str, &'static str, i64, Option<S
         (1204, ..) => vec![(ME, "COMMENTED", DAY, None)],
         (9935, ..) => vec![(LENA, "CHANGES_REQUESTED", 3 * HOUR, None)],
         (_, Approved, PrState::Merged) => vec![(approver(p), "APPROVED", p.upd + HOUR, None)],
-        (_, Approved, _) => vec![(approver(p), "APPROVED", 5 * HOUR, None)],
+        // Of its head: not before its last push.
+        (_, Approved, _) => vec![(approver(p), "APPROVED", p.pushed.min(5 * HOUR), None)],
         _ => vec![],
     }
 }
@@ -868,7 +869,11 @@ pub(super) fn reviewed(p: &Pr) -> Vec<(&'static str, &'static str, i64, Option<S
 /// Who said what on each PR.
 fn reviews(now: Time, p: &Pr) -> Vec<ReviewRecord> {
     (reviewed(p).into_iter())
-        .map(|(who, state, ago, _)| review(now, who, state, ago))
+        .map(|(who, state, ago, on)| ReviewRecord {
+            // The world holds the versions of an open PR only.
+            commit: (p.state == PrState::Open).then(|| on.or_else(|| changes::head_at(p, ago))),
+            ..review(now, who, state, ago)
+        })
         .collect()
 }
 
@@ -1457,9 +1462,10 @@ pub fn census(now: Time, days: u32) -> crate::shipped::Stored {
 
 // ---- landed ----
 
-/// Each landing in the last 24 hours, newest first, by PR number.
+/// Each landing, newest first, by PR number: the last two are some days
+/// old.
 const LANDINGS: &[u64] = &[
-    9918, 4809, 1207, 4805, 4790, 4801, 316, 2207, 9914, 1201, 4798, 9910,
+    9918, 4809, 1207, 4805, 4790, 4801, 316, 2207, 9914, 1201, 4798, 9910, 4772, 301,
 ];
 
 /// Landings whose Tests failed: main is red since #4790.
@@ -1482,7 +1488,8 @@ fn release(p: &Pr) -> Release {
     match p.number {
         9918 | 4809 | 1207 | 4805 | 4790 => Release::NotYet,
         4801 | 4798 => tag("v2.14.0"),
-        316 => Release::NoReleases,
+        4772 => tag("v2.13.0"),
+        316 | 301 => Release::NoReleases,
         2207 => tag("v5.3.1"),
         9914 | 9910 => tag("v3.42.0"),
         1201 => tag("v1.18.0"),
@@ -1495,6 +1502,7 @@ fn released(p: &Pr) -> Option<i64> {
     match release(p) {
         Release::Tag { name, .. } => Some(match name.as_str() {
             "v2.14.0" => 130 * MIN,
+            "v2.13.0" => 5 * DAY,
             "v5.3.1" => 210 * MIN,
             "v3.42.0" => 5 * HOUR,
             "v1.18.0" => 17 * HOUR,
@@ -2512,27 +2520,14 @@ pub fn context(now: Time, number: u64) -> crate::review::WriteContext {
 mod tests {
     use super::*;
 
-    /// A merged PR's landing is as the cache holds it: the cache reads a
-    /// rollup with a landed commit only, so one with no landed commit has
-    /// none, and its standing cannot rest on it.
+    /// Each merged PR has its landing, so its page, Landed and its CI
+    /// checks lead to the same commit.
     #[test]
-    fn a_landing_with_no_commit_has_no_rollup() {
+    fn each_merged_pr_has_its_landed_commit() {
         let now = Time::live(1_800_000_000_000);
-        let mut none = 0;
         for p in PRS.iter().filter(|p| p.state == PrState::Merged) {
-            let landing = pr_view(now, p.number)
-                .landing
-                .expect("a merged PR's landing");
-            if landing.commits.is_empty() {
-                none += 1;
-                assert_eq!(
-                    landing.rollup,
-                    crate::landed::Rollup::NotRead,
-                    "#{}",
-                    p.number
-                );
-            }
+            let landing = (pr_view(now, p.number).landing).expect("a merged PR's landing");
+            assert!(!landing.commits.is_empty(), "#{}", p.number);
         }
-        assert!(none > 0, "no merged PR without a landed commit");
     }
 }

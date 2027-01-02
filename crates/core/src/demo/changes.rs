@@ -553,7 +553,7 @@ pub(super) fn pushes(p: &Pr) -> Vec<(i64, &'static str, Option<String>, String)>
 }
 
 /// The head of an open PR `ago`: the commit a review of then is on.
-fn head_at(p: &Pr, ago: i64) -> Option<String> {
+pub(super) fn head_at(p: &Pr, ago: i64) -> Option<String> {
     let vs = versions(p);
     let v = vs.iter().rev().find(|v| v.ago >= ago)?;
     Some(v.head.clone())
