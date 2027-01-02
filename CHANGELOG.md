@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Changed
+- `gic landed --repo R --sync` and `gic activity --repo R --sync`, and the MCP
+  tools `landed` and `activity` with `repo`, read only that repo from GitHub.
+  Before, they read every repo of your world first: minutes with a few busy ones.
 - Your own pull request no longer offers approve or request changes, which
   GitHub refuses. Once GitHub can merge it, the footer offers `m merge`.
 - The tab key's hint names the tabs there are (`tab/1-4`), and `z` in the

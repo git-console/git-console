@@ -482,14 +482,24 @@ pub async fn source(
                 tracing::info!("PR detail read for a command");
             }
             _ => {
-                let w = gic_core::events::sync_world(
-                    &c.provider,
-                    &c.cache,
-                    &repos,
-                    &follows,
-                    gic_core::time::now_ms,
-                )
-                .await?;
+                let now = gic_core::time::now_ms;
+                let w = match fetch {
+                    gic_cli::Fetch::World(Some(repo)) => {
+                        gic_core::events::sync_repo(
+                            &c.provider,
+                            &c.cache,
+                            &repos,
+                            &follows,
+                            &repo,
+                            now,
+                        )
+                        .await?
+                    }
+                    _ => {
+                        gic_core::events::sync_world(&c.provider, &c.cache, &repos, &follows, now)
+                            .await?
+                    }
+                };
                 tracing::info!(
                     repos = w.repos,
                     new = w.new_events,

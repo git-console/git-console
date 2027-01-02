@@ -12032,6 +12032,46 @@ mod events {
         ids
     }
 
+    /// `landed --repo X --sync` reads X and no other repo: with six busy
+    /// repos, reading them all took minutes. The others stay in my world.
+    #[tokio::test(start_paused = true)]
+    async fn a_sync_of_one_repo_reads_only_that_repo() {
+        fresh_clock();
+        let dir = Dir::new("events-one-repo");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1), pr_in(9, 5)], MIN).await;
+        let state = Arc::new(State::default());
+        for (only, read) in [
+            ("org/repo9", vec![9]),
+            ("ORG/Repo9", vec![9]),
+            ("org/none", vec![]),
+        ] {
+            state.activity_calls.lock().unwrap().clear();
+            let w = crate::events::sync_repo(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                only,
+                clock,
+            )
+            .await
+            .unwrap();
+            assert_eq!(w.repos, read.len(), "{only}");
+            let asked: Vec<u64> = (state.activity_calls.lock().unwrap().iter())
+                .map(|c| c.0)
+                .collect();
+            assert!(asked.iter().all(|r| read.contains(r)), "{only}: {asked:?}");
+            assert_eq!(asked.is_empty(), read.is_empty(), "{only}");
+        }
+        assert_eq!(cache.world_repos(0).await.unwrap(), [7, 9]);
+        assert_eq!(
+            synced(&state, &cache, &[]).await,
+            [7, 9],
+            "then all of them"
+        );
+    }
+
     /// One page of `repo`'s activity with a push to main, event `id`,
     /// `age` ago: a landing to map.
     fn page_of(repo: u64, id: u64, age: Duration, next: Option<&str>) -> Result<ActivityPage> {
