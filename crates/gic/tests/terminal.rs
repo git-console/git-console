@@ -2148,43 +2148,45 @@ fn a_shell_installer_install_is_told_its_command() {
     );
 }
 
-/// A fake GitHub on a loopback port for a debug build
-/// (`GIC_DEBUG_GITHUB_URL`, NEX-174), as `FakeGitHub` in `cli.rs`: the
-/// viewer, and the compare's first query with the head `gone` answered
-/// `null`, as GitHub answers for a commit it collected (doc 34).
-/// Everything else is 404, so the session's syncs fail and store
-/// nothing. Counts the compare queries, and all requests.
 type Count = std::sync::Arc<std::sync::atomic::AtomicUsize>;
-fn gone_head_github(gone: &str) -> (String, Count, Count) {
+
+/// A fake GitHub on a loopback port for a debug build
+/// (`GIC_DEBUG_GITHUB_URL`, NEX-174), as `FakeGitHub` in `cli.rs`. It
+/// answers the viewer. `answer` gets each other request's first line and
+/// body, and gives the JSON; `None` is a 404. Counts all requests.
+fn fake_github(
+    answer: impl Fn(&str, &str) -> Option<String> + Send + Sync + 'static,
+) -> (String, Count) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!(
         "http://127.0.0.1:{}/graphql",
         listener.local_addr().unwrap().port()
     );
-    let asked = std::sync::Arc::new(AtomicUsize::new(0));
     let all = std::sync::Arc::new(AtomicUsize::new(0));
-    let (count, every) = (asked.clone(), all.clone());
-    let gone = gone.to_owned();
+    let every = all.clone();
+    let answer = std::sync::Arc::new(answer);
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { break };
-            let (count, gone) = (count.clone(), gone.clone());
+            let answer = answer.clone();
             every.fetch_add(1, Ordering::SeqCst);
             std::thread::spawn(move || {
                 let mut buf = Vec::new();
                 let mut chunk = [0u8; 8192];
-                let body = loop {
+                let (line, body) = loop {
                     if let Some(end) = find(&buf, b"\r\n\r\n") {
-                        let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
+                        let head = String::from_utf8_lossy(&buf[..end]).into_owned();
                         let length: usize = head
+                            .to_ascii_lowercase()
                             .lines()
                             .find_map(|l| l.strip_prefix("content-length:"))
                             .and_then(|v| v.trim().parse().ok())
                             .unwrap_or(0);
                         if buf.len() >= end + 4 + length {
-                            break String::from_utf8_lossy(&buf[end + 4..end + 4 + length])
-                                .into_owned();
+                            let body = String::from_utf8_lossy(&buf[end + 4..end + 4 + length]);
+                            let line = head.lines().next().unwrap_or_default().to_owned();
+                            break (line, body.into_owned());
                         }
                     }
                     match stream.read(&mut chunk) {
@@ -2201,17 +2203,8 @@ fn gone_head_github(gone: &str) -> (String, Count, Count) {
                             fixture::LOGIN
                         ),
                     )
-                } else if body.contains("object(oid: $a)") && body.contains(&gone) {
-                    count.fetch_add(1, Ordering::SeqCst);
-                    let tree = "e".repeat(40);
-                    (
-                        200,
-                        "",
-                        format!(
-                            "{{\"data\":{{\"node\":{{\"__typename\":\"PullRequest\",\"baseRefOid\":\"{}\",\"repository\":{{\"id\":\"R_1\",\"a\":null,\"b\":{{\"tree\":{{\"oid\":\"{tree}\"}}}}}}}}}}}}",
-                            "f".repeat(40)
-                        ),
-                    )
+                } else if let Some(answer) = answer(&line, &body) {
+                    (200, "", answer)
                 } else {
                     (404, "", "{\"message\":\"Not Found\"}".to_owned())
                 };
@@ -2222,6 +2215,26 @@ fn gone_head_github(gone: &str) -> (String, Count, Count) {
                 );
             });
         }
+    });
+    (url, all)
+}
+
+/// The compare's first query with the head `gone` answered `null`, as
+/// GitHub answers for a commit it collected (doc 34). Everything else is
+/// 404, so the session's syncs fail and store nothing. Counts the
+/// compare queries, and all requests.
+fn gone_head_github(gone: &str) -> (String, Count, Count) {
+    let asked = Count::default();
+    let (count, gone) = (asked.clone(), gone.to_owned());
+    let (url, all) = fake_github(move |_, body| {
+        (body.contains("object(oid: $a)") && body.contains(&gone)).then(|| {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            format!(
+                "{{\"data\":{{\"node\":{{\"__typename\":\"PullRequest\",\"baseRefOid\":\"{}\",\"repository\":{{\"id\":\"R_1\",\"a\":null,\"b\":{{\"tree\":{{\"oid\":\"{}\"}}}}}}}}}}}}",
+                "f".repeat(40),
+                "e".repeat(40)
+            )
+        })
     });
     (url, asked, all)
 }
@@ -2310,6 +2323,75 @@ fn i_on_a_force_push_says_when_the_old_head_is_gone() {
         .unwrap();
     assert_eq!(stored, None, "the cache holds no compare");
 }
+
+/// The first read of a repo runs on a worker of the TUI's runtime, and
+/// its futures go deep. In a debug build it needs more than 2 MiB, the
+/// stack a thread has by default: `cargo run` with one repo in the
+/// config ended with "overflowed its stack" (2027-01-02). The commands
+/// run it on the main thread, which has 8 MiB.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "release builds ignore GIC_DEBUG_GITHUB_URL"
+)]
+fn the_first_read_of_a_repo_fits_in_a_workers_stack() {
+    use std::sync::atomic::Ordering;
+    let _one_at_a_time = serial();
+    let sb = Sandbox::bare("worker-stack");
+    std::fs::write(
+        sb.root.join("config/config.toml"),
+        "[changes]\nrepos = [\"octo/app\"]\n",
+    )
+    .unwrap();
+    // `2027-01-02 11:46 UTC`, as GitHub writes it.
+    let at = gic_core::time::utc_minute(gic_core::time::now_ms())
+        .replace(" UTC", ":00Z")
+        .replace(' ', "T");
+    let landings = Count::default();
+    let read = landings.clone();
+    let (url, _) = fake_github(move |line, body| {
+        if line.starts_with("GET /repos/octo/app ") {
+            Some(REPO_ANSWER.to_owned())
+        } else if line.contains("/activity?") {
+            // A push to main, so that the read asks what landed.
+            let (from, to) = ("b".repeat(40), "a".repeat(40));
+            Some(format!(
+                r#"[{{"id":1,"before":"{from}","after":"{to}","ref":"refs/heads/main","timestamp":"{at}","activity_type":"push","actor":{{"login":"anna","id":9}}}}]"#
+            ))
+        } else if body.contains("search(query: $q") {
+            Some(NOTHING_FOUND.to_owned())
+        } else {
+            // What landed: the deepest request of the read. A 404 ends it.
+            let history = body.contains("history(");
+            read.fetch_add(usize::from(history), Ordering::SeqCst);
+            None
+        }
+    });
+    let mut pty = Pty::spawn_with(
+        &sb,
+        &[
+            // Not a token: the fake never checks it.
+            ("GH_TOKEN", "gic-test-not-a-token"),
+            ("GIC_DEBUG_GITHUB_URL", &url),
+        ],
+    );
+    let secs = Duration::from_secs(10);
+    assert!(pty.until(secs, |s| s.contents().contains("L landed")));
+    // Landed on screen starts the first read at once.
+    pty.master.write_all(b"L").unwrap();
+    pty.until(secs, |_| landings.load(Ordering::SeqCst) > 0);
+    assert!(
+        landings.load(Ordering::SeqCst) > 0,
+        "no read of what landed:\n{}",
+        pty.screen.screen().contents()
+    );
+    pty.master.write_all(b"q").unwrap();
+    assert!(pty.until(secs, |s| s.contents().contains("Nothing waits on you")));
+    assert_eq!(pty.quit().0, Some(0));
+}
+
+const REPO_ANSWER: &str = r#"{"id":7001,"node_id":"R_7001","full_name":"octo/app","private":false,"default_branch":"main"}"#;
+const NOTHING_FOUND: &str = r#"{"data":{"search":{"issueCount":0,"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}"#;
 
 /// Every path under `root`, with its size: what a run may not change.
 fn files_under(root: &Path) -> Vec<(PathBuf, u64)> {

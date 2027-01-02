@@ -239,6 +239,11 @@ actionable.
   Windows; `every_command_fits_in_half_the_main_stack` runs the commands
   under `ulimit -s 4096` on macOS and Linux. When it fails, box the
   future that grew (`Box::pin`), do not raise the limit.
+  The TUI runs the same reads on the runtime's workers: they have 8 MiB
+  too (`WORKER_STACK`). With a thread's default of 2 MiB, a debug build
+  crashed at the first read of a repo (2027-01-02), and no test saw it:
+  each fake host answered 404 before the read went deep.
+  `the_first_read_of_a_repo_fits_in_a_workers_stack` goes deep.
 - `gic completions` (ADR 0040): clap_complete offers hidden flags and
   commands, so `visible` in `main.rs` copies the built grammar without
   them. A new hidden flag or command needs nothing more; the bash check

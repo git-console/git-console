@@ -26,6 +26,8 @@ tool copies the matching section into the GitHub release notes.
 ### Fixed
 - An account with no pull request sees what it can do. Landed and the CI board
   said "not read yet", although there was no repository to read.
+- A debug build (`cargo run`) no longer ends with "overflowed its stack" at the
+  first read of a repository. The released builds had room and did not crash.
 - Landed links a commit to its pull request also where the project closes the
   pull request and does not merge it, as curl, PyTorch, Apache Spark, Node.js,
   OpenSSL, PHP and Go do. Every such change read as a direct push that skipped
