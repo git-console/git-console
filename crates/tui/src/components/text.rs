@@ -383,6 +383,29 @@ pub fn fit(s: &str, max: usize, ellipsis: &str) -> String {
     out
 }
 
+/// `line` in at most `cols` cells, ending in `ellipsis` when cut: a cut
+/// without a mark reads as the whole.
+pub fn cut_line(mut line: Line<'static>, cols: usize, ellipsis: &'static str) -> Line<'static> {
+    if line_width(&line) <= cols {
+        return line;
+    }
+    let mut room = cols.saturating_sub(width(ellipsis));
+    let mut kept = Vec::new();
+    for span in std::mem::take(&mut line.spans) {
+        let cells = span_width(&span);
+        if cells <= room {
+            room -= cells;
+            kept.push(span);
+            continue;
+        }
+        let start = prefix(&span.content, room).0.trim_end().to_owned();
+        kept.push(Span::styled(format!("{start}{ellipsis}"), span.style));
+        break;
+    }
+    line.spans = kept;
+    line
+}
+
 /// A cut of `s` at byte `cut` would leave a part of a bot's `name (bot)`:
 /// where the name and its mark start. A bot never reads as a person
 /// (NEX-441): `fit` cuts the name and keeps the mark, or leaves both out.
@@ -991,6 +1014,26 @@ mod tests {
 
     /// #1027: the cut is the one that each cut of the whole text gives,
     /// and 64 KB takes no 97 s.
+    /// A line cut with no mark reads as the whole.
+    #[test]
+    fn a_cut_line_ends_in_its_mark() {
+        let line = || {
+            Line::from(vec![
+                Span::raw("one · "),
+                Span::raw("two · "),
+                Span::raw("three"),
+            ])
+        };
+        let text = |cols| -> String {
+            let cut = cut_line(line(), cols, "⋯");
+            cut.spans.iter().map(|s| s.content.as_ref()).collect()
+        };
+        assert_eq!(text(17), "one · two · three");
+        assert_eq!(text(16), "one · two · thr⋯");
+        assert_eq!(text(12), "one · two ·⋯");
+        assert_eq!(text(1), "⋯");
+    }
+
     #[test]
     fn a_fact_is_cut_between_parts_in_one_look() {
         let measured = |s: &str, max: usize| {

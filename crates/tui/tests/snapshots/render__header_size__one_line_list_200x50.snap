@@ -51,4 +51,4 @@ expression: wide
 "                                                                                                                       │                                                                                "
 "                                                                                                                       │                                                                                "
 "                                                                                                                       │                                                                                "
-" enter open · : command · j/k move · / filter · r sync · tab/1-9 section · C checks · d diff · p preview · o browser · O overlap · ctrl-d drafts · f values · s sort · q quit · ? all keys              "
+" enter open · : command · j/k move · / filter · r sync · tab/1-4 tabs · C checks · d diff · p preview · o browser · O overlap · ctrl-d drafts · f values · s sort · q quit · ? all keys                 "

@@ -2093,8 +2093,11 @@ before they give it a token.
   leaves no file behind. What you change in a run (a snooze, a sort, a
   scope, a follow, a triage decision, a theme) ends with it.
 - The header's top line says `demo data` on every screen.
-- Read-only mode is on, whatever the environment or a config says.
-  Every write key answers `demo data: nothing is sent`.
+- Read-only mode is on, whatever the environment or a config says. A
+  review, a comment, a merge and the other writes of a PR open their real
+  dialog, with an example text where your editor would open. Its `y`
+  answers `demo data: nothing is sent`. The other write keys (`V`, `R` on
+  a check, the send of Triage) give that answer at once.
 - It writes no terminal link and shows no URL: the demo's pages do not
   exist. The browser key and the copy menu answer `this part is not in
   the demo`.

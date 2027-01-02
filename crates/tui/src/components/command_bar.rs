@@ -703,15 +703,13 @@ impl CommandBar {
             } else if word.starts_with('@') {
                 " No repo in the cache holds that name".to_owned()
             } else {
-                String::new()
+                format!(" No command or key of this view matches {word} · an empty line lists them")
             };
-            if !note.is_empty() {
-                let lines = wrap(&clean(&note), room)
-                    .into_iter()
-                    .map(|l| Line::styled(format!(" {}", l.trim_start()), t.muted))
-                    .collect();
-                return ("esc close".into(), lines);
-            }
+            let lines = wrap(&clean(&note), room)
+                .into_iter()
+                .map(|l| Line::styled(format!(" {}", l.trim_start()), t.muted))
+                .collect();
+            return ("esc close".into(), lines);
         }
         let shown = rows.len().min(PALETTE_ROWS).min(space);
         if shown == 0 {

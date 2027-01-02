@@ -22,6 +22,10 @@ pub type Hint = (&'static str, &'static str);
 /// Between the text and its keys.
 const SEP: &str = " · ";
 
+/// Characters of a filter that `:search` is offered for at most: the line
+/// then fits 80 columns.
+const SEARCH_MAX: usize = 12;
+
 /// The key after a failure.
 pub const RETRY: Hint = ("r", "retries");
 
@@ -44,6 +48,29 @@ pub fn no_match(what: &str, query: &str, within: &str, more: &[Hint], t: &Theme)
     let mut hints = vec![("esc", "clears the filter")];
     hints.extend(more);
     says(&format!("No {what} matches /{query}{within}"), &hints, t)
+}
+
+/// `no_match` in a view of what the cache holds: `/` looks at its own
+/// rows only, so a plain word that none of them has gets the command that
+/// looks everywhere. A filter term (`author:`) means nothing to it.
+pub fn no_match_here(
+    what: &str,
+    query: &str,
+    within: &str,
+    more: &[Hint],
+    t: &Theme,
+) -> Line<'static> {
+    let mut line = no_match(what, query, within, more, t);
+    let word = query.trim();
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '_' | '.' | '/');
+    if !word.is_empty() && word.chars().count() <= SEARCH_MAX && word.chars().all(plain) {
+        line.spans.extend([
+            Span::styled(SEP, t.muted),
+            Span::styled(format!(":search {word}"), t.key),
+            Span::styled(" looks everywhere", t.muted),
+        ]);
+    }
+    line
 }
 
 /// The rows are on their way: the words and the place of every wait.

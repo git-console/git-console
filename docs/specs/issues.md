@@ -90,8 +90,8 @@ config error.
   (`o`, `+`, `-`, `=`). A closed issue whose reason GitHub did not give
   is `?`.
 - **FIX**, the PR GitHub links as closing the issue, with that PR's own
-  state, in this order of precedence: `✓` merged, `✗` CI failing,
-  `☑` approved, `◉` open, `◦` draft. Several PRs: the first by that
+  state, in this order of precedence: `✓` merged, `✗` CI failing or
+  changes requested, `☑` approved, `◉` open, `◦` draft. Several PRs: the first by that
   order, and `+N` after the number. Blank: no PR links the issue. `?`:
   the links were not read. When GitHub links more PRs than Git Console stored
   (`fixes_total` above the stored fixes), the view treats which PR

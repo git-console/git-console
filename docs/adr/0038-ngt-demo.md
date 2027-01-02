@@ -86,7 +86,9 @@ binary checks it (`crates/ngt/tests/terminal.rs`).
   memory and end with the process.
 - **Send a write.** Demo mode turns read-only mode on, and nothing
   turns it off. The session answers every write command as refused,
-  whatever the front-end sends.
+  whatever the front-end sends. Since 2027-01-02 a PR's write opens its
+  real dialog: the first readers of the demo could not learn how a write
+  asks. The dialog's `y` stops in the app and says that nothing is sent.
 - **Start a browser or fill the clipboard**, or write a terminal link
   or show a URL of a demo page: it would lead to whoever has the name on
   GitHub. The demo's logins are no accounts there (checked 2026-12-30;
