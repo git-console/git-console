@@ -24,6 +24,11 @@ jobs:
     permissions:
       contents: read
       security-events: write
+    # Test code is left out: all 8 findings of the first runs were in
+    # tests, and none was a fault. Faults planted in product code are
+    # still found (2027-01-02). `-test` drops the `#[cfg(test)]` modules.
+    env:
+      CODEQL_EXTRACTOR_RUST_OPTION_CARGO_CFG_OVERRIDES: "-test"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,6 +37,10 @@ jobs:
         with:
           languages: rust
           build-mode: none
+          config: |
+            paths-ignore:
+              - crates/*/tests/**
+              - crates/*/benches/**
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
 
   # Scorecard reads the default branch only, so it skips pull requests.
