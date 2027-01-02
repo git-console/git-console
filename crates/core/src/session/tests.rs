@@ -62,8 +62,8 @@ struct State {
     lookups: AtomicU32,
     up: AtomicBool,
     /// What a lookup of a name gives instead of the rules of `Fake::repo`:
-    /// the ID and the name now, or an error. `None`: not found.
-    names: Mutex<std::collections::HashMap<String, Option<Result<(u64, String)>>>>,
+    /// the ID and the name now, or an error.
+    names: Mutex<std::collections::HashMap<String, Result<(u64, String)>>>,
     answers: Mutex<VecDeque<Result<SearchResult>>>,
     /// `job_log` answers (NEX-31).
     job_logs: Mutex<VecDeque<Result<crate::ci::JobLog>>>,
@@ -542,7 +542,7 @@ impl Provider for Fake {
         self.0.lookups.fetch_add(1, Ordering::SeqCst);
         let set = self.0.names.lock().unwrap().remove(full_name);
         match set {
-            Some(Some(Ok((id, name)))) => {
+            Some(Ok((id, name))) => {
                 return Ok(RepoRecord {
                     db_id: id,
                     node_id: format!("R_{id}"),
@@ -550,12 +550,7 @@ impl Provider for Fake {
                     is_private: false,
                 });
             }
-            Some(Some(Err(e))) => return Err(e),
-            Some(None) => {
-                return Err(Error::NotFound {
-                    what: full_name.into(),
-                });
-            }
+            Some(Err(e)) => return Err(e),
             None => {}
         }
         // Review of #795: `renamed/<id>` is `found/<id>` now.
@@ -13192,19 +13187,21 @@ mod events {
         assert_eq!(sync().await, (1, Some(9), says.clone()), "a day later");
         assert_eq!(sync().await, (0, Some(9), says.clone()), "and not again");
 
-        let set = |answer: Option<Result<(u64, String)>>| {
+        let set = |answer: Result<(u64, String)>| {
             (state.names.lock().unwrap()).insert("renamed/9".into(), answer);
         };
         tokio::time::advance(day).await;
-        set(Some(Err(Error::Network {
+        set(Err(Error::Network {
             host: "github.com".into(),
             message: "connection reset".into(),
-        })));
+        }));
         assert_eq!(sync().await, (1, Some(9), says), "a failed lookup");
-        set(None);
+        set(Err(Error::NotFound {
+            what: "renamed/9".into(),
+        }));
         let gone = "[changes] repos not found or not visible: renamed/9".to_owned();
         assert_eq!(sync().await, (1, Some(9), Some(gone)), "a name of no repo");
-        set(Some(Ok((10, "renamed/9".into()))));
+        set(Ok((10, "renamed/9".into())));
         assert_eq!(sync().await, (1, Some(10), None), "another repo took it");
         assert_eq!(sync().await, (0, Some(10), None), "its own name");
     }
