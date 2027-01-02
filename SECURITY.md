@@ -4,10 +4,10 @@ Only the newest release gets security fixes. Update before you report, if
 you can.
 
 ## Reporting a vulnerability
-Do not open a public issue. Use the "Report a vulnerability" button on the
-repository's Security tab: only the maintainers see the report. If you
-cannot see the button, write to @torbenlabs97 on GitHub and ask for a
-private way to send it.
+Do not open a public issue. Use the
+[private report form](https://github.com/git-console/git-console/security/advisories/new):
+only the maintainers see the report. If it does not open, write to
+@torbenlabs97 on GitHub and ask for a private way to send it.
 
 Say what an attacker controls, what they gain, and how to see it: the
 version (`gic --version`), the system, and the steps. Use a repository of
@@ -35,8 +35,8 @@ want it. There is no bounty.
 Not a security issue: what a process that already runs as you can do. It
 can read your files and your `gh` login without Git Console.
 
-The threat model, with each control and its known limits, is in
-`docs/specs/threat-model.md`.
+The [threat model](docs/specs/threat-model.md) has each control and its known
+limits.
 
 ## No telemetry
 
