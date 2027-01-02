@@ -320,7 +320,7 @@ fn took(ms: i64) -> String {
 /// commit statuses.
 fn group(c: &CheckRecord) -> String {
     match (c.kind, c.workflow.as_deref()) {
-        // gic's own heads in faint capitals, as the other views' (NEX-259);
+        // gic's own heads in muted capitals, as the other views' (NEX-259);
         // a workflow keeps its name as GitHub has it.
         (CheckKind::Status, _) => "COMMIT STATUSES".into(),
         (CheckKind::Run, Some(w)) => clean(w),
@@ -884,7 +884,7 @@ impl CiView {
     fn group_line(&self, name: &str, cols: usize, t: &crate::theme::Theme) -> Line<'static> {
         let head = format!("  {name}");
         let Some(words) = self.run_again.get(name) else {
-            return Line::styled(head, t.faint);
+            return Line::styled(head, t.head());
         };
         let room = cols.saturating_sub(width(&head) + 2);
         let text = words
@@ -893,7 +893,7 @@ impl CiView {
             .cloned()
             .unwrap_or_else(|| fit(&words[2], room, t.icons.ellipsis));
         Line::from(vec![
-            Span::styled(head, t.faint),
+            Span::styled(head, t.head()),
             Span::styled(format!("  {text}"), t.muted),
         ])
     }

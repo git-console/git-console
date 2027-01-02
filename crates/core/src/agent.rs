@@ -1918,7 +1918,7 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
     // What waits to ship beside it, only while no release holds it
     // (NEX-407): not beside a placement that is not known.
     let unreleased = (pr.landing.as_ref())
-        .filter(|l| s.state == PrState::Merged && l.waits_for_release())
+        .filter(|l| crate::journey::landed(s.state, Some(l)) && l.waits_for_release())
         .map(|l| unreleased((l.unreleased.as_ref()).map(|u| (&u.unreleased, u.read_failed))));
     let auto_merge = auto_merge_record(pr, now_ms);
     r::PrStatus {
@@ -7387,11 +7387,16 @@ mod golden {
                 unreleased,
                 read_failed: true,
             });
-            let s = pr_status(&v, read + DAY, &vis);
-            (
-                s.get("unreleased").cloned(),
-                s.get("unreleased_unknown").cloned(),
-            )
+            let said = |v: &PrView| {
+                let s = pr_status(v, read + DAY, &vis);
+                let of = |name: &str| s.get(name).cloned();
+                (of("unreleased"), of("unreleased_unknown"))
+            };
+            let merged = said(&v);
+            // The same of a closed PR that a push landed.
+            v.summary.state = PrState::Closed;
+            assert_eq!(said(&v), merged);
+            merged
         };
         let three = || {
             Some(Unreleased::Known(Waiting {

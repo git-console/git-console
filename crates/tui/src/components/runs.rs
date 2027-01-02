@@ -589,7 +589,7 @@ impl RunsView {
             .or_else(|| (d.names_not_read()).then(|| super::landed::NAMES_NOT_READ.to_owned()));
         if let Some(words) = words {
             out.push(Line::from(vec![
-                Span::styled(" OTHER CHECKS ", t.faint),
+                Span::styled(" OTHER CHECKS ", t.head()),
                 Span::styled(format!("{} {words}", t.icons.bad), t.alert),
             ]));
         }
@@ -612,8 +612,8 @@ impl RunsView {
         .map(|o| format!("{} {}", count(o), o.word()))
         .collect();
         let mut line = vec![
-            // A section head in faint capitals (NEX-259).
-            Span::styled(" RUNS ", t.faint),
+            // A section head in muted capitals (NEX-259).
+            Span::styled(" RUNS ", t.head()),
             Span::raw(summary.join(", ")),
         ];
         if d.replaced > 0 {

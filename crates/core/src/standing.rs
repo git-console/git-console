@@ -363,7 +363,7 @@ pub enum Follow {
 pub struct Facts<'a> {
     pub summary: &'a PrSummary,
     pub detail: Option<&'a PrDetailView>,
-    /// `None`: not merged, or not read.
+    /// `None`: it did not land, or not read.
     pub landing: Option<&'a PrLanding>,
     /// When it merged, where no detail says so (the Shipped census).
     pub merged_at_ms: Option<i64>,
@@ -476,13 +476,21 @@ pub fn of(f: &Facts<'_>) -> Standing {
                 },
             )
         }
+        // Landed by a push, and closed: on as a merged one.
+        PrState::Closed if journey::landed(PrState::Closed, f.landing) => {
+            let at = (f.landing.and_then(|l| l.commits.first())).map(|tip| tip.landed_at_ms);
+            merged(f.landing, f.now_ms, at, &journey)
+        }
         PrState::Closed => {
             let since_ms = f.detail.and_then(|d| d.life.as_ref()?.closed_at_ms);
             // It can be opened again: its state is as old as its row.
             let ages = Ages::default().list(Some(f.summary.fetched_at_ms));
             (Stage::Closed, Track::On, ages, End { since_ms, ..end })
         }
-        PrState::Merged => merged(f.landing, f.now_ms, &journey),
+        PrState::Merged => {
+            let at = journey.stage(journey::Kind::Merged).at_ms;
+            merged(f.landing, f.now_ms, at, &journey)
+        }
     };
     standing(stage, track, &ages, end, f.now_ms)
 }
@@ -505,7 +513,8 @@ pub fn of_landing(landing: &PrLanding, now_ms: i64) -> Standing {
         merged_at_ms: None,
         now_ms,
     });
-    let (stage, track, ages, end) = merged(Some(landing), now_ms, &journey);
+    let at = journey.stage(journey::Kind::Merged).at_ms;
+    let (stage, track, ages, end) = merged(Some(landing), now_ms, at, &journey);
     standing(stage, track, &ages, end, now_ms)
 }
 
@@ -812,12 +821,13 @@ fn failing(d: &PrDetailView) -> Option<(u64, Option<i64>)> {
     (!failed.is_empty()).then_some((failed.len() as u64, first))
 }
 
+/// A PR that `journey::landed`, at `merged_at` (`None`: not known).
 fn merged(
     landing: Option<&PrLanding>,
     now_ms: i64,
+    merged_at: Option<i64>,
     j: &journey::Journey,
 ) -> (Stage, Track, Ages, End) {
-    let merged_at = j.stage(journey::Kind::Merged).at_ms;
     let end = End {
         since_ms: merged_at,
         ..End::default()
@@ -2676,6 +2686,36 @@ mod tests {
                 Stage::MergedElsewhere
             ]
         );
+    }
+
+    /// A closed PR that a push landed stands as if GitHub had merged it
+    /// then, off track too, and the log tells its close, then its way on
+    /// main. With no landing it is at its end.
+    #[test]
+    fn a_closed_pr_that_landed_stands_as_a_merged_one() {
+        use crate::follow_log::{Kind, facts};
+        let kinds = |v: &PrView, s: &Standing| -> Vec<Kind> {
+            let found = facts(&v.summary, v.detail.as_ref(), v.landing.as_ref(), s, NOW);
+            found.iter().map(|f| f.kind).collect()
+        };
+        for number in [9918, 9914, 316, 4790, 4809, 4772] {
+            let mut v = view(number);
+            let at = tip(&mut v).landed_at_ms;
+            let life = v.detail.as_mut().unwrap().life.as_mut().unwrap();
+            (life.merged_at_ms, life.closed_at_ms) = (Some(at), Some(at));
+            let merged = of_view(&v, NOW);
+            let mut told = kinds(&v, &merged);
+            v.summary.state = PrState::Closed;
+            (v.detail.as_mut().unwrap().life.as_mut().unwrap()).merged_at_ms = None;
+            let s = of_view(&v, NOW);
+            assert_eq!(s, merged, "#{number}");
+            let merge = told.iter().position(|k| *k == Kind::Merged).unwrap();
+            told[merge] = Kind::Closed;
+            told.sort();
+            assert_eq!(kinds(&v, &s), told, "#{number}");
+            v.landing.as_mut().unwrap().commits.clear();
+            assert_eq!(of_view(&v, NOW).stage, Stage::Closed, "#{number}");
+        }
     }
 
     /// GitHub also removes a PR from the merge queue when the queue merges

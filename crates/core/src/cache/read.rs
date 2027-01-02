@@ -3291,7 +3291,8 @@ type NextStored<'a> = (&'a PrSummary, i64, Option<&'a PrDetailView>);
 ///   one of an older head (`standing::of` drops it), `None`: not known,
 ///   where Following reads one from the row alone.
 /// - Ended: always, as Following: a merged PR's standing rests on its
-///   landing, and a closed one's on its row. The landings of all merged
+///   landing, and a closed one's on its row, or on its landing when a
+///   push landed it (`journey::landed`). The landings of all ended
 ///   rows are read together (`pr_landings_in`), never one per PR (#962).
 fn next_standings(
     conn: &Connection,
@@ -3315,23 +3316,18 @@ fn next_standings(
             (_, d) => Some(d.map(Cow::Borrowed)),
         });
     }
-    let mut merged: Vec<usize> = Vec::new();
+    let mut at: Vec<usize> = Vec::new();
     let mut wanted: Vec<(&PrId, Option<&str>)> = Vec::new();
     for (i, (&(pr, ..), detail)) in prs.iter().zip(&ended).enumerate() {
-        if pr.state == PrState::Merged {
-            let merge = (detail.as_ref().and_then(|d| d.as_deref()))
-                .and_then(|d| d.merge_oid.as_ref())
-                .and_then(|m| m.as_deref());
-            merged.push(i);
-            wanted.push((&pr.id, merge));
+        if pr.state != PrState::Open {
+            let detail = detail.as_ref().and_then(|d| d.as_deref());
+            at.push(i);
+            wanted.push((&pr.id, merge_of(pr.state, detail)));
         }
     }
     let mut landings: Vec<Option<crate::landed::PrLanding>> = vec![None; prs.len()];
-    for (i, landing) in merged
-        .into_iter()
-        .zip(pr_landings_in(conn, &wanted, facts)?)
-    {
-        landings[i] = Some(landing);
+    for (i, landing) in at.into_iter().zip(pr_landings_in(conn, &wanted, facts)?) {
+        landings[i] = landing_of_ended(prs[i].0.state, landing);
     }
     let mut out = Vec::with_capacity(prs.len());
     for ((&(pr, _, read), detail), landing) in prs.iter().zip(ended).zip(landings) {
@@ -4288,7 +4284,7 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId, now_ms: i64) -> Result<O
 }
 
 /// What a PR's standing rests on besides its row (`standing::of`): its
-/// detail and, merged, its landing. The PR view and Following read them
+/// detail and, once it landed, its landing. The PR view and Following read them
 /// by this one rule.
 fn standing_facts(
     conn: &Connection,
@@ -4303,7 +4299,8 @@ fn standing_facts(
 }
 
 /// `standing_facts` on a `detail` read already: the detail as a
-/// standing reads it (`ended_detail`), and a merged PR's landing.
+/// standing reads it (`ended_detail`), and the landing of a PR that
+/// landed (`landing_of_ended`).
 fn standing_facts_of(
     conn: &Connection,
     id: &PrId,
@@ -4313,13 +4310,30 @@ fn standing_facts_of(
     facts: &mut RowFacts<'_>,
 ) -> Result<(Option<PrDetailView>, Option<crate::landed::PrLanding>)> {
     let detail = ended_detail(conn, summary, pk, detail)?;
-    let landing = if summary.state == PrState::Merged {
-        let merge = detail.as_ref().and_then(|d| d.merge_oid.clone()).flatten();
-        Some(pr_landing_in(conn, id, merge.as_deref(), facts)?)
-    } else {
-        None
+    let landing = match summary.state {
+        PrState::Open => None,
+        state => {
+            let merge = merge_of(state, detail.as_ref());
+            landing_of_ended(state, pr_landing_in(conn, id, merge, facts)?)
+        }
     };
     Ok((detail, landing))
+}
+
+/// The merge commit of an ended PR, to find its landing by: GitHub gives
+/// none for a PR that it did not merge.
+fn merge_of(state: PrState, detail: Option<&PrDetailView>) -> Option<&str> {
+    (detail?.merge_oid.as_ref()?.as_deref()).filter(|_| state == PrState::Merged)
+}
+
+/// The landing that an ended PR's standing rests on. A merged one's always:
+/// with no commit it says why. A closed one's only with a commit
+/// (`journey::landed`): else the PR was closed without one.
+pub(super) fn landing_of_ended(
+    state: PrState,
+    landing: crate::landed::PrLanding,
+) -> Option<crate::landed::PrLanding> {
+    crate::journey::landed(state, Some(&landing)).then_some(landing)
 }
 
 /// A PR's detail as its standing reads it (`standing_facts`, `:next`'s
@@ -4980,6 +4994,9 @@ fn issue_probe(
                 ));
             }
             match followed_pr(tx, host, &pr, now_ms, true, row_facts)? {
+                Some(f) if f.may_land(now_ms) => {
+                    (Some((crate::standing::Stage::Review, false)), false)
+                }
                 Some(f) => (
                     f.standing.as_ref().map(|s| (s.stage, s.ended())),
                     f.past_end(now_ms),
@@ -5105,6 +5122,16 @@ impl FollowedPr {
             && self
                 .ended_ms
                 .map_or(self.last_ms < window, |at| at < window)
+    }
+
+    /// Whether it was closed in the last hour and no landing is known: a
+    /// push can have landed it, and Landed asks for that long
+    /// (`LINKS_AGAIN_FOR`).
+    fn may_land(&self, now_ms: i64) -> bool {
+        let again = crate::landed::LINKS_AGAIN_FOR.as_millis() as i64;
+        let stage = self.standing.as_ref().map(|s| s.stage);
+        stage == Some(crate::standing::Stage::Closed)
+            && self.ended_ms.unwrap_or(self.last_ms) > now_ms - again
     }
 }
 
@@ -5349,8 +5376,9 @@ fn followed_pr_of(
 ///   or queue, none an end).
 /// - One not stored: what Landed knows of it (#897), as `followed`; with
 ///   no landing, not known, so not ended.
-/// - A closed one: ended (its stage is `closed`, `standing::of`).
-/// - A merged one, and an issue's fix: its standing, as `followed` reads
+/// - One closed in the last hour: not ended. Landed can learn until then
+///   that a push landed it (`LINKS_AGAIN_FOR`), and only from its repo.
+/// - Another closed one, a merged one, and an issue's fix: its standing, as `followed` reads
 ///   it: 30 days after its end, its stage.
 ///
 /// Over `followed::LIMIT`, the limit holds the ended rows out first
@@ -5368,7 +5396,7 @@ pub(super) fn followed_repos(
 ) -> Result<Vec<u64>> {
     use crate::followed::{FollowedRow, What};
     use crate::follows::Key;
-    use crate::standing::{Follow, Stage};
+    use crate::standing::Follow;
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
@@ -5408,11 +5436,9 @@ pub(super) fn followed_repos(
                     None => (row(What::Pr(id, None), false), None),
                 },
                 Some(PrState::Open) => (row(What::Pr(id, None), false), None),
-                Some(PrState::Closed) => {
-                    (row(What::Pr(id, None), false), Some((Stage::Closed, true)))
-                }
-                Some(PrState::Merged) => {
+                Some(PrState::Closed | PrState::Merged) => {
                     match followed_pr(&tx, host, &id, now_ms, true, &mut row_facts)? {
+                        Some(f) if f.may_land(now_ms) => (row(What::Pr(id, None), false), None),
                         Some(f) => {
                             let end = f.standing.as_ref().map(|s| (s.stage, s.ended()));
                             (row(What::Pr(id, None), f.past_end(now_ms)), end)
@@ -5431,7 +5457,8 @@ pub(super) fn followed_repos(
         // The limit chooses among rows that have not ended: by their
         // standings, so the whole read decides, in its own snapshot.
         tx.commit().map_err(|e| Error::cache("end read", e))?;
-        let view = followed_read(conn, host, login, choices, now_ms, false)?;
+        let mut view = followed_read(conn, host, login, choices, now_ms, false)?;
+        (view.rows).retain(|r| r.follow != Follow::Muted && !r.ended());
         return followed_repos_of(conn, &view.rows);
     }
     let repos = followed_repos_of(&tx, &rows);
@@ -5439,11 +5466,10 @@ pub(super) fn followed_repos(
     repos
 }
 
-/// The stored repos of `rows` that are followed and have not ended: of
-/// each, its own repo and an issue's fix's, in order.
+/// The stored repos of `rows`: of each, its own repo and an issue's
+/// fix's, in order.
 fn followed_repos_of(conn: &Connection, rows: &[crate::followed::FollowedRow]) -> Result<Vec<u64>> {
     let mut repos: Vec<u64> = (rows.iter())
-        .filter(|r| r.follow != crate::standing::Follow::Muted && !r.ended())
         .flat_map(|r| {
             let own = match &r.what {
                 crate::followed::What::Pr(id, _) => id.repo_db_id,

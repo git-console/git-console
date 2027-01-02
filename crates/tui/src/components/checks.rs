@@ -151,8 +151,8 @@ pub(crate) fn summary_line(
             )
         }),
     ];
-    // A section head in faint capitals (NEX-259).
-    let mut spans = vec![Span::styled(" CHECKS ", t.faint)];
+    // A section head in muted capitals (NEX-259).
+    let mut spans = vec![Span::styled(" CHECKS ", t.head())];
     if checks.is_empty() {
         spans.push(Span::raw(none));
     } else if look.is_empty() {

@@ -473,7 +473,7 @@ pub struct PrDetailView {
     wait: super::status::Wait,
     /// What changed since the viewer's latest review, when fetched.
     since_review: Option<SinceReview>,
-    /// Where a merged PR landed, with CI and release (NEX-51).
+    /// Where the PR landed, with CI and release (NEX-51).
     landing: Option<PrLanding>,
     /// The viewer's login: their own comments are not news to them.
     me: Option<String>,
@@ -1273,9 +1273,9 @@ impl PrDetailView {
             return Vec::new();
         };
         let short: String = mine.commit_oid.chars().take(7).collect();
-        // A section head in faint capitals, as the others (NEX-259).
+        // A section head in muted capitals, as the others (NEX-259).
         let mut out = vec![Line::from(vec![
-            Span::styled(" SINCE YOUR REVIEW ", t.faint),
+            Span::styled(" SINCE YOUR REVIEW ", t.head()),
             Span::styled(
                 format!("({}, on {short})", ago(ctx.now_ms, mine.submitted_at_ms)),
                 t.muted,
@@ -1739,8 +1739,8 @@ impl PrDetailView {
                 head.push(Line::raw(""));
             }
             Some(_) => {
-                // Section heads in faint capitals (NEX-259, founder 2026-11-02).
-                let mut title = vec![Span::styled(" DESCRIPTION", t.faint)];
+                // Section heads in muted capitals (NEX-259, founder 2026-11-02).
+                let mut title = vec![Span::styled(" DESCRIPTION", t.head())];
                 if let Some(tasks) = self.doc.as_ref().and_then(|d| d.tasks) {
                     title.push(Span::raw(format!(
                         " · {} of {} tasks done",
@@ -2137,13 +2137,13 @@ impl PrDetailView {
         let t = ctx.theme;
         let Some(c) = &d.conversation else {
             let line = Line::from(vec![
-                Span::styled(" CONVERSATION ", t.faint),
+                Span::styled(" CONVERSATION ", t.head()),
                 Span::styled("not read yet", t.muted),
             ]);
             return wrap_line(&line, cols);
         };
         let head = Line::from(vec![
-            Span::styled(" CONVERSATION ", t.faint),
+            Span::styled(" CONVERSATION ", t.head()),
             Span::raw(count(c.total as usize, "comment")),
         ]);
         let mut out = wrap_line(&head, cols);
@@ -2304,13 +2304,15 @@ impl PrDetailView {
         });
         let open = p.state == PrState::Open;
         let merged_pr = p.state == PrState::Merged;
+        // A push can land a closed PR too.
+        let landed = journey::landed(p.state, self.landing.as_ref());
         let closed_at = match p.state {
             PrState::Closed => life.closed_at_ms,
             _ => None,
         };
         let release = j.stage(Kind::Release);
-        // Merged, and its release waits: the track runs on to now.
-        let waits = merged_pr && release.state == State::None;
+        // Landed, and its release waits: the track runs on to now.
+        let waits = landed && release.state == State::None;
 
         // An open PR that entered the queue and is not in it now: the
         // last removal took it out (NEX-411).
@@ -2514,7 +2516,7 @@ impl PrDetailView {
         }
 
         // CI on the default branch and the first release (NEX-51): only
-        // a merged PR landed.
+        // of a PR that landed.
         // Only a Landed sync knows the default branch; the base branch is
         // not it (review of #577).
         let branch = self
@@ -2533,7 +2535,7 @@ impl PrDetailView {
             (None, why) => why.map_or(String::new(), |why| format!(" · {why}")),
         };
         match (ci.state, j.ci) {
-            _ if !merged_pr => {}
+            _ if !landed => {}
             (State::Done, Some(Ci::Fail)) => parts.push(Part::Said(vec![
                 Span::styled(format!("{ci_name} "), t.muted),
                 Span::styled(if words { "failed" } else { t.icons.bad }, t.alert),
@@ -2577,7 +2579,7 @@ impl PrDetailView {
         let waiting = self.waiting();
         let releases_read = self.releases_read(ctx);
         match release.state {
-            _ if !merged_pr => {}
+            _ if !landed => {}
             State::Done => {
                 let r = j
                     .release
@@ -3195,14 +3197,14 @@ impl PrDetailView {
         let hung = |l: Line<'static>| hang(l, cols);
         if shown.is_empty() && d.requested_reviewers.is_empty() {
             let mut out = vec![Line::from(vec![
-                Span::styled(" REVIEWS ", t.faint),
+                Span::styled(" REVIEWS ", t.head()),
                 Span::raw("none"),
             ])];
             out.extend(requested_cut);
             out.extend(opinions_cut);
             return out.into_iter().flat_map(hung).collect();
         }
-        let mut out = hung(Line::styled(" REVIEWS", t.faint));
+        let mut out = hung(Line::styled(" REVIEWS", t.head()));
         // Each row: who, what, when; as wide as the widest of each.
         let rows: Vec<ReviewRow> = shown
             .iter()
@@ -3310,7 +3312,7 @@ impl PrDetailView {
         let waiting = waits.iter().filter(|w| **w == Some(true)).count();
         let unknown = waits.iter().filter(|w| w.is_none()).count();
         let mut spans = vec![
-            Span::styled(" THREADS ", t.faint),
+            Span::styled(" THREADS ", t.head()),
             Span::raw(format!("{open} open")),
         ];
         if open > 0 {
