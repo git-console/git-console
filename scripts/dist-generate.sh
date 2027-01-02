@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Write .github/workflows/release.yml: dist generates it, and two steps
-# change. Use this, never `dist generate` alone.
+# and the token's rights change. Use this, never `dist generate` alone.
 #
 #   scripts/dist-generate.sh           write it
 #   scripts/dist-generate.sh --check   fail when it is not what this writes
@@ -16,6 +16,11 @@
 # workflow files. So a workflow change on main during a build, or a rehearsal
 # that turns attestations off, would stop the release after every build. The
 # tag names the commit already: `--verify-tag` makes no release without it.
+#
+# The rights of GITHUB_TOKEN: dist gives every job `contents: write`. Only
+# the job that makes the release needs it. The others run build tools and
+# third-party actions, and can now only read. Our Homebrew job uses no
+# GITHUB_TOKEN at all.
 #
 # dist refuses a changed release.yml, so dist-workspace.toml has
 # `allow-dirty = ["ci"]`, and this script does dist's check.
@@ -64,7 +69,26 @@ text = text.replace(old, new)
 target = '--target "$RELEASE_COMMIT"'
 if text.count(target) != 1 or text.count("gh release create") != 1:
     sys.exit("dist-generate: dist's release step changed: read release.yml")
-open(path, "w").write(text.replace(target, "--verify-tag"))
+text = text.replace(target, "--verify-tag")
+for old, new in [
+    (
+        'permissions:\n  "contents": "write"\n\n',
+        'permissions:\n  "contents": "read"\n\n',
+    ),
+    (
+        '  host:\n    needs:\n',
+        '  host:\n    permissions:\n      "contents": "write"\n    needs:\n',
+    ),
+    (
+        '    # publish jobs get escalated permissions\n'
+        '    permissions:\n      "id-token": "write"\n      "packages": "write"\n',
+        '    permissions: {}\n',
+    ),
+]:
+    if text.count(old) != 1:
+        sys.exit("dist-generate: dist's permissions changed: read release.yml")
+    text = text.replace(old, new)
+open(path, "w").write(text)
 PY
 if [ "${1:-}" = --check ]; then
   diff -u "$saved/release" "$release" >&2 || die "$release differs: run scripts/dist-generate.sh"

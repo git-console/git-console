@@ -3085,6 +3085,26 @@ CREATE TABLE IF NOT EXISTS kept_releases (
   FOREIGN KEY (repo_db_id, oid) REFERENCES landed_commits ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 "#,
+    // Step 116: a revert that names its PR, or only the title of what it
+    // reverts, is asked from the host (rule 117). Before, the first was
+    // stored as not known for good, and the second as "reverts nothing".
+    // Both read as not known until a sync reads the chain again. A
+    // landing that left the chain keeps what it had: no sync reads it.
+    r#"
+UPDATE main_chain SET reverts_known = 0 WHERE reverts_known = 2;
+UPDATE main_chain SET reverts_known = 0
+  WHERE reverts_known = 1 AND reverts_oid IS NULL
+    AND EXISTS (SELECT 1 FROM landed_commits c
+                WHERE c.repo_db_id = main_chain.repo_db_id AND c.oid = main_chain.oid
+                  AND c.headline LIKE 'revert%')
+    AND NOT EXISTS (SELECT 1 FROM chain_revert_targets t
+                    WHERE t.repo_db_id = main_chain.repo_db_id AND t.oid = main_chain.oid);
+UPDATE landed_commits SET reverts_known = 0
+  WHERE reverts_known = 1 AND reverts_oid IS NULL AND headline LIKE 'revert%'
+    AND EXISTS (SELECT 1 FROM main_chain m
+                WHERE m.repo_db_id = landed_commits.repo_db_id AND m.oid = landed_commits.oid
+                  AND m.reverts_known = 0);
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

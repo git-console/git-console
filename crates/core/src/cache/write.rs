@@ -5581,7 +5581,7 @@ pub(super) fn record_landed(
                         facts.and_then(|f| f.person_reviewed),
                         // #726: a revert the message names but gic cannot
                         // read stays not known (rule 23).
-                        c.reverts != RevertRead::NotKnown,
+                        c.reverts.is_known(),
                         facts.and_then(|f| f.author_association.as_deref())
                     ],
                     |r| r.get(0),
@@ -6368,6 +6368,7 @@ fn record_chain_reverts(
         .map_err(|e| Error::cache("prepare the chain's revert targets", e))?;
     for (oid, reverts) in &reverts.read {
         let set = match reverts {
+            RevertRead::NotRead => continue,
             RevertRead::NotKnown => not_known.execute(params![repo, oid]),
             r => set.execute(params![repo, oid, r.oid()]),
         }
@@ -6400,6 +6401,25 @@ fn record_chain_reverts(
         [repo],
     )
     .map_err(|e| Error::cache("store the revert targets of landed chain commits", e))?;
+    // And back: a commit can land before the host says what it reverts.
+    tx.execute(
+        "UPDATE landed_commits SET reverts_known = 1, reverts_oid = m.reverts_oid
+         FROM main_chain m
+         WHERE landed_commits.repo_db_id = ?1 AND landed_commits.reverts_known = 0
+           AND m.repo_db_id = landed_commits.repo_db_id AND m.oid = landed_commits.oid
+           AND m.reverts_known = 1",
+        [repo],
+    )
+    .map_err(|e| Error::cache("store the reverts of landings from the chain", e))?;
+    tx.execute(
+        "INSERT INTO landed_revert_targets (repo_db_id, oid, target_oid)
+         SELECT t.repo_db_id, t.oid, t.target_oid FROM chain_revert_targets t
+         JOIN landed_commits c ON c.repo_db_id = t.repo_db_id AND c.oid = t.oid
+         WHERE t.repo_db_id = ?1 AND c.reverts_known = 1 AND c.reverts_oid IS NULL
+         ON CONFLICT DO NOTHING",
+        [repo],
+    )
+    .map_err(|e| Error::cache("store the revert targets of landings from the chain", e))?;
     Ok(())
 }
 
