@@ -2247,7 +2247,8 @@ repo name. `--json` and `--account` are the only flags it takes.
 ## Uninstall
 
 Remove the agent skill first (`gic skill uninstall`, and with `--scope
-project` in each repo where you installed it), and the MCP server from
+project` in each repo where you installed it; the Claude Code plugin:
+`claude plugin uninstall git-console@git-console`), and the MCP server from
 each client you added it to (`claude mcp remove gic`, `codex mcp remove
 gic`; VS Code and Cursor: their MCP settings). Then remove the binary
 the way you installed it (`cargo uninstall git-console`, or delete `gic`
@@ -2264,7 +2265,11 @@ variables move them:
 | Skill (user scope) | `~/.claude/skills/gic`, `~/.agents/skills/gic` | the same, under `%USERPROFILE%` |
 
 Git Console keeps no other file: the token stays with gh or in your
-environment.
+environment. The shell installer also added `. "$HOME/.cargo/env"` to
+`.profile`, `.bashrc`, `.zshrc` and similar files, and made `~/.cargo/env`,
+`~/.cargo/env.fish` and `git-console.env.fish` in fish's `conf.d`. Rust uses
+the first three too: remove them only if you do not have Rust, and remove
+the lines before the files.
 
 ## `gic doctor [--online] [--full] [--verify]`
 

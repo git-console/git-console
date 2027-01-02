@@ -29,11 +29,14 @@ You need [rustup](https://rustup.rs/), a C compiler and the
 cargo run -p git-console -- demo   # the app on demo data: no token, no network
 cargo test -p gic-tui      # the tests of one crate
 
-# before you push: what CI runs
+# before you push: the main checks of CI
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked --no-fail-fast
 ```
+
+CI also runs cargo-deny and cargo-shear, and checks the third-party notices.
+They matter only when you change a dependency.
 
 To run your build against GitHub with your own or with empty data, see
 [Test a checkout](docs/test-a-checkout.md).

@@ -7,7 +7,7 @@ you can.
 Do not open a public issue. Use the
 [private report form](https://github.com/git-console/git-console/security/advisories/new):
 only the maintainers see the report. If it does not open, write to
-@torbenlabs97 on GitHub and ask for a private way to send it.
+the address in the [code of conduct](CODE_OF_CONDUCT.md).
 
 Say what an attacker controls, what they gain, and how to see it: the
 version (`gic --version`), the system, and the steps. Use a repository of
