@@ -406,14 +406,15 @@ fn a_request_outside_the_world_says_so() {
         },
         Command::Landed {
             filter: crate::landed::Filter {
-                repo: Some(world::full("infra")),
+                repo: Some("someone/else".into()),
                 ..Default::default()
             },
             pinned: None,
         },
+        // The demo keeps no last look.
         Command::Activity {
             filter: crate::events::Filter {
-                actor: Some("ana-oc".into()),
+                since: crate::events::Since::LastLooked,
                 ..Default::default()
             },
             pinned: None,
