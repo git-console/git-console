@@ -81,3 +81,11 @@ actionable.
   Never decide from a stored list of logins (a login can go to another
   person), from git's author of a commit (anyone can write one) or from
   `pr: "direct"` (GitHub links no PR to some commits of a merged PR).
+- An agent copies argument values from a tool's text. Test a text with a
+  real agent: `fields` of `landed` first named no time field, and three
+  of three runs took `at` from the text of `activity` and got an error.
+  With `landed_at_ms` named, five of five asked right in one call, with
+  25,000 input tokens where the old text took 40,000. Claude Code puts a
+  result of about 50 KB into a file, which an agent without a shell
+  cannot read. The caps of `tools/list` are almost full: the next tool or
+  argument needs a measured raise or a cut.
