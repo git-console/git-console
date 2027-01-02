@@ -16,7 +16,8 @@
 use gic_core::events::{PrRead, PushPr, PushPrs, PushToRead};
 use gic_core::landed::{
     BranchPoints, ClosesRead, CommitPr, HistoryPage, MainCommit, MainHistory, Merge, MergedPr,
-    MergedPrs, PrCloses, PrFacts, PrLink, PrSize, RunsPage, Tag, TagList, TagSource, WorkflowRun,
+    MergedPrs, PrCloses, PrFacts, PrLink, PrSize, RepoNow, RunsPage, Tag, TagList, TagSource,
+    WorkflowRun,
 };
 use gic_core::{Error, Result};
 use serde::Deserialize;
@@ -32,6 +33,7 @@ pub const HISTORY: &str = "query ($id: ID!, $after: String) {
   node(id: $id) {
     __typename
     ... on Repository {
+      nameWithOwner isPrivate
       defaultBranchRef {
         name
         target {
@@ -58,6 +60,7 @@ pub const DEFAULT_TIP: &str = "query ($id: ID!) {
   node(id: $id) {
     __typename
     ... on Repository {
+      nameWithOwner isPrivate
       defaultBranchRef {
         name
         target { __typename ... on Commit { oid committedDate } }
@@ -283,6 +286,8 @@ struct PageInfo {
 struct HistoryRepo {
     #[serde(rename = "__typename")]
     typename: String,
+    name_with_owner: Option<String>,
+    is_private: Option<bool>,
     default_branch_ref: Option<BranchRef>,
 }
 
@@ -303,6 +308,8 @@ struct Tip {
 struct TipRepo {
     #[serde(rename = "__typename")]
     typename: String,
+    name_with_owner: Option<String>,
+    is_private: Option<bool>,
     default_branch_ref: Option<TipRef>,
 }
 
@@ -503,6 +510,14 @@ fn gone() -> Error {
     }
 }
 
+/// The repo's name and visibility, when the answer has both.
+fn repo_now(name: Option<String>, private: Option<bool>) -> Option<RepoNow> {
+    Some(RepoNow {
+        full_name: name?,
+        is_private: private?,
+    })
+}
+
 pub async fn history(
     client: &Client,
     repo_node_id: &str,
@@ -528,6 +543,7 @@ pub async fn history(
     let (mut page, open) = page(client, history)?;
     crate::reverts::settle(client, repo_node_id, reverts, &mut page.commits, open).await?;
     Ok(MainHistory {
+        repo: repo_now(repo.name_with_owner, repo.is_private),
         branch: branch.name,
         tip: oid,
         commits: page.commits,
@@ -562,6 +578,7 @@ pub async fn default_tip(
         .and_then(parse_ms)
         .ok_or_else(|| bad(client, "commit time"))?;
     Ok(Some(gic_core::landed::DefaultTip {
+        repo: repo_now(repo.name_with_owner, repo.is_private),
         branch: branch.name,
         committed_at_ms: at,
     }))

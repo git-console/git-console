@@ -1123,7 +1123,13 @@ pub async fn read_pr<P: crate::provider::Provider>(
         repo_db_id: detail.pr.repo.db_id,
         number: detail.pr.number,
     };
+    let now_named = detail.pr.repo.full_name.clone();
     cache.record_pr_detail(started, detail).await?;
+    if !now_named.eq_ignore_ascii_case(full_name) {
+        cache
+            .record_old_name(full_name.to_owned(), id.repo_db_id, started)
+            .await?;
+    }
     cache.get_pr(id).await?.ok_or_else(not_stored)
 }
 

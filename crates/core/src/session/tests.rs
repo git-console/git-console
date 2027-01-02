@@ -61,6 +61,9 @@ struct State {
     /// Lookups of a repo by name, and whether `down/` answers (#775).
     lookups: AtomicU32,
     up: AtomicBool,
+    /// What a lookup of a name gives instead of the rules of `Fake::repo`:
+    /// the ID and the name now, or an error. `None`: not found.
+    names: Mutex<std::collections::HashMap<String, Option<Result<(u64, String)>>>>,
     answers: Mutex<VecDeque<Result<SearchResult>>>,
     /// `job_log` answers (NEX-31).
     job_logs: Mutex<VecDeque<Result<crate::ci::JobLog>>>,
@@ -537,6 +540,24 @@ impl Provider for Fake {
 
     async fn repo(&self, full_name: &str) -> Result<crate::cache::RepoRecord> {
         self.0.lookups.fetch_add(1, Ordering::SeqCst);
+        let set = self.0.names.lock().unwrap().remove(full_name);
+        match set {
+            Some(Some(Ok((id, name)))) => {
+                return Ok(RepoRecord {
+                    db_id: id,
+                    node_id: format!("R_{id}"),
+                    full_name: name,
+                    is_private: false,
+                });
+            }
+            Some(Some(Err(e))) => return Err(e),
+            Some(None) => {
+                return Err(Error::NotFound {
+                    what: full_name.into(),
+                });
+            }
+            None => {}
+        }
         // Review of #795: `renamed/<id>` is `found/<id>` now.
         let now = full_name
             .strip_prefix("renamed/")
@@ -12747,6 +12768,7 @@ mod events {
             };
             answer(state, repo, vec![Ok(page), Ok(ActivityPage::NotModified)]);
             state.history.lock().unwrap().push_back(Ok(MainHistory {
+                repo: None,
                 branch: "main".into(),
                 tip: oid.clone(),
                 commits: [('b', 'a'), ('a', '9')]
@@ -13136,6 +13158,83 @@ mod events {
         );
         let unread: Vec<&str> = w.config_unread().map(|c| c.name.as_str()).collect();
         assert_eq!(unread, ["denied/a", "denied/b", "refused/a"]);
+    }
+
+    /// A config repo that was renamed is read, and every sync says its new
+    /// name. GitHub is asked about the old name once a day, not at each
+    /// sync: another repo can take it. A lookup that fails changes
+    /// nothing; a name that GitHub no longer knows is not found.
+    #[tokio::test(start_paused = true)]
+    async fn an_old_name_in_the_config_is_looked_up_once_a_day() {
+        fresh_clock();
+        let dir = Dir::new("events-config-old-name");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        let config = ["renamed/9".to_owned()];
+        let day = Duration::from_secs(24 * 3600);
+        let sync = async || {
+            let (fake, none) = (Fake(state.clone()), crate::follows::Choices::new());
+            for id in [9, 10] {
+                answer(&state, id, vec![page_of(id, id * 10, MIN, None)]);
+            }
+            let w = crate::events::sync_world(&fake, &cache, &config, &none, clock);
+            let w = w.await.unwrap();
+            let asked = state.lookups.swap(0, Ordering::SeqCst);
+            let id = cache.repo_id("renamed/9".into()).await.unwrap();
+            (asked, id, w.config_problem())
+        };
+        let says = Some("[changes] repos renamed: renamed/9 is now found/9; write its new name");
+        let says = says.map(str::to_owned);
+        assert_eq!(sync().await, (1, Some(9), says.clone()), "the first sync");
+        tokio::time::advance(day - MIN).await;
+        assert_eq!(sync().await, (0, Some(9), says.clone()), "within a day");
+        tokio::time::advance(MIN).await;
+        assert_eq!(sync().await, (1, Some(9), says.clone()), "a day later");
+        assert_eq!(sync().await, (0, Some(9), says.clone()), "and not again");
+
+        let set = |answer: Option<Result<(u64, String)>>| {
+            (state.names.lock().unwrap()).insert("renamed/9".into(), answer);
+        };
+        tokio::time::advance(day).await;
+        set(Some(Err(Error::Network {
+            host: "github.com".into(),
+            message: "connection reset".into(),
+        })));
+        assert_eq!(sync().await, (1, Some(9), says), "a failed lookup");
+        set(None);
+        let gone = "[changes] repos not found or not visible: renamed/9".to_owned();
+        assert_eq!(sync().await, (1, Some(9), Some(gone)), "a name of no repo");
+        set(Some(Ok((10, "renamed/9".into()))));
+        assert_eq!(sync().await, (1, Some(10), None), "another repo took it");
+        assert_eq!(sync().await, (0, Some(10), None), "its own name");
+    }
+
+    /// A PR asked for by its repo's old name is stored, and found by it:
+    /// `pr show --sync` said that the PR it had just read did not exist.
+    #[tokio::test(start_paused = true)]
+    async fn a_pr_read_by_an_old_name_is_found_by_it() {
+        fresh_clock();
+        for by in ["shell", "view"] {
+            let dir = Dir::new(&format!("pr-old-name-{by}"));
+            let cache = Cache::open(&dir.0, &owner()).unwrap();
+            let state = Arc::new(State::default());
+            let fake = Fake(state.clone());
+            (state.by_number.lock().unwrap()).push_back(Ok(detail_of(1, "SUCCESS")));
+            let now_named = pr(1).repo.full_name;
+            if by == "shell" {
+                crate::agent::read_pr(&fake, &cache, "org/old", 1, clock)
+                    .await
+                    .unwrap();
+            } else {
+                fetch_by_number(&fake, &cache, clock, "org/old", 1)
+                    .await
+                    .unwrap();
+            }
+            for name in ["org/old", now_named.as_str()] {
+                let found = cache.find_pr(name.into(), 1).await.unwrap();
+                assert_eq!(found, Some(pr_id(1)), "{by}: {name}");
+            }
+        }
     }
 
     /// #775: a feed calls a config repo not found only when GitHub said
@@ -14505,6 +14604,7 @@ mod landed {
                 etag: Some("E".into()),
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('c'),
             commits: vec![
@@ -15285,6 +15385,7 @@ mod landed {
         };
         state.activity.lock().unwrap().push_back(Ok(page));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('c'),
             commits: vec![commit('c', 'b'), commit('b', 'a')],
@@ -15310,6 +15411,63 @@ mod landed {
             })
             .unwrap();
         assert_eq!(stored, (Some("main".into()), None, None));
+    }
+
+    /// gic reads a repo by its ID, so a rename fails nothing: each read of
+    /// the default branch stores the repo's name and visibility now. The
+    /// search of the same sync, by name, already takes the new one.
+    #[tokio::test(start_paused = true)]
+    async fn a_landed_sync_learns_the_name_of_a_renamed_repo() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-renamed").await;
+        let fake = Fake(state.clone());
+        let now_is = |name: &str| {
+            Some(crate::landed::RepoNow {
+                full_name: name.into(),
+                is_private: true,
+            })
+        };
+        let stored = async || {
+            let r = cache.repo_record(7).await.unwrap().unwrap();
+            (r.full_name, r.is_private, r.node_id)
+        };
+        let id = "R_7".to_owned();
+        assert_eq!(stored().await, ("org/app".into(), false, id.clone()));
+        let tip = crate::landed::DefaultTip {
+            repo: now_is("org/quiet"),
+            branch: "main".into(),
+            committed_at_ms: clock() - 40 * 24 * 60 * 60 * 1_000,
+        };
+        state.default_tips.lock().unwrap().push_back(Ok(Some(tip)));
+        crate::landed::sync_repo(&fake, &cache, 7, clock())
+            .await
+            .unwrap();
+        assert_eq!(stored().await, ("org/quiet".into(), true, id.clone()));
+        assert_eq!(cache.repo_id("org/app".into()).await.unwrap(), Some(7));
+
+        // A walk of the default branch learns it too.
+        first_sync(&state);
+        if let Some(Ok(page)) = state.history.lock().unwrap().front_mut() {
+            page.repo = now_is("org/busy");
+        }
+        // Landings older than a day take their PRs from the search.
+        if let Some(Ok(ActivityPage::Page { events, .. })) =
+            state.activity.lock().unwrap().front_mut()
+        {
+            for e in events {
+                e.occurred_at_ms -= 2 * 24 * 60 * 60 * 1_000;
+            }
+        }
+        let merged = state.merged.lock().unwrap().pop_front().unwrap();
+        state.between.lock().unwrap().push_back(merged);
+        let none = crate::follows::Choices::new();
+        let w = crate::events::sync_world(&fake, &cache, &[], &none, clock);
+        let w = w.await.unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        assert_eq!(stored().await, ("org/busy".into(), true, id));
+        let searched = state.between_calls.lock().unwrap();
+        let names: Vec<&str> = searched.iter().map(|c| c.0.as_str()).collect();
+        assert_eq!(names, ["org/busy"]);
     }
 
     /// #908: a quiet repo (no landing event in reach, no branch stored)
@@ -15345,6 +15503,7 @@ mod landed {
         };
         let tip = |branch: &str, at: i64| {
             let tip = crate::landed::DefaultTip {
+                repo: None,
                 branch: branch.into(),
                 committed_at_ms: at,
             };
@@ -18047,6 +18206,7 @@ mod landed {
         late.occurred_at_ms = at(31 * MIN);
         quiet(vec![late]);
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('h'),
             commits: vec![
@@ -18876,6 +19036,7 @@ mod landed {
             .unwrap()
             .extend(chain.windows(2).map(|w| {
                 Ok(MainHistory {
+                    repo: None,
                     branch: "main".into(),
                     tip: o('f'),
                     commits: vec![commit(w[0], w[1])],
@@ -19003,6 +19164,7 @@ mod landed {
         quiet_runs(&state);
         // Releases are read again: from the tip, which meets the chain.
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('f'),
             commits: vec![commit('f', 'e')],
@@ -19088,6 +19250,7 @@ mod landed {
                 etag: Some("E".into()),
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('f'),
             commits: vec![commit('f', 'e'), commit('e', 'd')],
@@ -19175,6 +19338,7 @@ mod landed {
             .push_back(Ok(vec![(o('b'), PrLink::None)]));
         quiet_runs(&state);
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('f'),
             commits: vec![commit('f', 'e')],
@@ -19215,6 +19379,7 @@ mod landed {
             }));
         let page = || {
             Ok(MainHistory {
+                repo: None,
                 branch: "main".into(),
                 tip: o('f'),
                 commits: vec![
@@ -19309,6 +19474,7 @@ mod landed {
                 etag: Some("F".into()),
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('g'),
             commits: vec![
@@ -19520,6 +19686,7 @@ mod landed {
         // The releases read fails: `b` waits, the frontier stays.
         again();
         tip(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('f'),
             commits: vec![commit('f', 'e')],
@@ -19546,6 +19713,7 @@ mod landed {
         // The tip no longer meets the chain: a force push replaced it.
         again();
         tip(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('2'),
             commits: vec![
@@ -19595,6 +19763,7 @@ mod landed {
                 etag: Some("E2".into()),
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('g'),
             commits: chain_page(&['g', 'f', 'e']),
@@ -19758,6 +19927,7 @@ mod landed {
             }));
         // The new branch: `2` on `1`, a root. It meets no stored commit.
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('2'),
             commits: vec![
@@ -19862,6 +20032,7 @@ mod landed {
                 etag: Some("E".into()),
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('f'),
             commits: chain_page(&['f', 'e', 'd', 'c', 'b', 'a', '9']),
@@ -19899,6 +20070,7 @@ mod landed {
             .unwrap()
             .extend(chain.windows(2).map(|w| {
                 Ok(MainHistory {
+                    repo: None,
                     branch: "main".into(),
                     tip: o('q'),
                     commits: vec![commit(w[0], w[1])],
@@ -20017,6 +20189,7 @@ mod landed {
             .push_back(Ok(links.to_vec()));
         // Its finds are checked against the tip.
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('q'),
             commits: vec![commit('q', 'p')],
@@ -20080,6 +20253,7 @@ mod landed {
             }));
         // The first sync learns the default branch; nothing landed on it.
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('m'),
             commits: vec![commit('m', 'l')],
@@ -20141,12 +20315,14 @@ mod landed {
             }));
         state.history.lock().unwrap().extend([
             Ok(MainHistory {
+                repo: None,
                 branch: "main".into(),
                 tip: o('c'),
                 commits: vec![commit('c', 'b')],
                 next: Some("p2".into()),
             }),
             Ok(MainHistory {
+                repo: None,
                 branch: "main".into(),
                 tip: o('c'),
                 commits: vec![commit('b', 'a'), commit('a', '9')],
@@ -20247,6 +20423,7 @@ mod landed {
             .unwrap()
             .push_back(Ok(ActivityPage::NotModified));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('e'),
             commits: vec![commit('e', 'c'), commit('c', 'b')],
@@ -20356,6 +20533,7 @@ mod landed {
             .unwrap()
             .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o(tip),
             commits,
@@ -20821,6 +20999,7 @@ mod landed {
             etag: Some("F".into()),
         }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('e'),
             commits: vec![commit('e', 'c'), commit('c', 'b'), commit('b', 'a')],
@@ -20914,6 +21093,7 @@ mod landed {
                 e.reverts = RevertRead::Commit(o('c'));
             }
             state.history.lock().unwrap().push_back(Ok(MainHistory {
+                repo: None,
                 branch: "main".into(),
                 tip: o('e'),
                 commits: vec![e, commit('c', 'b'), commit('b', 'a')],
@@ -21236,6 +21416,7 @@ mod landed {
                 etag: Some("E2".into()),
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('e'),
             commits: vec![commit('e', 'c'), commit('c', 'b')],
@@ -21323,6 +21504,7 @@ mod landed {
                 etag: Some("E3".into()),
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('x'),
             commits: vec![commit('x', 'b'), commit('b', 'a')],
@@ -21389,6 +21571,7 @@ mod landed {
                 etag: Some("E3".into()),
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o(to),
             commits,
@@ -21460,6 +21643,7 @@ mod landed {
         let runs = [Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)];
         state.runs.lock().unwrap().extend(runs);
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('x'),
             commits: vec![commit('x', 'c'), commit('c', 'b'), commit('b', 'a')],
@@ -21824,6 +22008,7 @@ mod landed {
                 etag: None,
             }));
         state.history.lock().unwrap().push_back(Ok(MainHistory {
+            repo: None,
             branch: "main".into(),
             tip: o('e'),
             commits: vec![

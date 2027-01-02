@@ -575,7 +575,7 @@ pub enum ConfigFault {
     /// GitHub did not find it, or this account cannot see it.
     NotFound,
     /// GitHub has it under another name. gic reads it, and looks the old
-    /// name up again at each sync.
+    /// name up again once a day.
     Renamed,
     /// Nothing: the network or the host failed, and can work next time.
     Passing,
@@ -839,32 +839,41 @@ async fn world<P: crate::provider::Provider>(
     let mut not_found = Vec::new();
     let (mut looked_up, stopped) = look_up(provider, cache, extra, clock).await?;
     for name in extra {
-        let id = match cache.repo_id(name.clone()).await? {
-            Some(id) => id,
-            None => {
-                // A name twice in the config is looked up once, and is in
-                // the cache by now unless the lookup failed. Or an error
-                // stopped the lookups before this one.
-                let Some((started, answer)) = looked_up.remove(name) else {
-                    continue;
-                };
-                match answer {
-                    Ok(repo) => {
-                        let id = repo.db_id;
+        // A name twice in the config is looked up once, and is in the
+        // cache by now unless the lookup failed. Or an error stopped the
+        // lookups before this one.
+        let known = match (
+            looked_up.remove(name),
+            cache.named_repo(name.clone()).await?,
+        ) {
+            (None, None) => continue,
+            (None, Some(known)) => known,
+            (Some((started, answer)), known) => {
+                match (answer, known) {
+                    (Ok(repo), _) => {
+                        let known = crate::cache::NamedRepo {
+                            db_id: repo.db_id,
+                            full_name: repo.full_name.clone(),
+                            seen_at_ms: started,
+                        };
                         // With its world mark: a prune between the two
                         // would take the repo (NEX-353).
-                        let now_named = repo.full_name.clone();
-                        cache.record_config_repo(repo, started, now).await?;
-                        if !now_named.eq_ignore_ascii_case(name) {
-                            unknown_config.push(ConfigFailed {
-                                name: name.clone(),
-                                fault: ConfigFault::Renamed,
-                                why: now_named,
-                            });
-                        }
-                        id
+                        cache
+                            .record_config_repo(name.clone(), repo, started, now)
+                            .await?;
+                        known
                     }
-                    Err(e) => {
+                    // An old name that could not be looked up again still
+                    // means the repo it meant before. One that GitHub no
+                    // longer knows means none.
+                    (Err(e), Some(known)) if e.code() != crate::ErrorCode::NotFound => {
+                        tracing::warn!(
+                            code = e.code().as_str(),
+                            "a config repo's old name cannot be looked up again"
+                        );
+                        known
+                    }
+                    (Err(e), _) => {
                         tracing::warn!(code = e.code().as_str(), "a config repo cannot be read");
                         let fault = if e.code() == crate::ErrorCode::NotFound {
                             not_found.push((name.clone(), started));
@@ -888,6 +897,14 @@ async fn world<P: crate::provider::Provider>(
                 }
             }
         };
+        let id = known.db_id;
+        if known.renamed(name) {
+            unknown_config.push(ConfigFailed {
+                name: name.clone(),
+                fault: ConfigFault::Renamed,
+                why: known.full_name,
+            });
+        }
         found.push(name.clone());
         if !repos.contains(&id) {
             repos.push(id);
@@ -1406,14 +1423,18 @@ enum Task {
     Facts(u64, Box<Landings>),
 }
 
-/// The answers for the config's repos that the cache does not know, each
-/// with when it was asked for.
+/// How long an old name of a repo in the config means that repo before gic
+/// asks the host again: another repo can take the name.
+const OLD_NAME_HOLDS: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The answers for the config's repos that the cache does not know, and for
+/// old names, each with when it was asked for.
 type LookedUp = std::collections::HashMap<String, (i64, crate::Result<crate::cache::RepoRecord>)>;
 
-/// Look up the config's repos that the cache does not know, side by side
-/// (#1009). An error that stops every read ends the lookups: it comes with
-/// the answers before it. One organization's denial says nothing of the
-/// others.
+/// Look up the config's repos that the cache does not know, and once a day
+/// those the config names by an old name, side by side (#1009). An error
+/// that stops every read ends the lookups: it comes with the answers
+/// before it. One organization's denial says nothing of the others.
 async fn look_up<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
@@ -1422,7 +1443,10 @@ async fn look_up<P: crate::provider::Provider>(
 ) -> crate::Result<(LookedUp, Option<crate::Error>)> {
     let mut unknown = std::collections::VecDeque::new();
     for name in names {
-        if cache.repo_id(name.clone()).await?.is_none() && !unknown.contains(name) {
+        let holds = (cache.named_repo(name.clone()).await?).is_some_and(|r| {
+            !r.renamed(name) || clock() - r.seen_at_ms < OLD_NAME_HOLDS.as_millis() as i64
+        });
+        if !holds && !unknown.contains(name) {
             unknown.push_back(name.clone());
         }
     }

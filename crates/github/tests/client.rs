@@ -3476,6 +3476,7 @@ mod landed {
                 when.method("POST");
                 then.status(200).json_body(json!({ "data": { "node": {
                     "__typename": "Repository",
+                    "nameWithOwner": "cli/cli", "isPrivate": true,
                     "defaultBranchRef": { "name": "trunk", "target": { "oid": TIP, "history": {
                         "pageInfo": { "hasNextPage": true, "endCursor": format!("{TIP} 1") },
                         "nodes": [
@@ -3491,6 +3492,9 @@ mod landed {
             .await;
         let h = gh.main_history("R_1", None).await.unwrap();
         assert_eq!((h.branch.as_str(), h.tip.as_str()), ("trunk", TIP));
+        // The repo's name now: gic asked by its ID.
+        let now = h.repo.unwrap();
+        assert_eq!((now.full_name.as_str(), now.is_private), ("cli/cli", true));
         assert_eq!(h.next.as_deref(), Some(format!("{TIP} 1").as_str()));
         assert_eq!(
             h.commits[1],
@@ -3939,6 +3943,10 @@ mod landed {
         assert_eq!(
             gh.default_tip("R_1").await.unwrap(),
             Some(gic_core::landed::DefaultTip {
+                repo: Some(gic_core::landed::RepoNow {
+                    full_name: "cli/cli".into(),
+                    is_private: false,
+                }),
                 branch: "trunk".into(),
                 committed_at_ms: 1_796_410_736_000,
             })

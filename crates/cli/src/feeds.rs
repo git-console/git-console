@@ -158,15 +158,7 @@ pub async fn activity(
         .iter()
         .map(|r| agent::project(agent::event(r, &vis), opts.fields.as_deref()))
         .collect();
-    let (scope, note) = repo_scope(
-        args.repo.as_deref(),
-        page.repos + page.unsynced,
-        &src.config_repos,
-        &src.config_not_found,
-        &src.config_file,
-        src.now_ms,
-        src.synced,
-    );
+    let (scope, note) = asked_scope(args.repo.as_deref(), page.repos + page.unsynced, src).await?;
     let meta = agent::activity_meta(
         &src.account,
         &page,
@@ -224,15 +216,7 @@ pub async fn landed(
     feed.looked_at_ms = looks.looked_at_ms();
     feed.look_lost = looks.lost;
     let vis = src.cache.visibility().await?;
-    let (scope, note) = repo_scope(
-        args.repo.as_deref(),
-        feed.repos + feed.unsynced,
-        &src.config_repos,
-        &src.config_not_found,
-        &src.config_file,
-        src.now_ms,
-        src.synced,
-    );
+    let (scope, note) = asked_scope(args.repo.as_deref(), feed.repos + feed.unsynced, src).await?;
     // `meta` and the `branch` records describe the whole window, also
     // with `--filter`; the rows and the release heads above them are those
     // the view's `/` keeps.
@@ -2786,6 +2770,33 @@ pub fn sync(
 fn code_hidden_words(n: u64) -> String {
     let what = if n == 1 { "character" } else { "characters" };
     format!("{n} hidden {what} left out of its code")
+}
+
+/// `repo_scope` for a feed that covers `covered` repos. It says so when
+/// `--repo` names the repo by a name it had before.
+async fn asked_scope(
+    repo: Option<&str>,
+    covered: u64,
+    src: &Source,
+) -> Result<(agent::RepoScope, Option<String>)> {
+    let (mut scope, mut note) = repo_scope(
+        repo,
+        covered,
+        &src.config_repos,
+        &src.config_not_found,
+        &src.config_file,
+        src.now_ms,
+        src.synced,
+    );
+    if let Some(asked) = repo.filter(|_| covered > 0)
+        && let Some(r) = src.cache.named_repo(asked.to_owned()).await?
+        && r.renamed(asked)
+    {
+        let now = gic_core::text::clean(&r.full_name);
+        note = Some(format!("{asked} is now {now}: use its new name"));
+        scope.hint.clone_from(&note);
+    }
+    Ok((scope, note))
 }
 
 /// With `--repo` (NEX-224): whether the repo is in my world, whether gic

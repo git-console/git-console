@@ -6499,19 +6499,63 @@ pub(super) fn last_event_attempt(conn: &Connection) -> Result<Option<i64>> {
 /// A cached repo's ID by `owner/repo` (any case), fetched last if two
 /// repos carried the name.
 pub(super) fn repo_id(conn: &Connection, full_name: &str) -> Result<Option<u64>> {
-    let id: Option<i64> = conn
+    Ok(named_repo(conn, full_name)?.map(|r| r.db_id))
+}
+
+/// A cached repo found by a name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedRepo {
+    pub db_id: u64,
+    /// Its name now.
+    pub full_name: String,
+    /// When the host last gave the repo for the name asked.
+    pub seen_at_ms: i64,
+}
+
+impl NamedRepo {
+    /// It was found by a name it no longer has.
+    pub fn renamed(&self, asked: &str) -> bool {
+        !self.full_name.eq_ignore_ascii_case(asked)
+    }
+}
+
+/// See [`super::Cache::named_repo`]. A repo that has the name now wins
+/// over one that had it.
+pub(super) fn named_repo(conn: &Connection, full_name: &str) -> Result<Option<NamedRepo>> {
+    let found: Option<(i64, String, i64)> = conn
         .query_row(
-            "SELECT r.repo_db_id FROM repos r
+            "SELECT r.repo_db_id, r.full_name, n.last_seen_ms FROM repos r
              JOIN repo_names n ON n.repo_db_id = r.repo_db_id
              WHERE n.full_name = ?1 COLLATE NOCASE
              ORDER BY r.full_name = ?1 COLLATE NOCASE DESC, n.last_seen_ms DESC
              LIMIT 1",
             [full_name],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
         .map_err(|e| Error::cache("find repo", e))?;
-    id.map(|id| positive(id, "repo ID")).transpose()
+    found
+        .map(|(id, full_name, seen_at_ms)| {
+            Ok(NamedRepo {
+                db_id: positive(id, "repo ID")?,
+                full_name,
+                seen_at_ms,
+            })
+        })
+        .transpose()
+}
+
+/// The name that the rows of the repo asked for hold: its name now, also
+/// when it was asked for by an old one. A repo gic does not know keeps the
+/// name asked for.
+fn name_now(conn: &Connection, asked: Option<&str>) -> Result<Option<String>> {
+    let Some(asked) = asked else {
+        return Ok(None);
+    };
+    let found = named_repo(conn, asked)?;
+    Ok(Some(
+        found.map_or_else(|| asked.to_owned(), |r| r.full_name),
+    ))
 }
 
 /// Which part of the store a feed reads.
@@ -6691,6 +6735,11 @@ pub(super) fn event_feed(
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
+    let asked = f;
+    let f = &crate::events::Filter {
+        repo: name_now(&tx, f.repo.as_deref())?,
+        ..f.clone()
+    };
     let json = |v: &dyn erased::Json| v.json().map_err(|e| Error::Internal(e.to_string()));
     let kinds = json(&f.kinds)?;
     let hidden = json(&HIDDEN_KINDS)?;
@@ -6874,7 +6923,7 @@ pub(super) fn event_feed(
         events_outside: out_of_scope.max(0) as u64,
         held,
         asked: crate::events::RepoAsked::Read,
-        filter: f.clone(),
+        filter: asked.clone(),
         rows: out,
         total,
         hidden: hidden_n,
@@ -7209,6 +7258,10 @@ pub(super) fn event_page(
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
+    let f = &crate::events::Filter {
+        repo: name_now(&tx, f.repo.as_deref())?,
+        ..f.clone()
+    };
     let world_ids: Vec<i64> = world
         .iter()
         .map(|id| to_i64(*id, "repo ID"))
@@ -12913,6 +12966,11 @@ pub(super) fn landed_feed(
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
+    let asked = f;
+    let f = &crate::landed::Filter {
+        repo: name_now(&tx, f.repo.as_deref())?,
+        ..f.clone()
+    };
     let world_ids: Vec<i64> = world
         .iter()
         .map(|id| to_i64(*id, "repo ID"))
@@ -13305,7 +13363,7 @@ pub(super) fn landed_feed(
         cursor,
         cache_id,
         look_lost: false,
-        filter: f.clone(),
+        filter: asked.clone(),
         rows,
         total: n(total),
         failed: n(failed),
