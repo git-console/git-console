@@ -3472,7 +3472,7 @@ mod landed {
     /// with `object(expression:)` on 2026-11-26, each alone on a page:
     /// cli/cli 5a46c1c names an abbreviated ID, microsoft/vscode 503e5dc
     /// only "Reverts microsoft/vscode#332904." (the revert button's PR
-    /// body). vscode 9269826 is a squash of three reverts with whole IDs:
+    /// body), which this host does not answer for. vscode 9269826 is a squash of three reverts with whole IDs:
     /// it reverts each (#831).
     #[tokio::test]
     async fn a_revert_gic_cannot_read_is_not_known() {
@@ -3492,7 +3492,7 @@ mod landed {
             (
                 include_str!("fixtures/history_revert_pr_body.json"),
                 "503e5dc624989121ba1328cc055ae6d360ef7bc8",
-                RevertRead::NotKnown,
+                RevertRead::NotRead,
             ),
             (
                 include_str!("fixtures/history_revert_squash.json"),
@@ -3515,6 +3515,273 @@ mod landed {
                 .map(|c| (c.oid.as_str(), &c.reverts))
                 .collect();
             assert_eq!(read, [(oid, &want)]);
+        }
+    }
+
+    /// GitHub, for a page of history and the two questions its reverts
+    /// ask: the text of each revert's own PR, and the PRs named.
+    async fn answers(history: &str, own: Option<&str>, prs: Option<&str>) -> (MockServer, GitHub) {
+        let (server, gh) = setup().await;
+        let of = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+        for (part, answer) in [
+            ("history(first: 100", Some(history)),
+            ("GitObjectID!) { node(id: $id) { ... on Repository", own),
+            ("mergedAt baseRefName", prs),
+        ] {
+            let answer = answer.map(of);
+            server
+                .mock_async(|when, then| {
+                    when.method("POST").body_includes(part);
+                    match answer {
+                        Some(answer) => then.status(200).json_body(answer),
+                        None => then.status(200).json_body(json!({
+                            "errors": [{ "message": "Something went wrong" }] })),
+                    };
+                })
+                .await;
+        }
+        (server, gh)
+    }
+
+    async fn reverts_of(gh: &GitHub) -> Vec<(String, gic_core::landed::RevertRead)> {
+        let h = gh.main_history("R_1", None).await.unwrap();
+        (h.commits.into_iter())
+            .map(|c| (c.oid[..7].to_owned(), c.reverts))
+            .collect()
+    }
+
+    fn commit(oid: &str) -> gic_core::landed::RevertRead {
+        gic_core::landed::RevertRead::Commit(oid.into())
+    }
+
+    /// A squash of GitHub's revert button that keeps the PR's text names
+    /// only a PR ("Reverts sveltejs/svelte#19974"): GitHub says which
+    /// commit that is. Real answers, sveltejs/svelte 2026-12-29. Before,
+    /// each was not known, and so was every change below it up to the next
+    /// release: 49 of 160. What was settled is not asked again.
+    #[tokio::test]
+    async fn a_revert_that_names_a_pr_reverts_its_commit() {
+        let (server, gh) = answers(
+            include_str!("fixtures/reverts_by_pr_history.json"),
+            None,
+            Some(include_str!("fixtures/reverts_by_pr_prs.json")),
+        )
+        .await;
+        let want = [
+            (
+                "09036dc".to_owned(),
+                commit("67ae73371dc578dbafc61ae7b1bacb79829bc4d6"),
+            ),
+            (
+                "3e173bd".to_owned(),
+                commit("5ae39a115ce180510df17634fde17629ab562b10"),
+            ),
+            (
+                "f2a1883".to_owned(),
+                commit("3179dd430b93a3a985fa264f366867665c686550"),
+            ),
+        ];
+        assert_eq!(reverts_of(&gh).await, want);
+        server.reset_async().await;
+        let answer: Value =
+            serde_json::from_str(include_str!("fixtures/reverts_by_pr_history.json")).unwrap();
+        let only = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(answer);
+            })
+            .await;
+        assert_eq!(reverts_of(&gh).await, want);
+        only.assert_calls_async(1).await;
+    }
+
+    /// A squash can keep the title alone: `Revert "X" (#199335)`. The
+    /// revert's own PR says which PR it reverts (home-assistant/core,
+    /// 2026-12-30), or the title has its number (#43363, in
+    /// microsoft/playwright), and the titles agree. A title that leads to
+    /// no commit is not known. Before, each read "reverts nothing", and
+    /// the reverted change as released.
+    #[tokio::test]
+    async fn a_revert_with_only_a_title_is_looked_up() {
+        use gic_core::landed::RevertRead;
+        let (_server, gh) = answers(
+            include_str!("fixtures/reverts_by_title_history.json"),
+            Some(include_str!("fixtures/reverts_by_title_own.json")),
+            Some(include_str!("fixtures/reverts_by_title_prs.json")),
+        )
+        .await;
+        assert_eq!(
+            reverts_of(&gh).await,
+            [
+                (
+                    "15d0c2c".to_owned(),
+                    commit("2e5207af66698fef6e741b95895eff2f04323808")
+                ),
+                (
+                    "0afdbe2".to_owned(),
+                    commit("9508b3f9975afda0b6b6932c98d4c77bfbc6bee9")
+                ),
+            ]
+        );
+
+        let (_server, gh) = answers(
+            include_str!("fixtures/reverts_by_number_history.json"),
+            Some(include_str!("fixtures/reverts_by_number_own.json")),
+            Some(include_str!("fixtures/reverts_by_number_prs.json")),
+        )
+        .await;
+        assert_eq!(
+            reverts_of(&gh).await,
+            [
+                (
+                    "0462c49".to_owned(),
+                    commit("84c4929193d424ed903e89a23e94af89890142ab")
+                ),
+                (
+                    "09bb9d0".to_owned(),
+                    commit("2a5c094cc0b9a6d33f742c0c5d0c8eac24db88cf")
+                ),
+            ]
+        );
+
+        // The titles do not agree: the number is of something else.
+        let other = include_str!("fixtures/reverts_by_number_prs.json")
+            .replace("support maximized viewport (#43363)", "x (#43363)");
+        let (_server, gh) = answers(
+            include_str!("fixtures/reverts_by_number_history.json"),
+            Some(include_str!("fixtures/reverts_by_number_own.json")),
+            Some(&other),
+        )
+        .await;
+        assert_eq!(reverts_of(&gh).await[0].1, RevertRead::NotKnown);
+    }
+
+    /// A PR that is not one commit of the branch for sure: rebased as
+    /// two (jj-vcs/jj#11042, a real answer: the commit below is of the
+    /// same PR), merged into another branch, not merged, merged after the
+    /// revert, or GitHub names another PR for its commit.
+    #[tokio::test]
+    async fn a_pr_that_is_no_single_commit_is_not_known() {
+        use gic_core::landed::RevertRead;
+        let history = |body: &str| {
+            json!({ "data": { "node": { "__typename": "Repository", "defaultBranchRef": {
+                "name": "main", "target": { "oid": TIP, "history": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [{ "oid": TIP, "messageHeadline": "x", "messageBody": body,
+                        "committedDate": "2027-01-02T00:00:00Z",
+                        "parents": { "nodes": [] }, "author": null }] } } } } } })
+            .to_string()
+        };
+        let rebased = include_str!("fixtures/reverts_rebased_pr.json");
+        let one = rebased.replace("\"totalCount\": 2", "\"totalCount\": 1");
+        let oid = "88872fbbf8ab1c4e5f3b708a4684edd82326741c";
+        for (body, answer, want) in [
+            ("Reverts #11042", one.clone(), commit(oid)),
+            ("Reverts JJ-vcs/jj#11042.", one.clone(), commit(oid)),
+            (
+                "This reverts commit 88872fbbf8ab1c4e5f3b708a4684edd82326741c.\n\nReverts #11042",
+                one.clone(),
+                commit(oid),
+            ),
+            ("Reverts #11042", rebased.to_owned(), RevertRead::NotKnown),
+            ("Reverts other/jj#11042", one.clone(), RevertRead::NotKnown),
+            (
+                "Reverts #11042 partially",
+                one.clone(),
+                RevertRead::NotKnown,
+            ),
+            (
+                "Reverts #11042",
+                one.replace("\"baseRefName\": \"main\"", "\"baseRefName\": \"v1\""),
+                RevertRead::NotKnown,
+            ),
+            (
+                "Reverts #11042",
+                one.replace("\"merged\": true", "\"merged\": false"),
+                RevertRead::NotKnown,
+            ),
+            (
+                "Reverts #11042",
+                one.replace("2027-01-01T02:33:17Z", "2027-01-02T00:00:01Z"),
+                RevertRead::NotKnown,
+            ),
+            (
+                "Reverts #11042",
+                one.replace("\"number\": 11042", "\"number\": 7"),
+                RevertRead::NotKnown,
+            ),
+        ] {
+            let (_server, gh) = answers(&history(body), None, Some(&answer)).await;
+            assert_eq!(reverts_of(&gh).await[0].1, want, "{body} {answer}");
+        }
+    }
+
+    /// GitHub fails the whole query when one number is no PR: the others
+    /// in it are still read, and the wrong one is not known.
+    #[tokio::test]
+    async fn one_wrong_number_does_not_hide_the_other_reverts() {
+        use gic_core::landed::RevertRead;
+        let (server, gh) = setup().await;
+        let node = |oid: &str, body: &str| {
+            json!({ "oid": oid, "messageHeadline": "x", "messageBody": body,
+                "committedDate": "2027-01-02T00:00:00Z",
+                "parents": { "nodes": [] }, "author": null })
+        };
+        let other = "b".repeat(40);
+        let history = json!({ "data": { "node": { "__typename": "Repository",
+            "defaultBranchRef": { "name": "main", "target": { "oid": TIP, "history": {
+                "pageInfo": { "hasNextPage": false, "endCursor": null },
+                "nodes": [node(TIP, "Reverts #7"), node(&other, "Reverts #11042")]
+            } } } } } });
+        let found: Value = serde_json::from_str(
+            &include_str!("fixtures/reverts_rebased_pr.json")
+                .replace("\"totalCount\": 2", "\"totalCount\": 1"),
+        )
+        .unwrap();
+        let missing = json!({ "data": { "node": null }, "errors": [{ "type": "NOT_FOUND",
+            "path": ["node", "n0"],
+            "message": "Could not resolve to a PullRequest with the number of 7." }] });
+        for (n0, answer) in [(7, missing), (11042, found)] {
+            server
+                .mock_async(|when, then| {
+                    when.method("POST")
+                        .json_body_includes(json!({ "variables": { "n0": n0 } }).to_string());
+                    then.status(200).json_body(answer);
+                })
+                .await;
+        }
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("history(first: 100");
+                then.status(200).json_body(history);
+            })
+            .await;
+        let read: Vec<RevertRead> = (reverts_of(&gh).await.into_iter()).map(|r| r.1).collect();
+        let oid = "88872fbbf8ab1c4e5f3b708a4684edd82326741c";
+        assert_eq!(read, [RevertRead::NotKnown, commit(oid)]);
+    }
+
+    /// GitHub does not answer: the landings are read all the same, and the
+    /// reverts stay not read, so a later sync asks again.
+    #[tokio::test]
+    async fn a_revert_github_does_not_answer_for_is_asked_again() {
+        use gic_core::landed::RevertRead;
+        for (history, own) in [
+            (include_str!("fixtures/reverts_by_pr_history.json"), None),
+            (include_str!("fixtures/reverts_by_title_history.json"), None),
+            (
+                include_str!("fixtures/reverts_by_title_history.json"),
+                Some(include_str!("fixtures/reverts_by_title_own.json")),
+            ),
+        ] {
+            let (_server, gh) = answers(history, own, None).await;
+            for _ in 0..2 {
+                let read = reverts_of(&gh).await;
+                assert!(
+                    read.iter().all(|(_, r)| *r == RevertRead::NotRead),
+                    "{read:?}"
+                );
+            }
         }
     }
 

@@ -1,0 +1,59 @@
+{
+  "data": {
+    "node": {
+      "__typename": "Repository",
+      "defaultBranchRef": {
+        "name": "main",
+        "target": {
+          "oid": "0462c49637a149cbbff85274b0485078d9feb73e",
+          "history": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": [
+              {
+                "oid": "0462c49637a149cbbff85274b0485078d9feb73e",
+                "committedDate": "2026-12-07T21:03:24Z",
+                "messageHeadline": "Revert \"feat(browserContext): support maximized viewport (#43363)\" (#…",
+                "messageBody": "…44561)",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "fa446c9e0299e2742e4e15369efbae54a948a153",
+                      "messageBody": ""
+                    }
+                  ]
+                },
+                "author": {
+                  "user": {
+                    "login": "pavelfeldman"
+                  }
+                }
+              },
+              {
+                "oid": "09bb9d060ead2e668c9cb45af0498571e924c08f",
+                "committedDate": "2026-12-03T02:33:05Z",
+                "messageHeadline": "Revert \"feat(test runner): resolve package.json imports like TypeScri…",
+                "messageBody": "…pt\" (#44503)",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "5b44797000b79952d5268e9913130b500070b1d0",
+                      "messageBody": ""
+                    }
+                  ]
+                },
+                "author": {
+                  "user": {
+                    "login": "pavelfeldman"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

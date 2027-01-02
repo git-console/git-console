@@ -28,6 +28,7 @@ pub mod links;
 mod notices;
 mod oid;
 pub mod paths;
+pub mod reverts;
 pub mod review_since;
 pub mod review_waits;
 pub mod rollups;
@@ -264,6 +265,8 @@ pub struct GitHub {
     /// Blobs per query for a repo, by name, after a query that asked too
     /// much (NEX-365).
     blob_batch: std::sync::Mutex<std::collections::HashMap<String, usize>>,
+    /// What each commit reverts that GitHub was asked for.
+    reverts: reverts::Memo,
 }
 
 impl GitHub {
@@ -279,6 +282,7 @@ impl GitHub {
             own: compare::OwnMemo::default(),
             push_batch: std::sync::Mutex::default(),
             blob_batch: std::sync::Mutex::default(),
+            reverts: reverts::Memo::default(),
         }
     }
 
@@ -793,7 +797,7 @@ impl Provider for GitHub {
         repo_node_id: &str,
         after: Option<String>,
     ) -> Result<gic_core::landed::MainHistory> {
-        landed::history(&self.client, repo_node_id, after).await
+        landed::history(&self.client, repo_node_id, after, &self.reverts).await
     }
 
     async fn default_tip(
@@ -809,7 +813,7 @@ impl Provider for GitHub {
         oid: &str,
         after: Option<String>,
     ) -> Result<Option<gic_core::landed::HistoryPage>> {
-        landed::history_from(&self.client, repo_node_id, oid, after).await
+        landed::history_from(&self.client, repo_node_id, oid, after, &self.reverts).await
     }
 
     async fn ancestors(&self, repo_node_id: &str, oid: &str) -> Result<Option<Vec<String>>> {

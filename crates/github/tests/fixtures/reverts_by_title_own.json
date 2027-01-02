@@ -1,0 +1,43 @@
+{
+  "data": {
+    "node": {
+      "n0": {
+        "associatedPullRequests": {
+          "nodes": [
+            {
+              "body": "Reverts home-assistant/core#197523",
+              "mergeCommit": {
+                "oid": "15d0c2c14b6f0ea4538d2c3b965e94affc3e3c74"
+              }
+            }
+          ]
+        }
+      },
+      "n1": {
+        "associatedPullRequests": {
+          "nodes": [
+            {
+              "body": "\n<!--\n  You are amazing! Thanks for contributing to our project!\n  Please, DO NOT DELETE ANY TEXT from this template! (u",
+              "mergeCommit": {
+                "oid": "0afdbe2b9b72e1fafd693d49d1e348baf878c841"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "extensions": {
+    "warnings": [
+      {
+        "type": "DEPRECATION",
+        "message": "The id MDEwOlJlcG9zaXRvcnkxMjg4ODk5Mw== is deprecated. Update your cache to use the next_global_id from the data payload.",
+        "data": {
+          "legacy_global_id": "MDEwOlJlcG9zaXRvcnkxMjg4ODk5Mw==",
+          "next_global_id": "R_kgDOAMSroQ"
+        },
+        "link": "https://docs.github.com"
+      }
+    ]
+  }
+}

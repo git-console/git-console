@@ -1,0 +1,125 @@
+{
+  "data": {
+    "node": {
+      "nameWithOwner": "sveltejs/svelte",
+      "defaultBranchRef": {
+        "name": "main"
+      },
+      "n0": {
+        "merged": true,
+        "mergedAt": "2026-12-23T00:01:07Z",
+        "baseRefName": "main",
+        "commits": {
+          "totalCount": 1
+        },
+        "mergeCommit": {
+          "oid": "5ae39a115ce180510df17634fde17629ab562b10",
+          "messageHeadline": "fix: isolate custom element spread updates from active effects (#19013)",
+          "messageBody": "- Spread writes ran inside the spread's reaction and effect, capturing\ncustom-element callback dependencies and parenting mounted children to\nthe spread.\n- Exte",
+          "associatedPullRequests": {
+            "nodes": [
+              {
+                "number": 19013
+              }
+            ]
+          },
+          "parents": {
+            "totalCount": 1,
+            "nodes": [
+              {
+                "associatedPullRequests": {
+                  "nodes": [
+                    {
+                      "number": 19691
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "n1": {
+        "merged": true,
+        "mergedAt": "2026-12-22T23:56:03Z",
+        "baseRefName": "main",
+        "commits": {
+          "totalCount": 1
+        },
+        "mergeCommit": {
+          "oid": "3179dd430b93a3a985fa264f366867665c686550",
+          "messageHeadline": "fix: report excessive template nesting before recursive compiler pass…",
+          "messageBody": "…es (#19691)\n\nFixes https://github.com/sveltejs/svelte/issues/19689\n\nThe component parser already handles nesting iteratively. The stack\noverflow happens later:",
+          "associatedPullRequests": {
+            "nodes": [
+              {
+                "number": 19691
+              }
+            ]
+          },
+          "parents": {
+            "totalCount": 1,
+            "nodes": [
+              {
+                "associatedPullRequests": {
+                  "nodes": [
+                    {
+                      "number": 19266
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "n2": {
+        "merged": true,
+        "mergedAt": "2026-12-29T17:50:02Z",
+        "baseRefName": "main",
+        "commits": {
+          "totalCount": 1
+        },
+        "mergeCommit": {
+          "oid": "67ae73371dc578dbafc61ae7b1bacb79829bc4d6",
+          "messageHeadline": "fix: count flattened `{:else if}` chains as one level of template nes…",
+          "messageBody": "…ting (#19974)\n\nFixes https://github.com/sveltejs/svelte/issues/19973\n\n[#19691](https://github.com/sveltejs/svelte/pull/19691) used the\nparser's stack to stop d",
+          "associatedPullRequests": {
+            "nodes": [
+              {
+                "number": 19974
+              }
+            ]
+          },
+          "parents": {
+            "totalCount": 1,
+            "nodes": [
+              {
+                "associatedPullRequests": {
+                  "nodes": [
+                    {
+                      "number": 20128
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "extensions": {
+    "warnings": [
+      {
+        "type": "DEPRECATION",
+        "message": "The id MDEwOlJlcG9zaXRvcnk3NDI5MzMyMQ== is deprecated. Update your cache to use the next_global_id from the data payload.",
+        "data": {
+          "legacy_global_id": "MDEwOlJlcG9zaXRvcnk3NDI5MzMyMQ==",
+          "next_global_id": "R_kgDOBG2gSQ"
+        },
+        "link": "https://docs.github.com"
+      }
+    ]
+  }
+}
