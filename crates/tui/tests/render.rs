@@ -50136,7 +50136,7 @@ mod unread_feeds {
         ] {
             let name = Some("astral-sh/uv");
             let a = activity(IconSet::Unicode, name, |f| f.asked = asked);
-            assert_eq!(sent(a), [want.clone()], "activity, {asked:?}");
+            assert_eq!(sent(a), std::slice::from_ref(&want), "activity, {asked:?}");
             let l = landed(IconSet::Unicode, "astral-sh/uv", |f| f.asked = asked);
             assert_eq!(sent(l), [want], "landed, {asked:?}");
         }
