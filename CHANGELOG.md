@@ -6,6 +6,12 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+## 0.1.2 - 2027-01-02
+
+`gic sync` now also fills the queue, and a first sync of busy repos ends minutes
+sooner. The queue, a pull request and its log say more often why something waits
+or failed. CI, reverts and merges on main are known in many more cases.
+
 ### Added
 - `C` in the checks of a merged pull request opens the checks after the merge.
   When CI failed there, the view says so: its own checks can all have passed.
