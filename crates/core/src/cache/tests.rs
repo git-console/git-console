@@ -24787,7 +24787,10 @@ mod flow_rows {
 
         // The chain's page alone: one answer, one failure.
         let mut later = landed(vec![], &[], vec![]);
-        later.reverts.read = vec![(oid('d'), RevertRead::Commit(oid('b')))];
+        later.reverts.read = vec![
+            (oid('d'), RevertRead::Commit(oid('b'))),
+            (oid('c'), RevertRead::NotRead),
+        ];
         cache.record_landed(later, T + 1, T + 1).await.unwrap();
         assert_eq!(
             stored_reverts(&cache, 'd').await,

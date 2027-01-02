@@ -3716,6 +3716,51 @@ mod landed {
         }
     }
 
+    /// GitHub fails the whole query when one number is no PR: the others
+    /// in it are still read, and the wrong one is not known.
+    #[tokio::test]
+    async fn one_wrong_number_does_not_hide_the_other_reverts() {
+        use gic_core::landed::RevertRead;
+        let (server, gh) = setup().await;
+        let node = |oid: &str, body: &str| {
+            json!({ "oid": oid, "messageHeadline": "x", "messageBody": body,
+                "committedDate": "2027-01-02T00:00:00Z",
+                "parents": { "nodes": [] }, "author": null })
+        };
+        let other = "b".repeat(40);
+        let history = json!({ "data": { "node": { "__typename": "Repository",
+            "defaultBranchRef": { "name": "main", "target": { "oid": TIP, "history": {
+                "pageInfo": { "hasNextPage": false, "endCursor": null },
+                "nodes": [node(TIP, "Reverts #7"), node(&other, "Reverts #11042")]
+            } } } } } });
+        let found: Value = serde_json::from_str(
+            &include_str!("fixtures/reverts_rebased_pr.json")
+                .replace("\"totalCount\": 2", "\"totalCount\": 1"),
+        )
+        .unwrap();
+        let missing = json!({ "data": { "node": null }, "errors": [{ "type": "NOT_FOUND",
+            "path": ["node", "n0"],
+            "message": "Could not resolve to a PullRequest with the number of 7." }] });
+        for (n0, answer) in [(7, missing), (11042, found)] {
+            server
+                .mock_async(|when, then| {
+                    when.method("POST")
+                        .json_body_includes(json!({ "variables": { "n0": n0 } }).to_string());
+                    then.status(200).json_body(answer);
+                })
+                .await;
+        }
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("history(first: 100");
+                then.status(200).json_body(history);
+            })
+            .await;
+        let read: Vec<RevertRead> = (reverts_of(&gh).await.into_iter()).map(|r| r.1).collect();
+        let oid = "88872fbbf8ab1c4e5f3b708a4684edd82326741c";
+        assert_eq!(read, [RevertRead::NotKnown, commit(oid)]);
+    }
+
     /// GitHub does not answer: the landings are read all the same, and the
     /// reverts stay not read, so a later sync asks again.
     #[tokio::test]
