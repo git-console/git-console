@@ -1043,3 +1043,23 @@ fn the_demo_keeps_a_follow_for_its_run() {
     // The others the demo follows from its start.
     assert_eq!(rows.get(&9914), Some(&Follow::Chosen));
 }
+
+/// The x-ray opened from a row of the queue has no PR view under it: the
+/// answer brings the PR, as the session's does, or every thread of it
+/// reads "not read".
+#[test]
+fn the_xray_comes_with_its_pr() {
+    let mut demo = Demo::live(THEN);
+    let (id, _) = (listed(&mut demo, THEN).into_iter())
+        .find(|(id, _)| id.number == 4812)
+        .expect("#4812");
+    let shown = updates(&mut demo, Command::Xray { id, refresh: false }, THEN);
+    let pr = shown.iter().find_map(|u| match u {
+        Update::Pr(pr) => Some(pr),
+        _ => None,
+    });
+    let threads = pr
+        .and_then(|pr| pr.detail.as_ref())
+        .map(|d| d.threads.len());
+    assert_eq!(threads, Some(3), "{shown:?}");
+}

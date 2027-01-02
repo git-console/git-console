@@ -68,6 +68,7 @@ pub mod search;
 pub mod seen;
 pub mod sent_plans;
 pub mod session;
+mod sha256;
 pub mod shipped;
 pub mod skill;
 pub mod sort;

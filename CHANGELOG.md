@@ -6,6 +6,10 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Changed
+- `o` in the diff opens GitHub at the line on screen, not at the top of the
+  page. `y` there also copies a link to that line.
+
 ## 0.1.1 - 2027-01-02
 
 A section that names several repos is no longer empty. A list that was never
@@ -19,6 +23,12 @@ read says so. An agent can be kept away from text by people outside a repo.
 ### Changed
 - `gic demo`: approve, comment, merge and the other writes of a pull request
   open their real dialog, so you can learn them. `y` sends nothing, and says so.
+- Your own pull request no longer offers approve or request changes, which
+  GitHub refuses. Once GitHub can merge it, the footer offers `m merge`.
+- The tab key's hint names the tabs there are (`tab/1-4`), and `z` in the
+  Snoozed tab says `wake`.
+- A filter that hides every row names the command that looks everywhere, such as
+  `:search lock`. The command box says when nothing matches.
 - `gic mcp`: a call to a tool that does not exist is now a JSON-RPC error
   (`-32602`), not a tool result. For clients of MCP revision 2026-07-28, each
   result names its server.
@@ -34,6 +44,13 @@ read says so. An agent can be kept away from text by people outside a repo.
 ### Fixed
 - `gic demo`: Enter on a red branch of the CI board leads to the failing log, and
   `:landed` and `:activity` take their filters.
+- Issues marks a fix whose reviewer asked for changes with `✗`, as every other
+  list does, not with the `◉` of one in review.
+- The command box no longer matches letters from the middle of other words:
+  `:range` ran "wrap or cut long lines".
+- A diff title cut at the edge of the screen ends in `⋯`.
+- `gic demo`: the x-ray of a pull request opened from the queue knows its
+  threads.
 - `gic next`, `gic pr list`, `gic issue list` and `gic issue triage` exit with 4
   and say what to run when GitHub was never read for that list. Before, they
   printed no rows with exit 0, which a script or an agent reads as "nothing

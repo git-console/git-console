@@ -72,7 +72,7 @@ const KEYS_2: [Entry; XRAY + 1] = [
     Entry {
         keys: &[Key::char('z')],
         hint: "z",
-        label: "snooze/wake",
+        label: "snooze",
         priority: 2,
         group: Group::Act,
         short: "snooze",
@@ -212,6 +212,17 @@ const KEYS_3: &[Entry] = &{
     };
     keys
 };
+
+/// A table whose `z` says what it does in the Snoozed tab: every row
+/// there is snoozed, so it wakes one.
+const fn waking<const N: usize>(entries: &[Entry]) -> [Entry; N] {
+    let mut keys = crate::keys::table(entries);
+    keys[SNOOZE].label = "wake";
+    keys[SNOOZE].short = "wake";
+    keys
+}
+static WAKE_2: [Entry; XRAY + 1] = waking(&KEYS_2);
+static WAKE_3: [Entry; XRAY + 1] = waking(KEYS_3);
 
 const MOVE: usize = 0;
 const OPEN: usize = 1;
@@ -2786,12 +2797,12 @@ impl Component for NextView {
             // A value has 19 to 27 cells: the tabs count both, and what
             // the scope hides has its own line.
             (n, false) if n == self.tab_held() && self.outside > 0 => {
-                format!("{waiting} waiting{outside}")
+                format!("{waiting} in queue{outside}")
             }
             (n, _) if n == self.tab_held() => {
-                format!("{waiting} waiting, {snoozed} snoozed{outside}")
+                format!("{waiting} in queue, {snoozed} snoozed{outside}")
             }
-            (n, false) => format!("{n} of {waiting} waiting{outside}"),
+            (n, false) => format!("{n} of {waiting} in queue{outside}"),
             (n, true) => format!("{n} of {snoozed} snoozed{outside}"),
         };
         // A request without a time may wait longer: `?` says so.
@@ -2833,8 +2844,8 @@ impl Component for NextView {
         // Those whose facts do not say whether they wait. They are counted
         // in every repo: under a scope the number is not known.
         match q.unknown.prs + q.issue_unknown.issues {
-            0 => Some(format!("{} waiting, {at}", self.held.0)),
-            n if under.is_none() => Some(format!("{} waiting, {n} ?, {at}", self.held.0)),
+            0 => Some(format!("{} in queue, {at}", self.held.0)),
+            n if under.is_none() => Some(format!("{} in queue, {n} ?, {at}", self.held.0)),
             _ => None,
         }
     }
@@ -2905,9 +2916,11 @@ impl Component for NextView {
     }
 
     fn keymap(&self) -> &'static [Entry] {
-        match self.followed {
-            Some(_) => KEYS_3,
-            None => &KEYS_2,
+        match (&self.followed, self.snoozed()) {
+            (Some(_), false) => KEYS_3,
+            (Some(_), true) => &WAKE_3,
+            (None, false) => &KEYS_2,
+            (None, true) => &WAKE_2,
         }
     }
 
@@ -3434,7 +3447,7 @@ impl Component for NextView {
                 "PR or issue"
             };
             let query = self.query.as_ref().map_or("", FilterLine::text);
-            let mut lines = vec![form::no_match(what, query, &within, &[], t)];
+            let mut lines = vec![form::no_match_here(what, query, &within, &[], t)];
             lines.extend(self.outside_line(usize::MAX, t));
             form::draw(frame, body, lines);
             return;

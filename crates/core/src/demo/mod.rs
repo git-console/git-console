@@ -617,12 +617,17 @@ impl Demo {
                 }),
             },
             Command::Xray { id, .. } => match changed(&id).and_then(|n| changes::xray(now, n)) {
-                Some(stored) => Answer::one(Update::Xray {
-                    id,
-                    stored: Arc::new(stored),
-                    reading: false,
-                    files_of: None,
-                }),
+                // With the PR, as the session opens it: its threads are
+                // the PR's (`T` on a row of the queue opens no PR view).
+                Some(stored) => Answer::of(vec![
+                    Update::Xray {
+                        id: id.clone(),
+                        stored: Arc::new(stored),
+                        reading: false,
+                        files_of: None,
+                    },
+                    Update::Pr(Box::new(world::pr_view(now, id.number))),
+                ]),
                 None => Answer::not_held(Update::XrayFailed {
                     id,
                     oid: None,

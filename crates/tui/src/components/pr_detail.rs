@@ -93,7 +93,7 @@ const KEYS: &[Entry] = &[
         keys: &[Key::char('v')],
         hint: "v",
         label: "approve",
-        priority: 3,
+        priority: 2,
         group: Group::Act,
         short: "approve",
     },
@@ -251,6 +251,15 @@ const KEYS: &[Entry] = &[
         short: "issue",
     },
 ];
+
+/// The keys on my own PR once GitHub says it can merge: `m` takes the
+/// place of `v`, which its author cannot use.
+static MINE: [Entry; KEYS.len()] = {
+    let mut keys = crate::keys::table(KEYS);
+    keys[MERGE].label = "merge";
+    keys[MERGE].priority = keys[APPROVE].priority;
+    keys
+};
 
 const SCROLL: usize = 0;
 const PAGE: usize = 1;
@@ -456,6 +465,8 @@ pub struct PrDetailView {
     landing: Option<PrLanding>,
     /// The viewer's login: their own comments are not news to them.
     me: Option<String>,
+    /// It is mine, and GitHub says it can merge: `m` is offered first.
+    mergeable_mine: bool,
     /// The last scroll offset that still shows content, from the last draw.
     max_scroll: std::cell::Cell<u16>,
     /// Rows on screen at the last draw: a page.
@@ -842,6 +853,7 @@ impl PrDetailView {
             since_review: None,
             landing: None,
             me: None,
+            mergeable_mine: false,
             max_scroll: std::cell::Cell::new(u16::MAX),
             height: std::cell::Cell::new(20),
             body_rows: std::cell::RefCell::new([None, None]),
@@ -1299,7 +1311,7 @@ impl PrDetailView {
                             "   force-pushed {} since{}",
                             count(s.force_pushes as usize, "time"),
                             if s.new_commits.is_none() {
-                                " · reviewed commit not in the last 100 commits"
+                                " · the reviewed commit is not among the recent ones"
                             } else {
                                 ""
                             }
@@ -3363,6 +3375,7 @@ impl PrDetailView {
         let threads = self.detail.as_ref().map_or(&[][..], |d| &d.threads[..]);
         super::diff::DiffView::new(self.pr.clone(), threads, self.code.clone())
             .with_node_id(self.node_id.clone())
+            .with_viewer(self.me.as_deref())
     }
 
     /// One thread: open ones in full with their code, resolved ones in a
@@ -4000,18 +4013,22 @@ fn place(th: &ThreadRecord) -> String {
 /// Whether a view offers write `kind` on `pr`: the PR view and the diff
 /// use one rule (NEX-231). A review, the draft switch, a review request
 /// and a merge are for open PRs only; GitHub takes comments on closed and
-/// merged PRs, and a closed PR can be reopened.
-pub(super) fn offered(kind: WriteKind, pr: &PrSummary) -> bool {
+/// merged PRs, and a closed PR can be reopened. It takes no approval and
+/// no change request from a PR's own author (`me`, `None`: not known).
+pub(super) fn offered(kind: WriteKind, pr: &PrSummary, me: Option<&str>) -> bool {
     match kind {
-        WriteKind::Approve
-        | WriteKind::RequestChanges
-        | WriteKind::Draft
-        | WriteKind::Ready
-        | WriteKind::RequestReview
-        | WriteKind::Merge => pr.state == PrState::Open,
+        WriteKind::Approve | WriteKind::RequestChanges => pr.state == PrState::Open && !own(pr, me),
+        WriteKind::Draft | WriteKind::Ready | WriteKind::RequestReview | WriteKind::Merge => {
+            pr.state == PrState::Open
+        }
         WriteKind::Close | WriteKind::Reopen => pr.state != PrState::Merged,
         WriteKind::Comment | WriteKind::Reply | WriteKind::Resolve | WriteKind::Unresolve => true,
     }
+}
+
+/// Whether `me` opened `pr`.
+pub(super) fn own(pr: &PrSummary, me: Option<&str>) -> bool {
+    super::text::is_me(pr.author_login.as_deref(), pr.author_kind, me)
 }
 
 /// Ask the session to prepare write `kind` on `pr` (ADR 0019): the PR
@@ -4217,7 +4234,17 @@ impl Component for PrDetailView {
         if self.drift_list.is_some() {
             return super::drift::KEYS;
         }
-        KEYS
+        // My own PR that can merge: the merge is what it waits for.
+        if self.mergeable_mine { &MINE } else { KEYS }
+    }
+
+    /// `v` and `X` on my own PR say why GitHub takes neither.
+    fn answers(&self, index: usize) -> bool {
+        self.drift_list.is_none()
+            && matches!(index, APPROVE | CHANGES)
+            && self.node_id.is_some()
+            && self.pr.state == PrState::Open
+            && own(&self.pr, self.me.as_deref())
     }
 
     fn available(&self, index: usize) -> bool {
@@ -4226,7 +4253,7 @@ impl Component for PrDetailView {
         }
         let loaded = self.node_id.is_some();
         let threads = self.threads().len();
-        let offered = |kind| loaded && offered(kind, &self.pr);
+        let offered = |kind| loaded && offered(kind, &self.pr, self.me.as_deref());
         match index {
             APPROVE => offered(WriteKind::Approve),
             CHANGES => offered(WriteKind::RequestChanges),
@@ -4561,6 +4588,11 @@ impl Component for PrDetailView {
             }
             _ => {}
         }
+        self.mergeable_mine = own(&self.pr, self.me.as_deref())
+            && super::follow::approval(
+                &self.pr,
+                Some(&gic_core::merge::of(&self.pr, self.detail.as_ref()).0),
+            ) == super::follow::Approval::Ready;
     }
 
     /// One column below `TWO_COLUMNS_FROM`; from it, the title over two

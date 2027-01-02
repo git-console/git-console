@@ -94,6 +94,46 @@ pub const HELP_ONLY: u8 = u8::MAX;
 /// issue moved to go to (`.`). Said once a session (`App::say`).
 pub const I_GOES: &str = "i opens the issue until the next release: use .";
 
+/// The keys of `tabs` tabs: `1` to `9` answer, and the hint names only
+/// those a tab stands for. By the number of tabs, 9 at most.
+const TAB_RANGES: [&str; 10] = [
+    "tab", "tab", "tab/1-2", "tab/1-3", "tab/1-4", "tab/1-5", "tab/1-6", "tab/1-7", "tab/1-8",
+    "tab/1-9",
+];
+
+/// `entries` as an array, for a variant that changes one of them. `N` is
+/// `entries.len()`.
+pub const fn table<const N: usize>(entries: &[Entry]) -> [Entry; N] {
+    let mut out = [entries[0]; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = entries[i];
+        i += 1;
+    }
+    out
+}
+
+/// A view's table for each number of tabs: entry `at` is its tab key.
+pub type ByTabs<const N: usize> = [[Entry; N]; TAB_RANGES.len()];
+
+/// `entries` with the tab key's hint for each number of tabs, so the
+/// header never offers `9` where four tabs are. Built at compile time: a
+/// keymap is a static table.
+pub const fn by_tabs<const N: usize>(entries: &[Entry], at: usize) -> ByTabs<N> {
+    let mut out = [table(entries); TAB_RANGES.len()];
+    let mut n = 0;
+    while n < TAB_RANGES.len() {
+        out[n][at].hint = TAB_RANGES[n];
+        n += 1;
+    }
+    out
+}
+
+/// The table of `tables` for `tabs` tabs.
+pub fn for_tabs<const N: usize>(tables: &'static ByTabs<N>, tabs: usize) -> &'static [Entry] {
+    &tables[tabs.min(TAB_RANGES.len() - 1)]
+}
+
 /// The cells between two hints in the footer: ` · `.
 const SEP: usize = 3;
 
@@ -358,8 +398,10 @@ pub fn palette_parts(e: &Entry) -> Vec<(String, String, KeyEvent)> {
 }
 
 /// How well `query` names `label`, best first: the same word, its start,
-/// the start of one of its words, its letters in order (fzf's subsequence).
-/// `None`: no match. Case is ignored.
+/// the start of one of its words, its letters in order. The letters start
+/// at a word and go to another word only at its start (`rc` is "request
+/// changes"): `range` is not "wrap or cut long lines", which has its five
+/// letters somewhere. `None`: no match. Case is ignored.
 pub fn rank(label: &str, query: &str) -> Option<u8> {
     let (label, query) = (label.to_lowercase(), query.trim().to_lowercase());
     if query.is_empty() || label == query {
@@ -374,8 +416,24 @@ pub fn rank(label: &str, query: &str) -> Option<u8> {
     {
         return Some(2);
     }
-    let mut rest = label.chars();
-    query.chars().all(|q| rest.any(|c| c == q)).then_some(3)
+    let label: Vec<char> = label.chars().collect();
+    let starts =
+        |i: usize| label[i].is_alphanumeric() && (i == 0 || !label[i - 1].is_alphanumeric());
+    let same_word = |from: usize, to: usize| label[from..=to].iter().all(|c| c.is_alphanumeric());
+    // Where the letters read so far can end.
+    let mut ends: Vec<usize> = Vec::new();
+    for (n, q) in query.chars().filter(|c| !c.is_whitespace()).enumerate() {
+        ends = (0..label.len())
+            .filter(|&i| label[i] == q)
+            .filter(|&i| match n {
+                0 => starts(i),
+                _ => ends
+                    .iter()
+                    .any(|&e| e < i && (starts(i) || same_word(e, i))),
+            })
+            .collect();
+    }
+    (!ends.is_empty()).then_some(3)
 }
 
 /// What entry `i` opens of the subject's PR (NEX-441): `d`, `C` and `T`
@@ -470,6 +528,7 @@ fn names(page: &Page, pr: &gic_core::cache::PrSummary) -> bool {
         | Page::PrCommits { repo, number } => {
             *repo == pr.pr_ref.full_name && *number == pr.pr_ref.number
         }
+        Page::InDiff { page, .. } => names(page, pr),
         Page::Commit { .. }
         | Page::Range { .. }
         | Page::Run { .. }
@@ -538,6 +597,23 @@ mod tests {
         // Ctrl-D alone is no page key.
         assert!(!moves(&e(DRAFTS, "ctrl-d", "hide/show drafts")));
         assert!(moves(&e(PAGE, "pgdn", "page")));
+    }
+
+    /// The letters of a word go on inside a word, or at the start of
+    /// another: `:range` ran "wrap or cut long lines", which only has the
+    /// five letters somewhere.
+    #[test]
+    fn letters_match_from_word_to_word() {
+        assert_eq!(rank("wrap or cut long lines", "range"), None);
+        assert_eq!(rank("approve", "aprv"), Some(3));
+        assert_eq!(rank("request changes", "rc"), Some(3));
+        assert_eq!(rank("request changes", "reqch"), Some(3));
+        assert_eq!(rank("request changes", "req ch"), Some(3));
+        // Back from a wrong start: the second `s` is the one.
+        assert_eq!(rank("sync, then sort", "srt"), Some(3));
+        assert_eq!(rank("request changes", "quest"), None);
+        assert_eq!(rank("request changes", "changes"), Some(2));
+        assert_eq!(rank("approve", "approve!"), None);
     }
 
     #[test]
