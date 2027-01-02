@@ -1987,6 +1987,11 @@ pub struct NextPr {
     /// approvals), `kind_not_known` (an approver of the head has an
     /// account type gic does not know); else `null`.
     pub approval_unknown: Option<&'static str>,
+    /// What came after the change requests that stand, which GitHub's
+    /// decision does not say: `pushed` (each is on an older commit than
+    /// the head) or `asked_again` (each reviewer is asked to review
+    /// again). `null`: neither, or not known.
+    pub after_changes_requested: Option<&'static str>,
     pub trust: Trust,
 }
 

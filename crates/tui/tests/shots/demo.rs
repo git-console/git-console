@@ -1117,3 +1117,46 @@ fn read_only_mode_keeps_its_words_outside_the_demo() {
     );
     assert!(!screen.contains("demo data"), "{screen}");
 }
+
+/// A third first-time reader took "changes requested" for work still to
+/// do, though the branch had moved since; and the checks of a merged PR
+/// were a dead end when CI failed on main after the merge.
+#[test]
+fn a_reader_sees_what_came_after_a_review_and_after_the_merge() {
+    let start = gic_core::config::Start::Queue;
+    let wide = Live::starting(start, IconSet::Unicode, 120, 50)
+        .h
+        .screen(120, 50);
+    assert!(wide.contains("changes requested, pushed since"), "{wide}");
+    let slim = Live::starting(start, IconSet::Unicode, 80, 50)
+        .h
+        .screen(80, 50);
+    assert!(slim.contains("pushed since review"), "{slim}");
+
+    let mut live = Live::new(IconSet::Unicode, 120, 35);
+    let pr = live.run(&format!("pr {}/web-app#9935", world::ORG));
+    assert!(pr.contains("changes requested · pushed since"), "{pr}");
+
+    let checks = live.run(&format!("ci {}/api-gateway#4790", world::ORG));
+    let red = "CI failed on main after the merge (Tests) · C opens those runs";
+    assert!(checks.contains(red), "{checks}");
+    insta::assert_snapshot!("demo_checks_red_after_merge_120x35", checks);
+    let runs = live.press(Char('C'));
+    assert!(top_line(&runs).contains("runs"), "{runs}");
+    assert!(!runs.contains(demo::NOT_HELD), "{runs}");
+}
+
+/// A key that does nothing says why, and a demo that keeps no theme is no
+/// failure.
+#[test]
+fn a_reader_hears_what_a_key_did() {
+    let mut live = Live::new(IconSet::Unicode, 120, 35);
+    live.run("landed");
+    let said = live.press(Char('*'));
+    assert!(said.contains("first: * follows it there"), "{said}");
+
+    live.run("theme light");
+    let said = live.h.screen(120, 35);
+    let calm = format!("theme changed · {}", demo::NOT_SAVED);
+    assert!(said.contains(&calm), "{said}");
+}

@@ -1957,6 +1957,11 @@ impl PrDetailView {
             Span::styled(glyph, style),
             Span::raw(format!(" {words}")),
         ]);
+        let asked = review == ReviewNow::Decision(ReviewDecision::ChangesRequested);
+        let after = gic_core::checked::after_request(&self.pr, self.detail.as_ref());
+        if let Some(after) = after.filter(|_| self.pr.state == PrState::Open && asked) {
+            line.push_span(Span::styled(format!(" · {}", after.words()), t.muted));
+        }
         if let (true, Some(d)) = (review != ReviewNow::Unknown, details) {
             line.spans.extend(age.after(d.fetched_at_ms, t));
         }

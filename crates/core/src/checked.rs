@@ -483,6 +483,67 @@ pub struct HeadApprovals {
     pub bots_only: Option<bool>,
     /// Why `old` or `bots_only` is not known; `None` when both are.
     pub why: Option<Why>,
+    /// What came after the change requests that stand.
+    pub after_request: Option<AfterRequest>,
+}
+
+/// What came after the change requests that stand on a PR: GitHub's
+/// decision stays "changes requested" until the reviewer reviews again, so
+/// alone it reads as work that is still to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterRequest {
+    /// Each of them is on an older commit than the head.
+    Pushed,
+    /// Each of their reviewers is asked to review again.
+    AskedAgain,
+}
+
+impl AfterRequest {
+    /// The code in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pushed => "pushed",
+            Self::AskedAgain => "asked_again",
+        }
+    }
+
+    /// In words, after "changes requested".
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Pushed => "pushed since",
+            Self::AskedAgain => "asked again",
+        }
+    }
+}
+
+/// What came after the change requests that stand on `pr`, from its
+/// stored detail `d`. `None`: none stands, one is of the head, or it is
+/// not known: another head's detail, one from before the PR's last
+/// update, a cut list, or a review whose commit was not read.
+pub fn after_request(pr: &PrSummary, d: Option<&PrDetailView>) -> Option<AfterRequest> {
+    let head = pr.details.as_ref()?.head_sha.as_deref()?;
+    let d = d?;
+    let opinions = d.opinions.as_ref()?;
+    let whole = opinions.total == opinions.reviews.len() as u64
+        && d.requested_total == d.requested_reviewers.len() as u64;
+    if d.head_sha.as_deref() != Some(head) || !whole || !read_since_update(d, pr.updated_at_ms) {
+        return None;
+    }
+    let again = |login: Option<&str>| {
+        let mut asked = d.requested_reviewers.iter();
+        login.is_some_and(|l| asked.any(|a| a.eq_ignore_ascii_case(l)))
+    };
+    let stands = (opinions.reviews.iter()).filter(|r| r.state == "CHANGES_REQUESTED");
+    let mut waits = stands
+        .clone()
+        .filter(|r| !again(r.author_login.as_deref()))
+        .peekable();
+    if waits.peek().is_none() {
+        return (stands.count() > 0).then_some(AfterRequest::AskedAgain);
+    }
+    waits
+        .all(|r| matches!(&r.commit, Some(Some(on)) if on != head))
+        .then_some(AfterRequest::Pushed)
 }
 
 impl Default for HeadApprovals {
@@ -497,6 +558,7 @@ impl HeadApprovals {
             old: None,
             bots_only: None,
             why: Some(why),
+            after_request: None,
         }
     }
 }
@@ -555,6 +617,7 @@ pub fn head_approvals(pr: &PrSummary, d: Option<&PrDetailView>) -> HeadApprovals
         old,
         bots_only,
         why: why.filter(|_| old.is_none() || bots_only.is_none()),
+        after_request: after_request(pr, Some(d)),
     }
 }
 
@@ -1385,6 +1448,53 @@ mod tests {
         });
         let a = head_approvals(&v.summary, v.detail.as_ref());
         assert_eq!((a.old, a.bots_only, a.why), known(true, false));
+    }
+
+    /// A change request stands until its reviewer reviews again: whether
+    /// each is on an older commit, or asked for again. One of the head, or
+    /// a fact gic did not read, says neither.
+    #[test]
+    fn a_change_request_says_what_came_after_it() {
+        use AuthorKind::User;
+        let asks = |who, on| review(who, User, "CHANGES_REQUESTED", on);
+        let after = |reviews: Vec<ReviewRecord>, change: &dyn Fn(&mut PrView)| {
+            let mut v = view(reviews, vec![], &[]);
+            let d = v.detail.as_mut().unwrap();
+            d.pr_updated_at_ms = Some(2);
+            (d.requested_reviewers, d.requested_total) = (vec![], 0);
+            change(&mut v);
+            head_approvals(&v.summary, v.detail.as_ref()).after_request
+        };
+        let same = |_: &mut PrView| {};
+        let (old, head) = (Some(Some('b')), Some(Some('f')));
+        let (pushed, asked) = (Some(AfterRequest::Pushed), Some(AfterRequest::AskedAgain));
+        assert_eq!(after(vec![asks("lena", old)], &same), pushed);
+        assert_eq!(after(vec![asks("lena", head)], &same), None);
+        assert_eq!(
+            after(vec![asks("lena", old), asks("mo", head)], &same),
+            None
+        );
+        let lena = |v: &mut PrView| {
+            let d = v.detail.as_mut().unwrap();
+            (d.requested_reviewers, d.requested_total) = (vec!["Lena".into()], 1);
+        };
+        assert_eq!(after(vec![asks("lena", head)], &lena), asked);
+        assert_eq!(
+            after(vec![asks("lena", old), asks("mo", old)], &lena),
+            pushed
+        );
+        // No change request stands, or the facts are not whole.
+        let approves = review("lena", User, "APPROVED", old);
+        assert_eq!(after(vec![approves], &same), None);
+        assert_eq!(after(vec![asks("lena", None)], &same), None);
+        let cut = |v: &mut PrView| v.detail.as_mut().unwrap().opinions.as_mut().unwrap().total = 9;
+        assert_eq!(after(vec![asks("lena", old)], &cut), None);
+        let more = |v: &mut PrView| v.detail.as_mut().unwrap().requested_total = 1;
+        assert_eq!(after(vec![asks("lena", old)], &more), None);
+        let moved = |v: &mut PrView| v.summary.details.as_mut().unwrap().head_sha = Some(oid('e'));
+        assert_eq!(after(vec![asks("lena", old)], &moved), None);
+        let updated = |v: &mut PrView| v.summary.updated_at_ms = 3;
+        assert_eq!(after(vec![asks("lena", old)], &updated), None);
     }
 
     /// A fact gic did not read is not known, with its reason: neither

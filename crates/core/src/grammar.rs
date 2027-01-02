@@ -2093,6 +2093,28 @@ pub enum BarOutcome {
     Choose(String),
 }
 
+/// `line` with each `#` that starts a word kept as text. The shell reads
+/// a comment there, and `:search #4772` lost its number.
+fn numbers_are_words(line: &str) -> String {
+    let mut out = String::with_capacity(line.len() + 1);
+    let (mut quote, mut escaped, mut starts) = (None, false, true);
+    for c in line.chars() {
+        if c == '#' && starts && quote.is_none() && !escaped {
+            out.push('\\');
+        }
+        starts = quote.is_none() && !escaped && c.is_whitespace();
+        match (quote, c) {
+            _ if escaped => escaped = false,
+            (None | Some('"'), '\\') => escaped = true,
+            (Some(q), c) if c == q => quote = None,
+            (None, '\'' | '"') => quote = Some(c),
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Parse one command-bar line. Errors are short, plain text for the status line.
 pub fn parse_bar(line: &str) -> Result<BarOutcome> {
     parse_bar_in(line, None)
@@ -2102,8 +2124,8 @@ pub fn parse_bar(line: &str) -> Result<BarOutcome> {
 /// stable ID: a command that needs a `<PR>` and was given none takes it,
 /// and `pr <PR>` is `pr show <PR>`.
 pub fn parse_bar_in(line: &str, selected: Option<&str>) -> Result<BarOutcome> {
-    let mut words =
-        shlex::split(line).ok_or_else(|| Error::Usage("unbalanced quotes in command".into()))?;
+    let mut words = shlex::split(&numbers_are_words(line))
+        .ok_or_else(|| Error::Usage("unbalanced quotes in command".into()))?;
     if words.is_empty() {
         return Err(Error::Usage("empty command".into()));
     }
@@ -2432,6 +2454,21 @@ mod tests {
         assert_eq!(BarOutcome::Run(cli.command), compare("o/r#1", true));
         let help = bar_help(&["xray".into(), "compare".into()]);
         assert!(!help.contains("--all"), "{help}");
+    }
+
+    /// A `#` starts no comment in the bar: `search #4772` lost its number
+    /// and searched for nothing.
+    #[test]
+    fn a_number_sign_is_text_in_the_bar() {
+        let words = |line: &str| shlex::split(&numbers_are_words(line)).unwrap();
+        assert_eq!(words("search #4772"), ["search", "#4772"]);
+        assert_eq!(words("#7 a#b  #8"), ["#7", "a#b", "#8"]);
+        assert_eq!(words("x 'a #1' \"b #2\" #3"), ["x", "a #1", "b #2", "#3"]);
+        assert_eq!(words(r"x \#1 a\ #2"), ["x", "#1", "a #2"]);
+        let BarOutcome::Run(Command::Search(args)) = parse_bar("search #4772").unwrap() else {
+            panic!("search runs");
+        };
+        assert_eq!(args.terms, ["#4772"]);
     }
 
     /// NEX-32: `search` takes the rest of the line as terms; at least one.

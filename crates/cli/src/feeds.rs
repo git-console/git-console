@@ -494,6 +494,11 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
                     .iter()
                     .map(|x| match x {
                         gic_core::next::Reason::Replies(w) => format!("{} {}", x.code(), w.threads),
+                        gic_core::next::Reason::ChangesRequestedOnMine => {
+                            let after = r.approvals.after_request;
+                            let after = after.map(|a| format!(" {}", a.as_str()));
+                            format!("{}{}", x.code(), after.unwrap_or_default())
+                        }
                         _ => x.code().to_owned(),
                     })
                     .collect();

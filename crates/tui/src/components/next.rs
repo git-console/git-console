@@ -282,6 +282,9 @@ enum Tone {
     Alert,
 }
 
+/// WHY of my PR whose reviewer asked for changes.
+const CHANGES_REQUESTED: &str = "changes requested";
+
 /// WHY of a request to review again.
 const RE_REVIEW_ASKED: &str = "re-review asked";
 
@@ -1840,7 +1843,9 @@ impl NextView {
                 *text = text
                     .replace(" waits on you", " waits")
                     .replace(" wait on you", " wait")
-                    .replace(" since your review", " since");
+                    .replace(" since your review", " since")
+                    .replace("changes requested, pushed since", "pushed since review")
+                    .replace("changes requested, asked again", "review asked again");
             }
         }
         parts
@@ -1868,7 +1873,10 @@ impl NextView {
             .map(|r| match r {
                 Reason::ReviewRequested => "review requested".to_owned(),
                 Reason::ReReview => "re-review".to_owned(),
-                Reason::ChangesRequestedOnMine => "changes requested".to_owned(),
+                Reason::ChangesRequestedOnMine => match row.approvals.after_request {
+                    Some(after) => format!("{CHANGES_REQUESTED}, {}", after.words()),
+                    None => CHANGES_REQUESTED.to_owned(),
+                },
                 Reason::CiFailedOnMine => "CI failing".to_owned(),
                 Reason::Blocked(b) => format!(
                     "blocked: {}",

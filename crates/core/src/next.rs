@@ -2268,12 +2268,14 @@ mod tests {
             old: Some(true),
             bots_only: Some(false),
             why: None,
+            after_request: None,
         };
         assert_eq!(tags(&row), [ApprovalMark::Old]);
         row.approvals = HeadApprovals {
             old: Some(false),
             bots_only: None,
             why: Some(Why::KindNotKnown),
+            after_request: None,
         };
         assert!(tags(&row).is_empty());
         row.approvals.bots_only = Some(true);

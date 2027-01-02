@@ -7,10 +7,16 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `C` in the checks of a merged pull request opens the checks after the merge.
+  When CI failed there, the view says so: its own checks can all have passed.
+- `gic next`: `after_changes_requested` says what came after a change request
+  that stands: `pushed` or `asked_again`.
 - `D` in a pull request opens the diff since your review, in one key. The head
   of SINCE YOUR REVIEW names it.
 
 ### Changed
+- The queue and the pull request say `changes requested, pushed since` once the
+  branch moved after the review, and `asked again` once you asked the reviewer.
 - A pull request with a failed check says `C opens the log` on its CHECKS line.
 - A comparison that starts at the version you reviewed, or at the first one,
   goes to the newest version: `T`, then `c`.
@@ -27,6 +33,10 @@ tool copies the matching section into the GitHub release notes.
   page. `y` there also copies a link to that line.
 
 ### Fixed
+- `:search #4772` and `:pr show #4772` keep the number. The command box read
+  `#` as the start of a comment.
+- `*` on a row whose pull request is not stored says where to follow it. It did
+  nothing.
 - Following and Shipped say `ready to merge` and since when, as the queue does.
   They said `approved, not merged yet` with `?` for the time.
 - The log shows the whole error when it is wider than the screen. At 80 columns

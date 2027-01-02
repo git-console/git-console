@@ -14,6 +14,7 @@ use gic_core::cache::{CheckKind, CheckMedian, CheckRecord, PrDetailView as Detai
 use gic_core::changes::{Change, CheckId};
 use gic_core::checks::Outcome;
 use gic_core::complete::Values;
+use gic_core::landed::{Ci, LandedRow, PrLanding};
 use gic_core::session::{Command, Update};
 use gic_core::web::Page;
 use jiff::tz::TimeZone;
@@ -145,6 +146,16 @@ const KEYS: &[Entry] = &[
         group: Group::View,
         short: "fold",
     },
+    // The checks of a merged PR are of its own head: what failed after
+    // the merge is on the branch it landed on.
+    Entry {
+        keys: &[Key::char('C')],
+        hint: "C",
+        label: "checks after the merge",
+        priority: 2,
+        group: Group::GoTo,
+        short: "after merge",
+    },
 ];
 
 const MOVE: usize = 0;
@@ -158,6 +169,7 @@ const FILTER: usize = 7;
 const CLEAR: usize = 8;
 const PR: usize = 10;
 const FOLD: usize = 11;
+const MERGED: usize = 12;
 
 /// A row of the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,6 +208,8 @@ enum On {
 pub struct CiView {
     pr: PrSummary,
     detail: Option<Detail>,
+    /// Where a merged PR landed, with its CI there.
+    landing: Option<PrLanding>,
     /// The newest run of each check with its outcome, in row order.
     checks: Vec<(Outcome, CheckRecord)>,
     /// Per check in `checks`: how long it ran, or has run by the read
@@ -331,6 +345,7 @@ impl CiView {
         Self {
             pr,
             detail: None,
+            landing: None,
             checks: Vec::new(),
             times: Vec::new(),
             scale: 0,
@@ -815,6 +830,7 @@ impl CiView {
         out.extend(super::pr_detail::hang(summary, cols));
         out.extend(checks::head_note(d, row, t));
         out.extend(checks::waiting_note(row, t));
+        out.extend(self.red_after_merge(ctx));
         // #669: what the running checks wait on.
         if let Some(words) = &self.last {
             out.push(checks::last_line(words, cols, t));
@@ -828,6 +844,38 @@ impl CiView {
         // #676: a row with no `required` is then not "not required".
         out.extend(checks::required_unknown(&self.required, t));
         out
+    }
+
+    /// The commit this PR landed as, its newest: its runs are not among
+    /// these checks.
+    fn landed(&self) -> Option<&LandedRow> {
+        let commits = &self.landing.as_ref()?.commits;
+        commits.first().filter(|c| !c.oid.is_empty())
+    }
+
+    /// CI failed on the branch after the merge: the checks here are of the
+    /// PR's head, and can all have passed.
+    fn red_after_merge(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+        let t = ctx.theme;
+        let row = self.landed().filter(|r| r.ci_at(ctx.now_ms) == Ci::Fail)?;
+        let branch = self.landing.as_ref()?.branch.as_deref();
+        let on = branch.map_or_else(|| "the default branch".to_owned(), clean);
+        let names: Vec<String> = row.failed.iter().map(|n| clean(n)).collect();
+        let names = match names.is_empty() {
+            true => String::new(),
+            false => format!(" ({})", names.join(", ")),
+        };
+        let mut line = Line::from(vec![
+            Span::raw(" "),
+            Span::styled(t.icons.bad, t.alert),
+            Span::styled(format!(" CI failed on {on} after the merge{names}"), t.body),
+        ]);
+        if !self.typing() {
+            line.push_span(Span::styled(" · ", t.muted));
+            line.push_span(Span::styled("C", t.key));
+            line.push_span(Span::styled(" opens those runs", t.muted));
+        }
+        Some(line)
     }
 
     /// A workflow group's title, faint, and after it what its runs on the
@@ -1091,6 +1139,7 @@ impl Component for CiView {
             FILTER => !self.checks.is_empty(),
             CLEAR => self.query.is_some(),
             // `/` opens the folds while it has a text.
+            MERGED => self.landed().is_some(),
             FOLD => self.foldable && self.query.as_ref().is_none_or(|q| q.applied().is_empty()),
             LOG => self.chosen().is_some_and(has_log),
             // A GitHub Actions job names the run to re-run; a run whose
@@ -1198,6 +1247,7 @@ impl Component for CiView {
     fn subject(&self) -> Subject<'_> {
         Subject {
             detail: self.detail.as_ref(),
+            landing: self.landing.as_ref(),
             ..Subject::of_pr(&self.pr)
         }
     }
@@ -1246,6 +1296,12 @@ impl Component for CiView {
             (FOLD, _) => {
                 self.fold = Some(!self.folded());
                 self.refilter(Gone::Place);
+            }
+            (MERGED, _) => {
+                if let Some(row) = self.landed() {
+                    let runs = super::landed::runs_of(row, self.tz.clone());
+                    return Action::Push(Box::new(runs));
+                }
             }
             (CLEAR, _) => {
                 self.query = None;
@@ -1304,6 +1360,7 @@ impl Component for CiView {
             Update::Pr(view) if view.summary.id == self.pr.id => {
                 self.pr = view.summary.clone();
                 self.detail.clone_from(&view.detail);
+                self.landing.clone_from(&view.landing);
                 self.error = None;
                 self.missing = false;
                 self.build();

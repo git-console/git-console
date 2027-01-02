@@ -2112,6 +2112,11 @@ fn review(
         ReviewNow::Unknown => "not known (not read yet)".to_owned(),
     };
     let mut spans = vec![Span::styled(g, s), Span::raw(format!(" {words}"))];
+    let asked = now_review == ReviewNow::Decision(gic_proto::ReviewDecision::ChangesRequested);
+    let after = gic_core::checked::after_request(row, detail);
+    if let Some(after) = after.filter(|_| row.state == gic_proto::PrState::Open && asked) {
+        spans.push(Span::styled(format!(" · {}", after.words()), t.muted));
+    }
     // The decision's own read, as the PR view's Review line.
     if let (true, Some(d)) = (now_review != ReviewNow::Unknown, &row.details) {
         spans.extend(age.after(d.fetched_at_ms, t));

@@ -29214,6 +29214,7 @@ mod next_view {
             old: Some(old),
             bots_only: Some(bots_only),
             why: None,
+            after_request: None,
         };
         let mut s = shown();
         s.queue.rows[1].approvals = known(true, false);
