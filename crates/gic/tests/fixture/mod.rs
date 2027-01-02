@@ -362,6 +362,7 @@ impl Events {
             closes.reads = vec![read(1, &[("org/app", 10), ("other/lib", 4)]), read(2, &[])];
         }
         let landed = RepoLanded {
+            missed: Default::default(),
             repo_db_id: 7,
             branch: Some("main".into()),
             commits: (1..=3)
@@ -708,6 +709,7 @@ impl Events {
             updated_at_ms: None,
         };
         let landed = RepoLanded {
+            missed: Default::default(),
             repo_db_id: 7,
             branch: Some("main".into()),
             commits: (1..=2)
@@ -1045,6 +1047,7 @@ impl Events {
         }
         let landed = |repo: u64, commits: &[(u64, char, Option<char>)], tag: (&str, char)| {
             RepoLanded {
+                missed: Default::default(),
                 repo_db_id: repo,
                 branch: Some("main".into()),
                 commits: commits

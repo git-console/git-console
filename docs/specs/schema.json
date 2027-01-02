@@ -195,7 +195,7 @@
               ]
             },
             "id": {
-              "description": "Stable: `activity:<n>`.",
+              "description": "Stable: `activity:<n>`; `activity:merge-<repo>-<commit>` for a merge\nthat GitHub sent no event for, told from its PR.",
               "type": "string"
             },
             "kind": {

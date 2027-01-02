@@ -225,6 +225,8 @@ struct State {
     between_calls: Mutex<Vec<(String, String, i64, i64)>>,
     commit_prs: Mutex<VecDeque<Result<CommitLinks>>>,
     commit_pr_calls: Mutex<Vec<Vec<String>>>,
+    /// The merge that `commit_prs` tells of a commit (rule 119).
+    merges: Mutex<std::collections::HashMap<String, crate::landed::Merge>>,
     /// Answers for `merged_pr_sizes`, and the PRs each asked
     /// for; with none queued, the host gives no size.
     sizes: Mutex<VecDeque<Result<Vec<crate::landed::PrSize>>>>,
@@ -1042,6 +1044,7 @@ impl Provider for Fake {
                 links
                     .into_iter()
                     .map(|(oid, link)| crate::landed::CommitPr {
+                        merge: self.0.merges.lock().unwrap().get(&oid).cloned(),
                         facts: match link {
                             crate::landed::PrLink::Pr(n) => Some(crate::landed::PrFacts {
                                 title: format!("PR {n}"),
@@ -2642,6 +2645,7 @@ async fn verify_links_a_landing_as_the_sync_does() {
     };
     let merged = || MergedPrs {
         prs: vec![MergedPr {
+            merge: None,
             number: 506,
             merge_oid: SQUASH.into(),
             facts: PrFacts {
@@ -14496,6 +14500,7 @@ mod landed {
         }));
         state.merged.lock().unwrap().push_back(Ok(MergedPrs {
             prs: vec![MergedPr {
+                merge: None,
                 number: 42,
                 merge_oid: o('c'),
                 facts: crate::landed::PrFacts {
@@ -14550,6 +14555,7 @@ mod landed {
             .unwrap();
         let key = format!("activity:{id}");
         let landed = crate::landed::RepoLanded {
+            missed: Default::default(),
             repo_db_id: 7,
             branch: None,
             commits: vec![crate::landed::LandedCommit {
@@ -16987,6 +16993,7 @@ mod landed {
         cache
             .record_landed(
                 crate::landed::RepoLanded {
+                    missed: Default::default(),
                     repo_db_id: 8,
                     branch: Some("main".into()),
                     commits,
@@ -17219,6 +17226,7 @@ mod landed {
         s.quit().await;
         // Closed: `c`'s run fails, and a pass stores the event.
         let runs = crate::landed::RepoLanded {
+            missed: Default::default(),
             repo_db_id: 7,
             branch: Some("main".into()),
             commits: vec![],
@@ -17454,6 +17462,7 @@ mod landed {
         cache
             .record_landed(
                 crate::landed::RepoLanded {
+                    missed: Default::default(),
                     repo_db_id: repo,
                     branch: Some("main".into()),
                     commits: vec![crate::landed::LandedCommit {
@@ -17731,6 +17740,326 @@ mod landed {
         .await
         .unwrap();
         assert_eq!(stored, (30, 3));
+    }
+
+    /// Rule 119: GitHub sends no event for some merges. The event after one
+    /// names its commit as `before`, so it is on the branch, and its PR says
+    /// who merged it and when. Each such merge becomes an event with its
+    /// landings: one whose PR GitHub does not link to the commit (found by
+    /// its merge commit, #506), and a rebase of two commits. It is never
+    /// later than the event above, which found it on the branch. A commit
+    /// with no PR stays with no landing. Each is asked for once, and once
+    /// more a day later. GitHub's own event, when it comes late, replaces
+    /// the one from the PR.
+    #[tokio::test(start_paused = true)]
+    async fn a_merge_with_no_event_lands_as_its_pr_says() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-missed").await;
+        first_sync(&state);
+        let start = clock();
+        let at = |ago: Duration| start - ms_of(ago);
+        {
+            // Events for `b` and `h` only: `c` to `g` came with none.
+            let mut a = state.activity.lock().unwrap();
+            let ActivityPage::Page { events, .. } = a.front_mut().unwrap().as_mut().unwrap() else {
+                unreachable!()
+            };
+            events[0] = ev(3, "pr_merge", "refs/heads/main", 'g', 'h', 5 * MIN);
+            let mut h = state.history.lock().unwrap();
+            let page = h.front_mut().unwrap().as_mut().unwrap();
+            page.tip = o('h');
+            page.commits = vec![
+                commit('h', 'g'),
+                commit('g', 'f'),
+                commit('f', 'e'),
+                commit('e', 'd'),
+                commit('d', 'b'),
+                commit('b', 'a'),
+                commit('a', '9'),
+            ];
+            let mut m = state.merged.lock().unwrap();
+            m.front_mut().unwrap().as_mut().unwrap().prs[0].merge_oid = o('h');
+        }
+        let sync = async || {
+            let w = crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap();
+            assert!(w.failed.is_empty(), "{:?}", w.failed);
+        };
+        type Row = (String, PrLink, u32, i64, Option<String>);
+        let rows = async || -> Vec<Row> {
+            let rows = feed(&cache).await.rows;
+            (rows.into_iter())
+                .map(|r| (r.oid, r.pr, r.position, r.landed_at_ms, r.actor_login))
+                .collect()
+        };
+        let lena = || Some("lena".to_owned());
+        let h = (o('h'), PrLink::Pr(42), 0, at(5 * MIN), lena());
+        let b = (o('b'), PrLink::None, 0, at(120 * MIN), lena());
+        let quiet = |events: Vec<EventRecord>| {
+            let page = match events.is_empty() {
+                true => ActivityPage::NotModified,
+                false => ActivityPage::Page {
+                    events,
+                    next: None,
+                    etag: Some("E2".into()),
+                },
+            };
+            state.activity.lock().unwrap().push_back(Ok(page));
+            quiet_runs(&state);
+        };
+        let asked = || state.commit_pr_calls.lock().unwrap().clone();
+
+        sync().await;
+        assert_eq!(rows().await, [h.clone(), b.clone()]);
+        // GitHub's event may still come: not asked for yet.
+        quiet(vec![]);
+        sync().await;
+        assert!(state.below_calls.lock().unwrap().is_empty());
+
+        // A read that fails stores nothing, and the next sync asks again.
+        tokio::time::sleep(6 * MIN).await;
+        quiet(vec![]);
+        sync().await;
+        assert_eq!(rows().await, [h.clone(), b.clone()]);
+
+        let merge = |ms: i64, by: &str| crate::landed::Merge {
+            at: "2026-09-26T09:00:00Z".into(),
+            at_ms: ms,
+            by_login: Some(by.into()),
+            by_db_id: Some(9),
+            by_kind: gic_proto::AuthorKind::User,
+        };
+        let page = || {
+            Ok(Some(crate::landed::HistoryPage {
+                commits: vec![
+                    commit('g', 'f'),
+                    commit('f', 'e'),
+                    commit('e', 'd'),
+                    commit('d', 'b'),
+                    commit('b', 'a'),
+                ],
+                next: None,
+            }))
+        };
+        // `g`: merged by the host's clock after the event above. `f` and
+        // `e`: a rebase of PR 50. `d`: the PR linked did not merge as it.
+        state.below.lock().unwrap().push_back(page());
+        state.commit_prs.lock().unwrap().push_back(Ok(vec![
+            (o('g'), PrLink::Pr(51)),
+            (o('f'), PrLink::Pr(50)),
+            (o('e'), PrLink::Pr(50)),
+            (o('d'), PrLink::Pr(48)),
+        ]));
+        state.merges.lock().unwrap().extend([
+            (o('g'), merge(at(4 * MIN), "kim")),
+            (o('f'), merge(at(30 * MIN), "sam")),
+        ]);
+        state.between.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        quiet(vec![]);
+        sync().await;
+        let by = |who: &str| Some(who.to_owned());
+        let g = (o('g'), PrLink::Pr(51), 0, at(5 * MIN), by("kim"));
+        let f = (o('f'), PrLink::Pr(50), 0, at(30 * MIN), by("sam"));
+        let e = (o('e'), PrLink::Pr(50), 1, at(30 * MIN), by("sam"));
+        let landed = [h.clone(), g.clone(), f.clone(), e.clone(), b.clone()];
+        assert_eq!(rows().await, landed);
+        let gap = vec![o('g'), o('f'), o('e'), o('d')];
+        assert_eq!(asked().last(), Some(&gap));
+        let ten = ms_of(crate::events::OVERLAP);
+        assert_eq!(
+            *state.between_calls.lock().unwrap(),
+            [(
+                "org/app".to_owned(),
+                "main".to_owned(),
+                at(120 * MIN) - ten,
+                at(5 * MIN) + ten
+            )]
+        );
+
+        // `d` was asked for: not again until a day has passed. Then the
+        // search finds the PR whose merge commit it is.
+        let calls = || state.below_calls.lock().unwrap().len();
+        assert_eq!(calls(), 2, "the read that failed, and this one");
+        quiet(vec![]);
+        sync().await;
+        assert_eq!(calls(), 2);
+        tokio::time::sleep(23 * HOUR_AGO).await;
+        quiet(vec![]);
+        sync().await;
+        assert_eq!(calls(), 2);
+        tokio::time::sleep(HOUR_AGO).await;
+        state
+            .below
+            .lock()
+            .unwrap()
+            .push_back(Ok(Some(crate::landed::HistoryPage {
+                commits: vec![commit('d', 'b'), commit('b', 'a')],
+                next: None,
+            })));
+        let none = Ok(vec![(o('d'), PrLink::None)]);
+        state.commit_prs.lock().unwrap().push_back(none);
+        state.between.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![MergedPr {
+                number: 49,
+                merge_oid: o('d'),
+                facts: crate::landed::PrFacts {
+                    title: "Add a retry".into(),
+                    author_login: None,
+                    author_kind: gic_proto::AuthorKind::Unknown,
+                    author_association: None,
+                    person_reviewed: None,
+                },
+                merge: Some(merge(at(40 * MIN), "kim")),
+            }],
+            complete: true,
+        }));
+        quiet(vec![]);
+        sync().await;
+        assert_eq!(asked().last(), Some(&vec![o('d')]));
+        tokio::time::sleep(25 * HOUR_AGO).await;
+        quiet(vec![]);
+        sync().await;
+        assert_eq!(calls(), 3, "asked twice at most");
+        let all = async || {
+            let since = crate::events::Since::Ago(Duration::from_secs(4 * 24 * 3600));
+            let filter = Filter {
+                limit: crate::landed::FEED_LIMIT,
+                repo: None,
+                since,
+            };
+            let f = cache
+                .landed_feed(filter, start - 4 * 86_400_000, clock(), vec![7], true)
+                .await
+                .unwrap();
+            (f.rows.into_iter())
+                .map(|r| (r.oid, r.pr, r.position, r.landed_at_ms, r.actor_login))
+                .collect::<Vec<Row>>()
+        };
+        let d = (o('d'), PrLink::Pr(49), 0, at(40 * MIN), by("kim"));
+        assert_eq!(
+            all().await,
+            [h.clone(), g.clone(), f, e, d.clone(), b.clone()]
+        );
+
+        // GitHub's own event for the rebase comes at last.
+        let mut late = ev(
+            2000,
+            "pr_merge",
+            "refs/heads/main",
+            'd',
+            'f',
+            Duration::ZERO,
+        );
+        late.occurred_at_ms = at(31 * MIN);
+        quiet(vec![late]);
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o('h'),
+            commits: vec![
+                commit('h', 'g'),
+                commit('g', 'f'),
+                commit('f', 'e'),
+                commit('e', 'd'),
+                commit('d', 'b'),
+            ],
+            next: None,
+        }));
+        state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('f'), PrLink::Pr(50)), (o('e'), PrLink::Pr(50))]));
+        sync().await;
+        let f = (o('f'), PrLink::Pr(50), 0, at(31 * MIN), lena());
+        let e = (o('e'), PrLink::Pr(50), 1, at(31 * MIN), lena());
+        assert_eq!(all().await, [h, g, f, e, d, b]);
+        let path = cache.path().to_owned();
+        let ours: Vec<String> = tokio::task::spawn_blocking(move || {
+            let conn = rusqlite::Connection::open(path).unwrap();
+            let mut s = conn
+                .prepare(
+                    "SELECT substr(after_oid, 1, 1) FROM events
+                     WHERE event_key LIKE 'activity:merge-7-%' ORDER BY 1",
+                )
+                .unwrap();
+            s.query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        })
+        .await
+        .unwrap();
+        assert_eq!(ours, ["d", "g"], "one event for each merge");
+    }
+
+    /// Rule 119: the commits that no event landed are due 10 minutes after
+    /// the event above them, and not once their own event is stored: the
+    /// next walk maps that one.
+    #[tokio::test(start_paused = true)]
+    async fn a_commit_whose_event_came_is_not_asked_for() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-missed-due").await;
+        first_sync(&state);
+        {
+            let mut a = state.activity.lock().unwrap();
+            let ActivityPage::Page { events, .. } = a.front_mut().unwrap().as_mut().unwrap() else {
+                unreachable!()
+            };
+            events[0].before_oid = Some(o('d'));
+            let mut h = state.history.lock().unwrap();
+            h.front_mut().unwrap().as_mut().unwrap().commits = vec![
+                commit('c', 'd'),
+                commit('d', 'b'),
+                commit('b', 'a'),
+                commit('a', '9'),
+            ];
+        }
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        let above = clock() - ms_of(60 * MIN);
+        let due = async |ago: Duration| -> Option<Vec<String>> {
+            let w = cache.landed_work(7, 0, above + ms_of(ago)).await.unwrap();
+            w.missed.map(|m| m.oids)
+        };
+        assert_eq!(due(9 * MIN).await, None);
+        assert_eq!(due(10 * MIN).await, Some(vec![o('d')]));
+        cache
+            .record_repo_events(
+                crate::events::RepoEvents {
+                    repo_db_id: 7,
+                    events: vec![ev(9, "push", "refs/heads/main", 'b', 'd', 61 * MIN)],
+                    etag: None,
+                    complete_since_ms: None,
+                    not_modified: false,
+                    older_cursor: None,
+                },
+                clock(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(due(10 * MIN).await, None);
     }
 
     /// #662, review of #707: the walk reads the message of every first
@@ -18515,6 +18844,7 @@ mod landed {
             .push_back(Ok(Some(below_four())));
         state.between.lock().unwrap().push_back(Ok(MergedPrs {
             prs: vec![MergedPr {
+                merge: None,
                 number: 7,
                 merge_oid: o('b'),
                 facts: crate::landed::PrFacts {
@@ -18546,7 +18876,7 @@ mod landed {
         .await
         .unwrap();
         assert!(w.failed.is_empty(), "{:?}", w.failed);
-        assert_eq!(*state.below_calls.lock().unwrap(), [(o('4'), None)]);
+        assert_eq!(walks_below(&state), [(o('4'), None)]);
         let between = state.between_calls.lock().unwrap().clone();
         let landed = clock() - ms_of(5 * MIN) - ms_of(120 * MIN);
         let overlap = ms_of(crate::events::OVERLAP);
@@ -18591,7 +18921,7 @@ mod landed {
         )
         .await
         .unwrap();
-        assert_eq!(state.below_calls.lock().unwrap().len(), 1);
+        assert_eq!(walks_below(&state).len(), 1);
         assert_eq!(rows(&feed(&cache).await), ['f', 'b']);
     }
 
@@ -19337,6 +19667,16 @@ mod landed {
         assert_eq!(chain_of(&cache).await, (vec!['2'], None));
     }
 
+    /// The reads below the chain. Not those of `e` and `p`, which the
+    /// pushes of `f` and `q` name and no event landed (rule 119).
+    fn walks_below(state: &State) -> Vec<(String, Option<String>)> {
+        let calls = state.below_calls.lock().unwrap().clone();
+        calls
+            .into_iter()
+            .filter(|(oid, _)| *oid != o('e') && *oid != o('p'))
+            .collect()
+    }
+
     /// One sync of my world, which must not fail for the repo.
     async fn landed_sync(state: &Arc<State>, cache: &Cache) {
         let w = crate::events::sync_world(
@@ -19483,7 +19823,7 @@ mod landed {
             below_page(chain_page(&['e', 'd', 'c', 'b', 'a'])),
         ]);
         quiet_landed_sync(&state, &cache).await;
-        let calls = state.below_calls.lock().unwrap().clone();
+        let calls = walks_below(&state);
         assert_eq!(calls, [(o('h'), None), (o('h'), Some("deeper".into()))]);
         let (chain, frontier) = chain_of(&cache).await;
         assert_eq!(
@@ -19499,7 +19839,7 @@ mod landed {
         );
 
         quiet_landed_sync(&state, &cache).await;
-        assert_eq!(state.below_calls.lock().unwrap().len(), 2, "it stopped");
+        assert_eq!(walks_below(&state).len(), 2, "it stopped");
     }
 
     /// #987: the same cut, and it also leaves a push (`j` on `f`) behind.
@@ -19545,7 +19885,7 @@ mod landed {
         assert!(f.rows.iter().all(|r| r.seq.is_some()), "{:?}", rows(&f));
         let (chain, frontier) = chain_of(&cache).await;
         assert_eq!((chain.last(), frontier), (Some(&'b'), None));
-        assert_eq!(state.below_calls.lock().unwrap().len(), 2);
+        assert_eq!(walks_below(&state).len(), 2);
     }
 
     /// #987: a force push that replaced the whole branch looks like a cut
@@ -19573,11 +19913,11 @@ mod landed {
             .unwrap()
             .extend([page('h', 'g', old), page('g', '0', old - 1)]);
         quiet_landed_sync(&state, &cache).await;
-        assert_eq!(state.below_calls.lock().unwrap().len(), 2);
+        assert_eq!(walks_below(&state).len(), 2);
         assert_eq!(chain_of(&cache).await, (vec!['q'], None));
         assert_eq!(rows(&feed(&cache).await), ['q', 'f', 'b']);
         quiet_landed_sync(&state, &cache).await;
-        assert_eq!(state.below_calls.lock().unwrap().len(), 2, "it stopped");
+        assert_eq!(walks_below(&state).len(), 2, "it stopped");
     }
 
     /// A repo where nothing landed in reach is read, not waiting: the
@@ -20345,6 +20685,7 @@ mod landed {
         }));
         state.merged.lock().unwrap().push_back(Ok(MergedPrs {
             prs: vec![MergedPr {
+                merge: None,
                 number: 43,
                 merge_oid: o('e'),
                 facts: crate::landed::PrFacts {
@@ -23091,6 +23432,7 @@ mod landing_runs {
     /// The direct push on `org/app`, with its run in this state.
     fn landing(status: &str, conclusion: Option<&str>) -> RepoLanded {
         RepoLanded {
+            missed: Default::default(),
             repo_db_id: 7,
             branch: Some("main".into()),
             commits: vec![LandedCommit {

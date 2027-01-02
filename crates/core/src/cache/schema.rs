@@ -3115,6 +3115,11 @@ ALTER TABLE repos ADD COLUMN ci_kept_days INTEGER
              AND ci_retention_days IS NULL AND ci_retention_checked_ms IS NOT NULL));
 UPDATE repos SET ci_retention_checked_ms = NULL WHERE ci_retention_days IS NULL;
 "#,
+    // Step 118: when the host was asked which PR put a chain commit on the
+    // branch that no event landed (rule 119).
+    r#"
+ALTER TABLE main_chain ADD COLUMN missed_asked_ms INTEGER;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

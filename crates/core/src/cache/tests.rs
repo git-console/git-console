@@ -49,7 +49,7 @@ fn newer_than_any_step() -> i64 {
 /// rollup, no review wait, no branch point of old releases. Run it first in a test that sets
 /// `user_version` to 101. The other `UNDO_` texts undo them too.
 const UNDO_101: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -71,7 +71,7 @@ DROP TABLE review_wait_prs; DROP TABLE review_wait_reads;
 /// change log. Run it first in a test that sets `user_version` to 99. The
 /// other `UNDO_` texts undo them too.
 const UNDO_99: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -96,7 +96,7 @@ DROP TABLE change_events; DROP TABLE changes;
 /// again, `IF NOT EXISTS`). Run it first in a test that sets `user_version` to 97. The
 /// other `UNDO_` texts undo them too.
 const UNDO_97: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -123,7 +123,7 @@ ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs 
 /// of the commits a squash of several reverts reverts. Run it first in a test that sets
 /// `user_version` to 96. The other `UNDO_` texts undo them too.
 const UNDO_96: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -152,7 +152,7 @@ DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 /// status. Run it first in a test that sets `user_version` to 94. The
 /// other `UNDO_` texts undo them too.
 const UNDO_95: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -182,7 +182,7 @@ ALTER TABLE issues DROP COLUMN status_json;
 /// first in a test that sets `user_version` to 93. The other `UNDO_` texts
 /// undo it too.
 const UNDO_94: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -213,7 +213,7 @@ ALTER TABLE issue_fixes DROP COLUMN head_oid;
 /// a test that sets `user_version` to 92. The other `UNDO_` texts undo
 /// them too.
 const UNDO_93: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -246,7 +246,7 @@ ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 /// other `UNDO_` texts undo step 93 too, as for `UNDO_85`; step 92 needs
 /// no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_91: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -280,7 +280,7 @@ ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP C
 /// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
 /// for `UNDO_85`.
 const UNDO_90: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -316,7 +316,7 @@ ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLU
 /// first in a test that sets `user_version` to 88. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_89: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -353,7 +353,7 @@ ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 /// first in a test that sets `user_version` to 87. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -394,7 +394,7 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -436,7 +436,7 @@ DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -483,7 +483,7 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// Step 92's index holds `app_id`: each text that drops the column drops
 /// the index first, and the step makes it again.
 const UNDO_85: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -527,7 +527,7 @@ ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok;
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -573,7 +573,7 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -621,7 +621,7 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -670,7 +670,7 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -719,7 +719,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -770,7 +770,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -822,7 +822,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -878,7 +878,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -962,7 +962,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -1053,7 +1053,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
-ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -2150,6 +2150,7 @@ async fn search_age_is_the_oldest_of_what_was_read() {
     assert_eq!(of(&["never"], &[]).await.oldest_ms, None);
     // The landings of repo 1, read before the sections.
     let landed = crate::landed::RepoLanded {
+        missed: Default::default(),
         repo_db_id: 1,
         branch: Some("main".into()),
         commits: vec![],
@@ -5959,7 +5960,7 @@ async fn the_author_s_tie_is_what_the_newest_read_said() {
     conn.execute_batch(
         "ALTER TABLE pull_requests DROP COLUMN author_association;
          ALTER TABLE landed_commits DROP COLUMN pr_author_association;
-         ALTER TABLE repos DROP COLUMN ci_kept_days;
+         ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days;
          PRAGMA user_version = 113;",
     )
     .unwrap();
@@ -7288,7 +7289,7 @@ async fn releases_from_before_the_reach_lose_the_place_they_never_had() {
                   (7, 'v3', '{a}', {new}, 0, 0, 0);
          ALTER TABLE pull_requests DROP COLUMN author_association;
          ALTER TABLE landed_commits DROP COLUMN pr_author_association;
-         ALTER TABLE repos DROP COLUMN ci_kept_days;
+         ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days;
          PRAGMA user_version = 112;",
         a = "a".repeat(40),
         read = 100 * day,
@@ -7572,6 +7573,7 @@ async fn a_chain_read_below_goes_under_the_lowest_row() {
     ))
     .unwrap();
     let below = |bottom: char, rows: &[char], frontier: Frontier| RepoLanded {
+        missed: Default::default(),
         repo_db_id: 7,
         branch: Some("main".into()),
         commits: vec![],
@@ -12817,6 +12819,7 @@ async fn after_a_clock_step_a_rename_and_a_rerun_still_land() {
 
     // A re-run counts up the attempt (NEX-152).
     let landed = |status: &str, attempt: u32| RepoLanded {
+        missed: Default::default(),
         repo_db_id: 1,
         branch: None,
         commits: vec![],
@@ -12901,6 +12904,7 @@ fn one_run(status: &str, conclusion: Option<&str>, attempt: u32) -> crate::lande
 
 fn runs_landed(runs: Vec<crate::landed::WorkflowRun>, etag: &str) -> crate::landed::RepoLanded {
     crate::landed::RepoLanded {
+        missed: Default::default(),
         repo_db_id: 1,
         branch: Some("main".into()),
         commits: vec![],
@@ -14124,6 +14128,7 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
     cache
         .record_landed(
             RepoLanded {
+                missed: Default::default(),
                 repo_db_id: 1,
                 branch: Some("main".into()),
                 commits: vec![LandedCommit {
@@ -14610,6 +14615,7 @@ mod search_more {
             .await
             .unwrap();
         let landed = RepoLanded {
+            missed: Default::default(),
             repo_db_id: 1,
             branch: None,
             commits: commits
@@ -17842,6 +17848,7 @@ async fn an_old_busy_cache_reads_fast() {
         cache
             .record_landed(
                 RepoLanded {
+                    missed: Default::default(),
                     repo_db_id: repo,
                     branch: Some("main".into()),
                     commits: landed
@@ -19165,6 +19172,7 @@ mod flow_rows {
 
     fn landed(commits: Vec<LandedCommit>, events: &[u64], runs: Vec<WorkflowRun>) -> RepoLanded {
         RepoLanded {
+            missed: Default::default(),
             rollups: actions_rollups(&commits, &runs),
             tip: Default::default(),
             repo_db_id: 1,
@@ -24783,7 +24791,7 @@ mod flow_rows {
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(&format!(
-            "ALTER TABLE repos DROP COLUMN ci_kept_days;
+            "ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days;
              INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms,
                                 ci_retention_days, ci_retention_checked_ms)
                VALUES (2, 'R_2', 'org/two', 0, 1, 30, {T});
@@ -24862,7 +24870,7 @@ mod flow_rows {
         drop(cache);
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch("ALTER TABLE repos DROP COLUMN ci_kept_days")
+        conn.execute_batch("ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days")
             .unwrap();
         conn.pragma_update(None, "user_version", 115).unwrap();
         drop(conn);
@@ -36537,6 +36545,7 @@ mod landed_new {
             .unwrap();
         let key = format!("activity:{id}");
         let landed = RepoLanded {
+            missed: Default::default(),
             repo_db_id: repo,
             branch: None,
             commits: vec![LandedCommit {
@@ -43792,7 +43801,7 @@ fn step_103_keeps_the_change_log_and_its_sequence() {
            VALUES ('pr:a', 'pr:a', 'released', 'v1.0.0-rc.1', 1, 1, 0),
                   ('pr:a', 'pr:a', 'merged', 'merged', 1, 1, 0);
          DELETE FROM change_events WHERE seq = 2;
-         ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
+         ALTER TABLE main_chain DROP COLUMN missed_asked_ms; ALTER TABLE repos DROP COLUMN ci_kept_days; ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
          ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
          DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
          DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;

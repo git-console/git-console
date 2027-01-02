@@ -787,3 +787,7 @@ actionable.
   binary starts in any arm64 container. `debian:stable-slim` has no root
   certificates; `SSL_CERT_FILE` with another certificate gives an
   untrusted one. A unit test alone passed the wrong chain here.
+- The activity feed (`/repositories/{id}/activity`) leaves out some
+  merges: about 1 in 400 on busy repos (January 2027). The next event's
+  `before` is then a commit that no event has as `after`. Never read
+  "no event" as "not merged" (rule 119).
