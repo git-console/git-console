@@ -42,6 +42,18 @@ const SKIPPED: &[(&str, &str)] = &[
         "one real commit (microsoft/vscode 9269826, #726) read with object(expression:), put alone on a history page; the page is not GitHub's, and history_cli_revert.json replays its shape",
     ),
     (
+        "reverts_by_pr_history.json",
+        "real commits of sveltejs/svelte (2026-12) read with HISTORY_FROM, put together on one page; the page is not GitHub's, and history_cli_revert.json replays its shape",
+    ),
+    (
+        "reverts_by_title_history.json",
+        "real commits of home-assistant/core (2026-12) read with HISTORY_FROM, put together on one page; the page is not GitHub's, and history_cli_revert.json replays its shape",
+    ),
+    (
+        "reverts_by_number_history.json",
+        "real commits of microsoft/playwright (2026-12) read with HISTORY_FROM, put together on one page; the page is not GitHub's, and history_cli_revert.json replays its shape",
+    ),
+    (
         "issue_fields_forbidden.json",
         "GitHub's answer for a field the token may not read (#614, organization.auditLog on github.com, 2026-11-26, the login cut); no replay can make GitHub refuse the issue fields",
     ),
@@ -753,6 +765,50 @@ fn cases() -> Vec<Case> {
             replay: Replay::Graphql(
                 crate::landed::pr_sizes_query(1),
                 json!({ "id": CLI_REPO, "n0": 999_999 }),
+            ),
+        },
+        // What a revert reverts: the PRs that brought the reverts, and the
+        // merge commits of the PRs they name.
+        Case {
+            fixtures: &["reverts_by_title_own.json"],
+            replay: Replay::Graphql(
+                crate::reverts::own_query(2),
+                json!({ "id": "MDEwOlJlcG9zaXRvcnkxMjg4ODk5Mw==", "n0": "15d0c2c14b6f0ea4538d2c3b965e94affc3e3c74", "n1": "0afdbe2b9b72e1fafd693d49d1e348baf878c841" }),
+            ),
+        },
+        Case {
+            fixtures: &["reverts_by_number_own.json"],
+            replay: Replay::Graphql(
+                crate::reverts::own_query(2),
+                json!({ "id": "MDEwOlJlcG9zaXRvcnkyMjE5ODE4OTE=", "n0": "0462c49637a149cbbff85274b0485078d9feb73e", "n1": "09bb9d060ead2e668c9cb45af0498571e924c08f" }),
+            ),
+        },
+        Case {
+            fixtures: &["reverts_by_pr_prs.json"],
+            replay: Replay::Graphql(
+                crate::reverts::prs_query(3),
+                json!({ "id": "MDEwOlJlcG9zaXRvcnk3NDI5MzMyMQ==", "n0": 19013, "n1": 19691, "n2": 19974 }),
+            ),
+        },
+        Case {
+            fixtures: &["reverts_by_title_prs.json"],
+            replay: Replay::Graphql(
+                crate::reverts::prs_query(2),
+                json!({ "id": "MDEwOlJlcG9zaXRvcnkxMjg4ODk5Mw==", "n0": 197523, "n1": 197618 }),
+            ),
+        },
+        Case {
+            fixtures: &["reverts_by_number_prs.json"],
+            replay: Replay::Graphql(
+                crate::reverts::prs_query(2),
+                json!({ "id": "MDEwOlJlcG9zaXRvcnkyMjE5ODE4OTE=", "n0": 43363, "n1": 44010 }),
+            ),
+        },
+        Case {
+            fixtures: &["reverts_rebased_pr.json"],
+            replay: Replay::Graphql(
+                crate::reverts::prs_query(1),
+                json!({ "id": "MDEwOlJlcG9zaXRvcnkzMjI0ODQ3MDA=", "n0": 11042 }),
             ),
         },
         // The closing links of merged PRs (#613): one with an issue, one

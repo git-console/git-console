@@ -81,9 +81,12 @@ pub enum RevertRead {
     /// squash of several reverts writes this.
     Commits(Vec<String>),
     /// It names a revert that gic cannot read for sure: an abbreviated
-    /// ID, or a PR ("Reverts owner/repo#12"). Not known, never "reverts
-    /// nothing".
+    /// ID, a PR whose commit on the branch is not certain, or only a
+    /// title. Not known, never "reverts nothing".
     NotKnown,
+    /// It names a PR or a title, and the host did not answer which commit
+    /// that is. Not known either, and asked again.
+    NotRead,
 }
 
 impl RevertRead {
@@ -91,7 +94,7 @@ impl RevertRead {
     pub fn oid(&self) -> Option<&str> {
         match self {
             Self::Commit(oid) => Some(oid),
-            Self::None | Self::Commits(_) | Self::NotKnown => None,
+            Self::None | Self::Commits(_) | Self::NotKnown | Self::NotRead => None,
         }
     }
 
@@ -100,8 +103,55 @@ impl RevertRead {
     pub fn several(&self) -> &[String] {
         match self {
             Self::Commits(oids) => oids,
-            Self::None | Self::Commit(_) | Self::NotKnown => &[],
+            Self::None | Self::Commit(_) | Self::NotKnown | Self::NotRead => &[],
         }
+    }
+
+    /// Whether gic knows what the commit reverts, if anything.
+    pub fn is_known(&self) -> bool {
+        !matches!(self, Self::NotKnown | Self::NotRead)
+    }
+
+    /// The reverts of these whole object IDs, lowercase. One named twice
+    /// counts once.
+    pub fn of(oids: impl IntoIterator<Item = String>) -> Self {
+        let mut all: Vec<String> = Vec::new();
+        for oid in oids {
+            if !all.contains(&oid) {
+                all.push(oid);
+            }
+        }
+        match <[String; 1]>::try_from(all) {
+            Ok([oid]) => Self::Commit(oid),
+            Err(all) if all.is_empty() => Self::None,
+            Err(all) => Self::Commits(all),
+        }
+    }
+}
+
+/// A PR that a message says it reverts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedPr {
+    /// `owner/repo` as written. `None`: the commit's own repo.
+    pub repo: Option<String>,
+    pub number: u64,
+}
+
+/// What a commit's messages name as reverted, before the host is asked
+/// which commit a PR is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RevertNames {
+    /// Whole object IDs, lowercase.
+    pub commits: Vec<String>,
+    pub prs: Vec<NamedPr>,
+    /// It names one more that cannot be read: an abbreviated ID, or a
+    /// part of a PR.
+    pub unclear: bool,
+}
+
+impl RevertNames {
+    pub fn is_empty(&self) -> bool {
+        self.commits.is_empty() && self.prs.is_empty() && !self.unclear
     }
 }
 
@@ -111,22 +161,26 @@ impl RevertRead {
 /// indent 0, after the squash body's `* ` bullet, or at the bullet's
 /// indent of 2 spaces. There a line that starts with "This reverts
 /// commit " (git's words, also GitHub's revert button's) and one whole
-/// 40- or 64-hex ID reverts that commit. Two or more such lines (a squash
-/// of several reverts) revert each of their commits (#831). Each other
-/// revert at such a place is not known (#726): an ID that is not whole,
-/// and "Reverts owner/repo#12" (the revert button's PR body, when a squash
-/// or a merge takes it). One of these makes the whole message not known,
-/// also beside whole IDs: it can be one more revert. A line elsewhere (quoted, in a list, deeper, or the words inside a
-/// sentence) names no revert.
-pub fn revert_read(messages: &[&str]) -> RevertRead {
+/// 40- or 64-hex ID names that commit, and "Reverts owner/repo#12" (the
+/// revert button's PR body, when a squash or a merge takes it) names that
+/// PR. Two or more such lines (a squash of several reverts) name each
+/// (#831). An ID that is not whole is unclear (#726), and so is a part of
+/// a PR. A line elsewhere (quoted, in a list, deeper, or the words inside
+/// a sentence) names no revert.
+pub fn revert_names(messages: &[&str]) -> RevertNames {
     const MARK: &str = "This reverts commit ";
-    let mut oids: Vec<String> = Vec::new();
+    let mut names = RevertNames::default();
     for line in messages.iter().flat_map(|m| m.lines()) {
         let Some(line) = read_place(line) else {
             continue;
         };
-        if names_a_reverted_pr(line) {
-            return RevertRead::NotKnown;
+        if let Some(pr) = reverted_pr(line) {
+            if line.to_ascii_lowercase().contains("partial") {
+                names.unclear = true;
+            } else if !names.prs.contains(&pr) {
+                names.prs.push(pr);
+            }
+            continue;
         }
         let Some(rest) = line.strip_prefix(MARK) else {
             continue;
@@ -135,21 +189,64 @@ pub fn revert_read(messages: &[&str]) -> RevertRead {
         let whole = matches!(hex.len(), 40 | 64)
             && !rest[hex.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_');
         if !whole {
-            return RevertRead::NotKnown;
+            names.unclear = true;
+            continue;
         }
         let oid = hex.to_ascii_lowercase();
-        if !oids.contains(&oid) {
-            oids.push(oid);
+        if !names.commits.contains(&oid) {
+            names.commits.push(oid);
         }
     }
-    match <[String; 1]>::try_from(oids) {
-        Ok([oid]) => RevertRead::Commit(oid),
-        Err(oids) if oids.is_empty() => RevertRead::None,
-        Err(oids) => RevertRead::Commits(oids),
-    }
+    names
 }
 
-/// A line's text where `revert_read` reads one: at indent 0, after `* `,
+/// What a title says it reverts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevertTitle<'a> {
+    /// `Revert "X"`, as git and GitHub write it: this title. It is a
+    /// revert, also when nothing says of what.
+    Of(&'a str),
+    /// Any other title that starts with the word: "revert(ui): x",
+    /// "Revert the pin of y". A person's words: it can undo by hand.
+    Free,
+}
+
+/// Whether a commit's title says that it reverts something. A squash
+/// can keep the title alone: GitHub then writes `Revert "X" (#12)` and no
+/// body, which names no commit (microsoft/playwright 2026-12).
+pub fn revert_title(title: &str) -> Option<RevertTitle<'_>> {
+    let (word, rest) = title.split_at_checked("revert".len())?;
+    if !word.eq_ignore_ascii_case("revert")
+        || rest.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '-')
+    {
+        return None;
+    }
+    let named = without_pr(title).0;
+    Some(
+        match (named.strip_prefix("Revert \"")).and_then(|t| t.strip_suffix('"')) {
+            Some(of) if !of.is_empty() => RevertTitle::Of(of),
+            _ => RevertTitle::Free,
+        },
+    )
+}
+
+/// A squash's title without the ` (#12)` GitHub adds, and that number.
+pub fn without_pr(title: &str) -> (&str, Option<u64>) {
+    let found = title.strip_suffix(')').and_then(|t| {
+        let (rest, number) = t.rsplit_once(" (#")?;
+        Some((rest, Some(pr_number(number)?)))
+    });
+    found.unwrap_or((title, None))
+}
+
+fn pr_number(s: &str) -> Option<u64> {
+    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| s.parse().ok())
+        .flatten()
+        .filter(|n| *n > 0)
+}
+
+/// A line's text where `revert_names` reads one: at indent 0, after `* `,
 /// or at an indent of 2 spaces. `None`: another place.
 fn read_place(line: &str) -> Option<&str> {
     let text = line
@@ -159,28 +256,25 @@ fn read_place(line: &str) -> Option<&str> {
     (!text.starts_with(char::is_whitespace)).then_some(text)
 }
 
-/// A line "Reverts owner/repo#12" or "Reverts #12", as GitHub's revert
-/// button writes a PR body.
-fn names_a_reverted_pr(line: &str) -> bool {
-    let Some(rest) = line.strip_prefix("Reverts ") else {
-        return false;
-    };
-    let word = rest.split_whitespace().next().unwrap_or("");
+/// The PR of a line "Reverts owner/repo#12" or "Reverts #12", as GitHub's
+/// revert button writes a PR body.
+fn reverted_pr(line: &str) -> Option<NamedPr> {
+    let word = line.strip_prefix("Reverts ")?.split_whitespace().next()?;
     let word = word.trim_end_matches(['.', ',', ';', ':', ')']);
-    let Some((repo, number)) = word.split_once('#') else {
-        return false;
-    };
+    let (repo, number) = word.split_once('#')?;
     let name = |s: &str| {
         !s.is_empty()
             && s.chars()
                 .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
     };
-    !number.is_empty()
-        && number.chars().all(|c| c.is_ascii_digit())
-        && (repo.is_empty()
-            || repo
-                .split_once('/')
-                .is_some_and(|(o, r)| name(o) && name(r)))
+    let named = repo
+        .split_once('/')
+        .is_some_and(|(o, r)| name(o) && name(r));
+    (repo.is_empty() || named).then_some(())?;
+    Some(NamedPr {
+        repo: named.then(|| repo.to_owned()),
+        number: pr_number(number)?,
+    })
 }
 
 /// A revert link between two commits of one branch (NEX-69).
@@ -1603,9 +1697,13 @@ pub struct Mapped {
     pub gone: Vec<String>,
 }
 
-/// What each commit of `chain` reverts, as its message says (#662).
+/// What each commit of `chain` reverts, as its message says (#662). One
+/// the host did not answer for is left out: its row stays not read, and
+/// a later sync asks again.
 fn reverts_in(chain: &[MainCommit]) -> impl Iterator<Item = (String, RevertRead)> {
-    chain.iter().map(|c| (c.oid.clone(), c.reverts.clone()))
+    (chain.iter())
+        .filter(|c| c.reverts != RevertRead::NotRead)
+        .map(|c| (c.oid.clone(), c.reverts.clone()))
 }
 
 /// The first-parent chain from `tip`, within `history`. Each commit comes
@@ -5844,6 +5942,15 @@ fn is_zero(oid: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the messages say alone, with no host to ask for a PR.
+    fn revert_read(messages: &[&str]) -> RevertRead {
+        let names = revert_names(messages);
+        match names.unclear || !names.prs.is_empty() {
+            true => RevertRead::NotKnown,
+            false => RevertRead::of(names.commits),
+        }
+    }
 
     /// NEX-69: only a whole object ID after git's words is taken; the
     /// message is host text.
