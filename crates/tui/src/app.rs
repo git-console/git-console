@@ -1826,8 +1826,12 @@ impl App {
     }
 
     /// A write's context arrived: the text, the reviewer, then the question.
-    fn advance(&mut self, w: Box<Write>, marks: Option<Box<gic_core::viewed::Plan>>) {
-        if w.kind.needs_body() {
+    fn advance(&mut self, mut w: Box<Write>, marks: Option<Box<gic_core::viewed::Plan>>) {
+        if w.kind.needs_body() && self.demo {
+            // No editor in the demo: it is a child process.
+            w.body = Some(gic_core::demo::EXAMPLE_TEXT.to_owned());
+            self.confirm(w, marks);
+        } else if w.kind.needs_body() {
             self.edit = Some(self.drafts.get(&draft_key(&w)).cloned().unwrap_or_default());
             self.flow = Some(Flow::Editing(w));
         } else if w.kind == WriteKind::RequestReview {
@@ -2062,6 +2066,10 @@ impl App {
                 KeyCode::Char('y' | 'Y') if plain && self.question.get().is_none() => {
                     self.flow = Some(Flow::Confirming(w, marks));
                 }
+                // The demo ends here: no write leaves the app.
+                KeyCode::Char('y' | 'Y') if plain && self.demo => {
+                    self.notify(self.no_write(), false);
+                }
                 KeyCode::Char('y' | 'Y') if plain => {
                     let marks = marks.filter(|_| self.question.get() == Some(true));
                     self.notify(
@@ -2138,6 +2146,15 @@ impl App {
                 self.bar_write = other;
                 self.advance(w, marks);
             }
+        }
+    }
+
+    /// The title of a write's question.
+    fn asks(&self) -> &'static str {
+        if self.demo {
+            "confirm · demo data: nothing is sent"
+        } else {
+            "confirm · nothing is sent without y"
         }
     }
 
@@ -2588,7 +2605,8 @@ impl App {
                 let Some(call) = p.write() else {
                     return Ok(());
                 };
-                if self.read_only {
+                // The demo shows the dialog; its `y` sends nothing.
+                if self.read_only && !self.demo {
                     return Err(self.no_write());
                 }
                 if call.confirm.is_some() {
@@ -4405,7 +4423,7 @@ impl App {
                 self.opening = Some(id.clone());
                 self.send(Command::Open(id));
             }
-            Action::Write(_, _) if self.read_only => {
+            Action::Write(_, _) if self.read_only && !self.demo => {
                 self.notify(self.no_write(), true);
             }
             // The PR opens, and its arrival starts the dialog, as the
@@ -4428,7 +4446,7 @@ impl App {
                 });
                 self.handle_action(Action::Open(pr));
             }
-            Action::Send(Command::Prepare { .. }) if self.read_only => {
+            Action::Send(Command::Prepare { .. }) if self.read_only && !self.demo => {
                 self.notify(self.no_write(), true);
             }
             Action::Send(Command::TriagePrepare { .. } | Command::TriageSend { .. })
@@ -5611,7 +5629,7 @@ impl App {
                 } else {
                     &[("y", "send, once checked"), ("n/q/esc/enter", "cancel")]
                 };
-                ("confirm · nothing is sent without y", keys, lines)
+                (self.asks(), keys, lines)
             }
             Some(Flow::Stopped(target, kind, why)) => {
                 let mut lines = self.write_heading(target, *kind, room);
@@ -5886,7 +5904,7 @@ impl App {
                 } else {
                     &[("y", "send"), ("n/q/esc/enter", "cancel")]
                 };
-                ("confirm · nothing is sent without y", keys, lines)
+                (self.asks(), keys, lines)
             }
             _ => return,
         };

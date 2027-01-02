@@ -826,6 +826,10 @@ fn checks(now: Time, p: &Pr) -> Vec<CheckRecord> {
     out
 }
 
+/// What the one change request of the world asks for, on #9935.
+const CHANGES_ASKED: &str = "The badge keeps the old time after a refresh of the session. \
+Read the expiry again when the tab gets the focus, and cover it with a test.";
+
 fn review(now: Time, who: &str, state: &str, ago: i64) -> ReviewRecord {
     ReviewRecord {
         author_login: Some(who.into()),
@@ -833,7 +837,8 @@ fn review(now: Time, who: &str, state: &str, ago: i64) -> ReviewRecord {
         author_association: None,
         state: state.into(),
         submitted_at_ms: Some(now - ago),
-        body: None,
+        // A change request says what to change.
+        body: (state == "CHANGES_REQUESTED").then(|| CHANGES_ASKED.to_owned()),
         commit: None,
     }
 }
@@ -1743,16 +1748,41 @@ fn red_mains(now: Time, scope: &Active) -> Vec<crate::ci::BranchRow> {
         .collect()
 }
 
-/// What landed in the last day, under `scope` as the session reads it:
-/// only its repos, and of their landings only its people's.
-pub fn landed(now: Time, scope: &Active) -> Feed {
+/// The repos a feed reads, and how many the scope hides: one asked by
+/// name wins over the scope, as in the session. `None`: the world does
+/// not hold that repo, or the feed asks since the last look, which the
+/// demo does not keep.
+fn asked_repos<'a>(
+    repo: Option<&str>,
+    since: crate::events::Since,
+    scope: &'a Active,
+) -> Option<(Vec<&'static str>, usize, &'a Active, i64)> {
+    let crate::events::Since::Ago(window) = since else {
+        return None;
+    };
+    let window = i64::try_from(window.as_millis()).ok()?;
+    match repo {
+        None => {
+            let (repos, outside) = in_scope(scope);
+            Some((repos, outside, scope, window))
+        }
+        Some(name) => {
+            let repo = REPOS.into_iter().find(|r| full(r) == name)?;
+            Some((vec![repo], 0, &Active::Off, window))
+        }
+    }
+}
+
+/// What landed in the window of `filter`, under `scope` as the session
+/// reads it: only its repos, and of their landings only its people's.
+pub fn landed(now: Time, scope: &Active, filter: &crate::landed::Filter) -> Option<Feed> {
     use crate::landed::{HOUR_MS, Hour, Hours, Took};
-    let (repos, outside) = in_scope(scope);
+    let (repos, outside, scope, window) = asked_repos(filter.repo.as_deref(), filter.since, scope)?;
     // The window moves with now: a landing leaves it when it is a day old.
-    let since_ms = now.ms() - DAY;
+    let since_ms = now.ms() - window;
     let (rows, others): (Vec<LandedRow>, Vec<LandedRow>) = (0..LANDINGS.len())
         .map(|i| landed_row(now, i))
-        .filter(|r| r.landed_at_ms >= since_ms && scope.holds(&r.repo))
+        .filter(|r| r.landed_at_ms >= since_ms && repos.iter().any(|repo| full(repo) == r.repo))
         .partition(|r| {
             let author = r.author_login.as_deref();
             let who = Who {
@@ -1770,7 +1800,7 @@ pub fn landed(now: Time, scope: &Active) -> Feed {
             red: false,
             read: true,
         };
-        25
+        usize::try_from((now.ms() - first_ms) / HOUR_MS).unwrap() + 1
     ];
     for r in &rows {
         let i = usize::try_from((r.landed_at_ms - first_ms) / HOUR_MS).unwrap();
@@ -1790,7 +1820,9 @@ pub fn landed(now: Time, scope: &Active) -> Feed {
                 .collect()
         },
         main: crate::landed::MainState {
-            red: red_mains(now, scope),
+            red: (red_mains(now, scope).into_iter())
+                .filter(|b| repos.iter().any(|repo| full(repo) == b.tip.repo))
+                .collect(),
             repos: repos.len() as u64,
             unknown: 0,
         },
@@ -1798,7 +1830,8 @@ pub fn landed(now: Time, scope: &Active) -> Feed {
         health: std::sync::Arc::new(health(now, &rows, &repos)),
         ..Default::default()
     };
-    Feed {
+    Some(Feed {
+        filter: filter.clone(),
         total: rows.len() as u64,
         failed: rows.iter().filter(|r| r.ci == Ci::Fail).count() as u64,
         rows,
@@ -1814,7 +1847,7 @@ pub fn landed(now: Time, scope: &Active) -> Feed {
         sync_ended_ms: Some(now.read(30_000)),
         complete_since_ms: Some(now - 90 * DAY),
         ..Default::default()
-    }
+    })
 }
 
 // ---- a landing's runs, their jobs and a log ----
@@ -2291,9 +2324,13 @@ fn events() -> Vec<(
 
 /// My world's activity, under `scope` as the session reads it: only its
 /// repos, and of their events only its people's.
-pub fn activity(now: Time, scope: &Active) -> crate::events::Feed {
+pub fn activity(
+    now: Time,
+    scope: &Active,
+    filter: &crate::events::Filter,
+) -> Option<crate::events::Feed> {
     use crate::events::{EventRecord, Feed, FeedRow, HIDDEN_KINDS, Looks, Mark};
-    let (repos, outside) = in_scope(scope);
+    let (repos, outside, scope, window) = asked_repos(filter.repo.as_deref(), filter.since, scope)?;
     let all = events();
     // The store's order is the events' order; my last look was 1 h ago.
     let looked = now - HOUR;
@@ -2341,9 +2378,15 @@ pub fn activity(now: Time, scope: &Active) -> crate::events::Feed {
         })
         .collect();
     // The window moves with now; each event keeps its key.
-    let since_ms = now.ms() - crate::events::DEFAULT_SINCE.as_millis() as i64;
+    let since_ms = now.ms() - window;
+    let asked = |r: &FeedRow| {
+        let actor = r.event.actor_login.as_deref();
+        (filter.actor.as_deref()).is_none_or(|a| actor.is_some_and(|b| b.eq_ignore_ascii_case(a)))
+            && (filter.kinds.is_empty() || filter.kinds.contains(&r.event.kind))
+    };
     let (mut rows, others): (Vec<_>, Vec<_>) = (rows.into_iter())
-        .filter(|r| r.event.occurred_at_ms >= since_ms && scope.holds(&r.repo))
+        .filter(|r| r.event.occurred_at_ms >= since_ms && asked(r))
+        .filter(|r| repos.iter().any(|repo| full(repo) == r.repo))
         .partition(|r| {
             let who = Who {
                 author: None,
@@ -2365,17 +2408,17 @@ pub fn activity(now: Time, scope: &Active) -> crate::events::Feed {
         let first = hid.entry(r.event.repo_db_id).or_insert(r.seq);
         *first = r.seq.min(*first);
     }
-    let hidden = rows
-        .iter()
-        .filter(|r| HIDDEN_KINDS.contains(&r.event.kind.as_str()))
-        .count() as u64;
-    rows.retain(|r| !HIDDEN_KINDS.contains(&r.event.kind.as_str()));
+    // Asked for by their type, they are rows as the others.
+    let hides =
+        |r: &FeedRow| filter.kinds.is_empty() && HIDDEN_KINDS.contains(&r.event.kind.as_str());
+    let hidden = rows.iter().filter(|r| hides(r)).count() as u64;
+    rows.retain(|r| !hides(r));
     rows.reverse();
-    Feed {
+    Some(Feed {
         outside: outside as u64,
         events_outside: others.len() as u64,
         asked: crate::events::RepoAsked::Read,
-        filter: Default::default(),
+        filter: filter.clone(),
         total: rows.len() as u64,
         new_count: rows.iter().filter(|r| r.new).count() as u64,
         rows,
@@ -2412,19 +2455,55 @@ pub fn activity(now: Time, scope: &Active) -> crate::events::Feed {
         problem: None,
         sync_ended_ms: Some(now.read(30_000)),
         heat: Default::default(),
-    }
+    })
 }
 
 // ---- writes ----
 
-pub fn context() -> crate::review::WriteContext {
+/// What the dialog of a write on PR `number` reads from the host first.
+/// The dialog is the real one; nothing it asks for is ever sent.
+pub fn context(now: Time, number: u64) -> crate::review::WriteContext {
+    use crate::review::{MergeContext, MergeLine, MergeMethod, Reviewer};
+    let p = find(number);
+    let view = pr_view(now, number);
+    let person = |login: &str| Reviewer {
+        login: login.into(),
+        id: format!("U_{login}"),
+    };
+    let mut reviewers: Vec<&str> = Vec::new();
+    for (who, ..) in reviewed(p) {
+        let asks = who != ME && who != p.author && kind(who) == AuthorKind::User;
+        if asks && !reviewers.contains(&who) {
+            reviewers.push(who);
+        }
+    }
+    let others = [LENA, AKIRA, JO, MAX].into_iter();
+    let candidates = (others.filter(|who| *who != p.author && !reviewers.contains(who)))
+        .map(person)
+        .collect();
+    let in_queue = (view.detail.as_ref())
+        .and_then(|d| d.merge.as_ref())
+        .is_some_and(|m| m.queue.is_some());
     crate::review::WriteContext {
-        head_oid: head(4812),
-        viewer_is_author: false,
+        head_oid: head(number),
+        viewer_is_author: p.author == ME,
         is_draft: false,
         pending: None,
-        reviewers: vec![],
-        state: Some(PrState::Open),
+        reviewers: reviewers.iter().map(|who| person(who)).collect(),
+        state: Some(p.state),
+        merge: Some(MergeContext {
+            base: "main".into(),
+            queue: p.repo == "infra",
+            in_queue,
+            auto_merge_on: false,
+            auto_merge_allowed: true,
+            can_auto_merge: true,
+            default_method: Some(MergeMethod::Squash),
+            allowed: vec![MergeMethod::Squash],
+            no_stacks: true,
+        }),
+        line: Some(MergeLine::of(&view)),
+        candidates,
         ..Default::default()
     }
 }

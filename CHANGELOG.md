@@ -12,6 +12,8 @@ tool copies the matching section into the GitHub release notes.
   left out. Rows also carry GitHub's `author_association`.
 
 ### Changed
+- `gic demo`: approve, comment, merge and the other writes of a pull request
+  open their real dialog, so you can learn them. `y` sends nothing, and says so.
 - `gic mcp`: a call to a tool that does not exist is now a JSON-RPC error
   (`-32602`), not a tool result. For clients of MCP revision 2026-07-28, each
   result names its server.
@@ -25,6 +27,8 @@ tool copies the matching section into the GitHub release notes.
   none. The title of the x-ray keeps its margin when it wraps.
 
 ### Fixed
+- `gic demo`: Enter on a red branch of the CI board leads to the failing log, and
+  `:landed` and `:activity` take their filters.
 - A change that landed more than 30 days ago keeps the release that holds it.
   Before, Git Console said that the release was not known.
 - `gic next --following` and `gic watch mine`: a merged pull request shows its
