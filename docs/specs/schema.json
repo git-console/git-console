@@ -21459,6 +21459,22 @@
                 "null"
               ]
             },
+            "rules": {
+              "description": "folder: the rules that can decide the owners of files in it, in\nthe file's order, at most 100. The last that matches a file wins.\nThey come from the patterns: one can match no file that is there.",
+              "items": {
+                "$ref": "#/$defs/XrayPathRule"
+              },
+              "type": "array"
+            },
+            "rules_total": {
+              "description": "folder: how many there are. 0: no file in it has an owner. `null`\nwith another verdict.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "trust": {
               "$ref": "#/$defs/Trust"
             },
@@ -21482,6 +21498,8 @@
             "owners",
             "lines",
             "why",
+            "rules",
+            "rules_total",
             "trust"
           ],
           "type": "object"
@@ -21509,6 +21527,37 @@
             "number",
             "state",
             "at_ms"
+          ],
+          "type": "object"
+        },
+        "XrayPathRule": {
+          "description": "A CODEOWNERS rule that can decide the owners of files in a folder.",
+          "properties": {
+            "every_file": {
+              "description": "It matches every file in the folder. Only the first can: with no\nsuch rule, a file that matches none has no owner.",
+              "type": "boolean"
+            },
+            "line": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "owners": {
+              "description": "Empty: the rule leaves its files without an owner.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "pattern": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "line",
+            "pattern",
+            "owners",
+            "every_file"
           ],
           "type": "object"
         },

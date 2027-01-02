@@ -4771,7 +4771,26 @@ pub struct XrayPathOwners {
     /// unreadable: `too_large` or `binary`; not_a_file: `missing` or
     /// `other`.
     pub why: Option<&'static str>,
+    /// folder: the rules that can decide the owners of files in it, in
+    /// the file's order, at most 100. The last that matches a file wins.
+    /// They come from the patterns: one can match no file that is there.
+    pub rules: Vec<XrayPathRule>,
+    /// folder: how many there are. 0: no file in it has an owner. `null`
+    /// with another verdict.
+    pub rules_total: Option<usize>,
     pub trust: Trust,
+}
+
+/// A CODEOWNERS rule that can decide the owners of files in a folder.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayPathRule {
+    pub line: usize,
+    pub pattern: String,
+    /// Empty: the rule leaves its files without an owner.
+    pub owners: Vec<String>,
+    /// It matches every file in the folder. Only the first can: with no
+    /// such rule, a file that matches none has no owner.
+    pub every_file: bool,
 }
 
 /// One person's hand in the merged PRs on the path: dated facts.

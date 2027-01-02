@@ -14,7 +14,7 @@ use gic_core::grammar::PrTarget;
 use gic_core::landed::{Placement, Release, RevertLink};
 use gic_core::session::{Command, Update};
 use gic_core::web::Page;
-use gic_core::xray::path::{Ask, PathKind, State, Verdict, View};
+use gic_core::xray::path::{Ask, FolderRule, PathKind, State, Verdict, View};
 use gic_proto::{AuthorKind, Mergeable};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -176,6 +176,11 @@ struct Widest {
     number: usize,
     facts: usize,
     author: usize,
+    /// A folder's rules: the line, and the pattern of the first rules
+    /// and of all.
+    rule_line: usize,
+    pattern_first: usize,
+    pattern: usize,
 }
 
 /// The cells of each column of a PR row (NEX-349): open and merged PRs
@@ -219,6 +224,10 @@ enum Sec {
 
 const SECTIONS: [Sec; 5] = [Sec::Open, Sec::Merged, Sec::Owners, Sec::Hands, Sec::Co];
 
+/// The rules of a folder shown before Enter on the row after them
+/// (founder, 2027-01-02).
+const RULES_SHOWN: usize = 5;
+
 /// How the owners row reads.
 #[derive(Debug, Clone, Copy)]
 enum Tone {
@@ -234,6 +243,9 @@ enum Pick {
     Pr(gic_proto::PrId),
     Merged(u64),
     Co(String),
+    /// A rule by its line.
+    Rule(usize),
+    MoreRules,
 }
 
 /// One row of the view.
@@ -246,6 +258,12 @@ enum Row {
     /// Merged PRs whose cut file list may hold the path.
     Cut,
     Owners,
+    /// How a folder's rules decide.
+    RulesNote,
+    /// A rule that can decide for files in the folder.
+    Rule(usize),
+    /// Enter shows all the folder's rules, or the first ones again.
+    MoreRules,
     Hand(usize),
     Co(usize),
     /// Nothing in a section, and why.
@@ -259,9 +277,13 @@ impl Row {
     /// The cursor stops on a section's heading too: Enter folds it.
     fn kind(self) -> Kind {
         match self {
-            Self::Head(_) | Self::Open(_) | Self::NotKnown(_) | Self::Merged(_) | Self::Co(_) => {
-                Kind::Item
-            }
+            Self::Head(_)
+            | Self::Open(_)
+            | Self::NotKnown(_)
+            | Self::Merged(_)
+            | Self::Co(_)
+            | Self::Rule(_)
+            | Self::MoreRules => Kind::Item,
             _ => Kind::Text,
         }
     }
@@ -282,6 +304,8 @@ pub struct PathView {
     wait: super::status::Wait,
     reading: bool,
     folded: [bool; 5],
+    /// All the rules of a folder show, not only the first.
+    all_rules: bool,
     rows: Vec<Row>,
     /// The chosen row and the scroll (NEX-441).
     list: Rows<Pick>,
@@ -304,6 +328,7 @@ impl PathView {
             wait: super::status::Wait::default(),
             reading: false,
             folded: [false; 5],
+            all_rules: false,
             rows: Vec::new(),
             list: Rows::default(),
             note: None,
@@ -344,9 +369,21 @@ impl PathView {
                 ]
             }
             Row::Owners => vec![Self::owners_text(&v.owners).0],
+            Row::Rule(i) => Self::rules(v).get(i).map_or_else(Vec::new, |r| {
+                let owners = r.owners.iter().map(|o| clean(o));
+                std::iter::once(clean(&r.pattern)).chain(owners).collect()
+            }),
             Row::Hand(i) => vec![clean(&v.hands[i].login)],
             Row::Co(i) => vec![clean(&v.co_change.rows[i].path)],
             _ => Vec::new(),
+        }
+    }
+
+    /// A folder's rules.
+    fn rules(v: &View) -> &[FolderRule] {
+        match &v.owners {
+            Verdict::Folder { rules, .. } => rules,
+            _ => &[],
         }
     }
 
@@ -369,6 +406,10 @@ impl PathView {
             Some(Row::Open(_) | Row::NotKnown(_)) => Some(Sec::Open),
             Some(Row::Merged(_)) => Some(Sec::Merged),
             Some(Row::Co(_)) => Some(Sec::Co),
+            Some(Row::Rule(i)) => {
+                self.all_rules |= i >= RULES_SHOWN;
+                Some(Sec::Owners)
+            }
             _ => None,
         };
         if let Some(sec) = sec {
@@ -454,6 +495,8 @@ impl PathView {
             Row::NotKnown(i) => Pick::Pr(v.open.not_known.get(i)?.pr.id.clone()),
             Row::Merged(i) => Pick::Merged(v.merged.rows.get(i)?.pr.number),
             Row::Co(i) => Pick::Co(v.co_change.rows.get(i)?.path.clone()),
+            Row::Rule(i) => Pick::Rule(Self::rules(v).get(i)?.line),
+            Row::MoreRules => Pick::MoreRules,
             _ => return None,
         })
     }
@@ -469,6 +512,8 @@ impl PathView {
             (Row::NotKnown(i), Pick::Pr(id)) => v.open.not_known[i].pr.id == *id,
             (Row::Merged(i), Pick::Merged(n)) => v.merged.rows[i].pr.number == *n,
             (Row::Co(i), Pick::Co(path)) => v.co_change.rows[i].path == *path,
+            (Row::Rule(i), Pick::Rule(line)) => Self::rules(v)[i].line == *line,
+            (Row::MoreRules, Pick::MoreRules) => true,
             _ => false,
         }
     }
@@ -489,6 +534,9 @@ impl PathView {
                         .chain((0..v.open.not_known.len()).map(Row::NotKnown))
                         .collect(),
                     Sec::Merged => (0..v.merged.rows.len()).map(Row::Merged).collect(),
+                    Sec::Owners if !Self::rules(&v).is_empty() => {
+                        (0..Self::rules(&v).len()).map(Row::Rule).collect()
+                    }
                     Sec::Owners => vec![Row::Owners],
                     Sec::Hands => (0..v.hands.len()).map(Row::Hand).collect(),
                     Sec::Co => (0..v.co_change.rows.len()).map(Row::Co).collect(),
@@ -520,6 +568,11 @@ impl PathView {
             }
             let rows = self.searched.get(n).map_or(&[][..], Vec::as_slice);
             let total = rows.len();
+            // What says how a folder's rules decide stays said.
+            let rules = *sec == Sec::Owners && !Self::rules(&v).is_empty();
+            if rules {
+                self.rows.push(Row::RulesNote);
+            }
             let start = self.rows.len();
             let q = filter_line::literal(self.query.as_ref());
             self.rows.extend(
@@ -529,6 +582,12 @@ impl PathView {
             );
             let kept = self.rows.len() - start;
             (shown, all) = (shown + kept, all + total);
+            if rules && !filtering && kept > RULES_SHOWN {
+                if !self.all_rules {
+                    self.rows.truncate(start + RULES_SHOWN);
+                }
+                self.rows.push(Row::MoreRules);
+            }
             // Merged PRs whose cut file list may hold the path stay said.
             let cut = *sec == Sec::Merged && !v.merged.cut.is_empty();
             if kept == 0 && total > 0 {
@@ -791,6 +850,13 @@ impl PathView {
                 author(r.pr.author.as_deref(), r.pr.author_kind),
             );
         }
+        for (i, r) in Self::rules(v).iter().enumerate() {
+            w.rule_line = w.rule_line.max(format!(":{}", r.line).len());
+            w.pattern = w.pattern.max(width(&clean(&r.pattern)));
+            if i < RULES_SHOWN {
+                w.pattern_first = w.pattern;
+            }
+        }
         w
     }
 
@@ -928,8 +994,19 @@ impl PathView {
                 format!("unknown: {} is {}", place(p), why.replace('_', " ")),
                 Tone::Warn,
             ),
-            Verdict::Folder { .. } => (
-                "rules apply to files: open a file to see its owners".into(),
+            Verdict::Folder {
+                place: p, rules, ..
+            } => (
+                match rules.first() {
+                    None => format!("no owner: no rule in {} matches a file here", place(p)),
+                    Some(r) if r.every && rules.len() == 1 => {
+                        "this rule decides every file here".into()
+                    }
+                    Some(r) if r.every => {
+                        "a file here can match a later rule: the last match wins".into()
+                    }
+                    Some(_) => "the last match wins: a file that matches none has no owner".into(),
+                },
                 Tone::Muted,
             ),
             Verdict::NotAFile { kind, .. } => (
@@ -983,7 +1060,7 @@ impl PathView {
                 ),
                 t.warn,
             ),
-            Row::Owners => {
+            Row::Owners | Row::RulesNote => {
                 let (text, tone) = Self::owners_text(&v.owners);
                 let style = match tone {
                     Tone::Body => t.body,
@@ -991,6 +1068,50 @@ impl PathView {
                     Tone::Warn => t.warn,
                 };
                 Line::styled(fit(&format!("     {text}"), cols, t.icons.ellipsis), style)
+            }
+            Row::Rule(i) => {
+                let r = &Self::rules(v)[i];
+                let w = self.widest;
+                let owners: Vec<String> = r.owners.iter().map(|o| clean(o)).collect();
+                // Half of the row at most: the owners are the answer.
+                let pattern = if self.all_rules || self.filtering() {
+                    w.pattern
+                } else {
+                    w.pattern_first
+                };
+                let pattern = pattern.min((cols / 2).saturating_sub(LEAD + w.rule_line + 2));
+                let text = fit_middle(&clean(&r.pattern), pattern, t.icons.ellipsis);
+                let gap = pattern.saturating_sub(width(&text)) + 2;
+                let left = cols.saturating_sub(LEAD + w.rule_line + 2 + pattern + 2);
+                let (owners, style) = if owners.is_empty() {
+                    ("no owner".to_owned(), t.muted)
+                } else {
+                    (owners.join(" "), t.body)
+                };
+                let line = format!(":{}", r.line);
+                Line::from(vec![
+                    Span::raw(" ".repeat(LEAD)),
+                    Span::styled(format!("{line:<0$}  ", w.rule_line), t.muted),
+                    Span::styled(text, t.body),
+                    Span::raw(" ".repeat(gap)),
+                    Span::styled(fit(&owners, left, t.icons.ellipsis), style),
+                ])
+            }
+            Row::MoreRules => {
+                let all = Self::rules(v).len();
+                let total = match &v.owners {
+                    Verdict::Folder { total, .. } => *total,
+                    _ => all,
+                };
+                let words = if !self.all_rules {
+                    let more = plural((total - RULES_SHOWN) as u64, "more rule", "more rules");
+                    format!("{more}: enter shows them")
+                } else if total > all {
+                    format!("first {all} of {total} rules: enter shows {RULES_SHOWN}")
+                } else {
+                    format!("all {total} rules: enter shows the first {RULES_SHOWN}")
+                };
+                Line::styled(format!("     {words}"), t.muted)
             }
             Row::Hand(i) => {
                 let h = &v.hands[i];
@@ -1207,7 +1328,11 @@ impl Component for PathView {
             FILTER => self.view.is_some(),
             CLEAR => self.query.is_some(),
             // While `/` filters, the folds wait (NEX-389).
-            OPEN if self.filtering() => !matches!(self.chosen_row(), None | Some(Row::Head(_))),
+            OPEN if self.filtering() => {
+                !matches!(self.chosen_row(), None | Some(Row::Head(_) | Row::Rule(_)))
+            }
+            // A rule has nothing to open: it is on its row.
+            OPEN => !matches!(self.chosen_row(), None | Some(Row::Rule(_))),
             _ => self.chosen_row().is_some(),
         }
     }
@@ -1223,11 +1348,12 @@ impl Component for PathView {
         match index {
             BROWSE | DIFF | CHECKS | XRAY => self.rows.iter().any(|r| r.pr()),
             OPEN => {
-                self.filtering()
-                    && self
-                        .rows
-                        .iter()
-                        .any(|r| r.kind() == Kind::Item && !matches!(r, Row::Head(_)))
+                (self.rows.iter()).any(|r| matches!(r, Row::Rule(_)))
+                    || self.filtering()
+                        && self
+                            .rows
+                            .iter()
+                            .any(|r| r.kind() == Kind::Item && !matches!(r, Row::Head(_)))
             }
             _ => false,
         }
@@ -1320,6 +1446,16 @@ impl Component for PathView {
                 }
                 Some(Row::Merged(_)) => return self.open_pr(Goal::Pr),
                 Some(Row::Co(i)) => return self.co_view(i).unwrap_or(Action::Consumed),
+                Some(Row::MoreRules) => {
+                    // The cursor goes on with the first rule that was not
+                    // shown, and back to this row.
+                    let at = self.list.at();
+                    self.all_rules = !self.all_rules;
+                    self.build(Gone::Place);
+                    if self.all_rules {
+                        self.go(Some(at));
+                    }
+                }
                 _ => {}
             },
             (READ, _) => return Action::Send(self.read(true)),

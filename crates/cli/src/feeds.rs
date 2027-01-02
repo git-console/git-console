@@ -1277,6 +1277,44 @@ pub(crate) fn reverted_by(r: &Value) -> Option<String> {
     })
 }
 
+/// The rules of a folder's `owners` record, a line each.
+fn folder_rules(r: &Value) -> String {
+    let s = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    let rules = r["rules"].as_array().map_or(&[][..], Vec::as_slice);
+    let file = s(&r["file"]);
+    let Some(first) = rules.first() else {
+        return format!("  no owner: no rule in {file} matches a file here");
+    };
+    let mut lines = vec![match (first["every_file"] == true, rules.len()) {
+        (true, 1) => format!("  one rule of {file} decides every file here"),
+        (true, _) => format!("  rules of {file} for files here: the last match wins"),
+        (false, _) => format!(
+            "  rules of {file} for files here: the last match wins, and a file that matches none \
+             has no owner"
+        ),
+    }];
+    lines.extend(rules.iter().map(|r| {
+        let owners: Vec<String> = (r["owners"].as_array().into_iter().flatten())
+            .map(s)
+            .collect();
+        format!(
+            "  line {}: {} → {}",
+            r["line"],
+            s(&r["pattern"]),
+            if owners.is_empty() {
+                "no owner".to_owned()
+            } else {
+                owners.join(" ")
+            }
+        )
+    }));
+    let more = (r["rules_total"].as_u64()).map_or(0, |n| n.saturating_sub(rules.len() as u64));
+    if more > 0 {
+        lines.push(format!("  and {more} more rules"));
+    }
+    lines.join("\n")
+}
+
 /// `xray path` for people: each section's heading with its state and
 /// age, then its rows. Values are cleaned already.
 fn xray_path_human(meta: &Value, rows: &[Value], now_ms: i64) -> String {
@@ -1442,7 +1480,7 @@ fn xray_path_human(meta: &Value, rows: &[Value], now_ms: i64) -> String {
                     s(&r["file"]),
                     s(&r["why"]).replace('_', " ")
                 ),
-                "folder" => "  rules apply to files: give a file to see its owners".to_owned(),
+                "folder" => folder_rules(r),
                 "not_a_file" if r["why"] == "missing" => {
                     "  unknown: the path is not on the default branch now".to_owned()
                 }
@@ -3429,6 +3467,37 @@ mod tests {
             let text = xray_path_human(&meta, &[row], NOW) + "\n";
             assert!(text.contains(want), "{want:?}: {text}");
         }
+        // A folder's owners: each rule that can decide for a file in it.
+        let rule = |line: u64, pattern: &str, owners: &[&str], every: bool| {
+            serde_json::json!({ "line": line, "pattern": pattern, "owners": owners,
+                "every_file": every })
+        };
+        let owners = |rules: Vec<Value>, total: u64| {
+            let row = serde_json::json!({ "type": "owners", "verdict": "folder",
+                "file": "CODEOWNERS", "rules": rules, "rules_total": total });
+            xray_path_human(&meta, &[row], NOW)
+        };
+        let all = || rule(1, "*", &["@o/all"], true);
+        let text = owners(vec![all(), rule(3, "*.go", &["@a", "@b"], false)], 9);
+        let want = "  rules of CODEOWNERS for files here: the last match wins\n  line 1: * → \
+                    @o/all\n  line 3: *.go → @a @b\n  and 7 more rules";
+        assert!(text.contains(want), "{text}");
+        let text = owners(vec![all()], 1);
+        assert!(
+            text.contains("one rule of CODEOWNERS decides every file here\n"),
+            "{text}"
+        );
+        let text = owners(vec![rule(3, "gen/", &[], false)], 1);
+        assert!(
+            text.contains("a file that matches none has no owner\n"),
+            "{text}"
+        );
+        assert!(text.contains("  line 3: gen/ → no owner"), "{text}");
+        let text = owners(Vec::new(), 0);
+        assert!(
+            text.contains("no owner: no rule in CODEOWNERS matches a file here"),
+            "{text}"
+        );
         let text = xray_path_human(&meta, &rows, NOW);
         assert!(text.contains("#7 Fix · (unknown) · CI success"), "{text}");
         assert!(text.contains("#6 Old · (unknown) · merged"), "{text}");

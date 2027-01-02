@@ -2512,6 +2512,37 @@ mod tests {
 
     const ID: &str = "0123456789abcdef0123456789abcdef";
 
+    /// A folder can have thousands of rules (Kibana's root: 3,719): the
+    /// record lists the first 100 and says how many there are. Patterns
+    /// and owners are host text.
+    #[test]
+    fn a_folders_rules_are_cut_and_counted() {
+        use crate::xray::path::{FolderRule, Verdict};
+        let rule = |i: usize| FolderRule {
+            line: i + 1,
+            pattern: format!("/p{i}\u{202e}/"),
+            owners: vec!["@o/\u{1b}[31mteam".into()],
+            every: i == 0,
+        };
+        let folder = |n: usize| Verdict::Folder {
+            place: "CODEOWNERS".into(),
+            rules: (0..n).map(rule).collect(),
+            total: n + 7,
+        };
+        let (rules, total) = folder_rules(&folder(150));
+        assert_eq!((rules.len(), total), (100, Some(157)));
+        assert_eq!((rules[0].line, rules[99].line), (1, 100));
+        assert!(rules[0].every_file && !rules[1].every_file);
+        assert!(
+            !rules[1].pattern.contains('\u{202e}'),
+            "{}",
+            rules[1].pattern
+        );
+        assert!(!rules[1].owners[0].contains('\u{1b}'));
+        let (rules, total) = folder_rules(&Verdict::NoFile);
+        assert!(rules.is_empty() && total.is_none());
+    }
+
     /// NEX-451: a script that names a default section by its old title
     /// still finds it; a section with that title comes first.
     #[test]
@@ -3921,10 +3952,46 @@ pub async fn read_xray<P: crate::provider::Provider>(
 /// Fields of an `xray path` record that hold host text. The path is the
 /// user's, but `T` takes it from a PR's files.
 pub const UNTRUSTED_XRAY_PATH: &[&str] = &[
-    "repo", "path", "branch", "title", "author", "paths", "pattern", "owners", "login", "problems",
+    "repo",
+    "path",
+    "branch",
+    "title",
+    "author",
+    "paths",
+    "pattern",
+    "owners",
+    "rules.pattern",
+    "rules.owners",
+    "login",
+    "problems",
     // Its tag.
     "release",
 ];
+
+/// The most rules of a folder in an `owners` record.
+const FOLDER_RULES_LISTED: usize = 100;
+
+/// The rules of a folder's `owners` record, the first
+/// `FOLDER_RULES_LISTED`, and how many there are.
+fn folder_rules(
+    v: &crate::xray::path::Verdict,
+) -> (Vec<crate::records::XrayPathRule>, Option<usize>) {
+    use crate::{records::XrayPathRule, xray::path::Verdict};
+    match v {
+        Verdict::Folder { rules, total, .. } => (
+            (rules.iter().take(FOLDER_RULES_LISTED))
+                .map(|r| XrayPathRule {
+                    line: r.line,
+                    pattern: clean(&r.pattern),
+                    owners: r.owners.iter().map(|o| clean(o)).collect(),
+                    every_file: r.every,
+                })
+                .collect(),
+            Some(*total),
+        ),
+        _ => (Vec::new(), None),
+    }
+}
 
 /// Read a path from the host and store it (`xray path --sync`).
 pub async fn read_xray_path<P: crate::provider::Provider>(
@@ -4151,7 +4218,10 @@ pub fn xray_path_records(
         Verdict::NotAFile { kind, .. } => (None, None, Vec::new(), Vec::new(), Some(kind.as_str())),
         _ => (None, None, Vec::new(), Vec::new(), None),
     };
+    let (rules, rules_total) = folder_rules(v);
     out.push(value(R::Owners(XrayPathOwners {
+        rules,
+        rules_total,
         verdict: v.code(),
         file,
         line,

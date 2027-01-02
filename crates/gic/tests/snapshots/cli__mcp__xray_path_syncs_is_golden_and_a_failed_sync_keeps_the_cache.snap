@@ -284,6 +284,8 @@ expression: synced
         "@cli/code-reviewers"
       ],
       "pattern": "*",
+      "rules": [],
+      "rules_total": null,
       "trust": {
         "confidentiality": "public",
         "integrity": "untrusted"
@@ -804,6 +806,8 @@ expression: synced
       "paths",
       "pattern",
       "owners",
+      "rules.pattern",
+      "rules.owners",
       "login",
       "problems",
       "release"

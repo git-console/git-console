@@ -92,6 +92,129 @@ impl File {
     }
 }
 
+/// The rules that can decide the owners of files below a folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Below<'a> {
+    /// The last rule that matches every file there can be below it. No
+    /// rule before it decides anything there. `None`: none is known to, so
+    /// a file there can have no owner.
+    pub every: Option<&'a Rule>,
+    /// The later rules that can match a file below it, in the file's
+    /// order: the last that matches a file wins.
+    pub some: Vec<&'a Rule>,
+}
+
+/// What a rule can match below a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    Nothing,
+    Some,
+    Every,
+}
+
+impl File {
+    /// The rules for files at any depth below `folder` (no `/` at its
+    /// end), by the patterns alone: a rule can match a file that the
+    /// folder does not hold. Within a budget, as `rule_within`.
+    pub fn below(&self, folder: &str, left: &mut Steps) -> Result<Below<'_>, TooMuch> {
+        let mut out = Below::default();
+        let mut work = Work::default();
+        let start = format!("{folder}/");
+        for rule in self.rules.iter().rev() {
+            match reach(&rule.compiled, &start, &mut work, left)? {
+                Reach::Nothing => {}
+                Reach::Some => out.some.push(rule),
+                Reach::Every => {
+                    out.every = Some(rule);
+                    break;
+                }
+            }
+        }
+        out.some.reverse();
+        Ok(out)
+    }
+}
+
+/// The most sets of states that `reach` looks at to prove that a pattern
+/// matches every file. Real patterns need 1 to 3.
+const REACH_SETS: usize = 64;
+
+/// What `pattern` can match of the paths that start with `start`, which
+/// ends in `/`. Exact, but for a pattern built to need more than
+/// `REACH_SETS`: that one is `Some`, which is true of it too.
+fn reach(
+    pattern: &Compiled,
+    start: &str,
+    work: &mut Work,
+    left: &mut Steps,
+) -> Result<Reach, TooMuch> {
+    left.take()?;
+    let Some(rest) = start.strip_prefix(pattern.head.as_str()) else {
+        // The pattern names more than the folder: a file in it, or one
+        // folder of it.
+        return Ok(if pattern.head.starts_with(start) {
+            Reach::Some
+        } else {
+            Reach::Nothing
+        });
+    };
+    let states = pattern.states.as_slice();
+    work.begin(states, pattern.start, left)?;
+    for c in rest.chars() {
+        work.read(states, c, left)?;
+    }
+    // A name comes next, so its first character is not a `/`. Every state
+    // leads to a match: no part of a pattern is empty.
+    let goes_on = |&s: &usize| match states[s] {
+        State::Lit(c, _) => c != '/',
+        State::NotSlash(_) | State::AnyChar(_) => true,
+        State::Split(..) | State::Match => false,
+    };
+    if !work.now.iter().any(goes_on) {
+        return Ok(Reach::Nothing);
+    }
+    // Every path is made of names and `/`. A character that the pattern
+    // does not name takes the fewest states along: one it names takes the
+    // same and more. So names of such a character are the hardest to
+    // match, and it matches every file when it matches all of those.
+    let unused = '\u{e000}'..='\u{f8ff}';
+    let named: std::collections::HashSet<char> = (states.iter())
+        .filter_map(|s| match s {
+            State::Lit(c, _) if unused.contains(c) => Some(*c),
+            _ => None,
+        })
+        .collect();
+    let Some(other) = unused.clone().find(|c| !named.contains(c)) else {
+        return Ok(Reach::Some);
+    };
+    let mut seen: Vec<Vec<usize>> = Vec::new();
+    let mut open = vec![(work.sorted(), false)];
+    while let Some((set, in_name)) = open.pop() {
+        for c in [other, '/'] {
+            if c == '/' && !in_name {
+                continue;
+            }
+            work.now.clone_from(&set);
+            work.read(states, c, left)?;
+            let next = work.sorted();
+            if c == other {
+                if !next.iter().any(|&s| states[s] == State::Match) {
+                    return Ok(Reach::Some);
+                }
+                if seen.contains(&next) {
+                    continue;
+                }
+                if seen.len() == REACH_SETS {
+                    return Ok(Reach::Some);
+                }
+                seen.push(next.clone());
+            }
+            open.push((next, c == other));
+        }
+    }
+    Ok(Reach::Every)
+}
+
 /// How many steps the matcher may still take: one for each rule it tries
 /// and one for each state it visits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -379,6 +502,43 @@ impl Work {
         }
         Ok(())
     }
+
+    /// Start at `s`: `now` holds the states before the first character.
+    fn begin(&mut self, states: &[State], s: usize, left: &mut Steps) -> Result<(), TooMuch> {
+        self.stack.clear();
+        self.next.clear();
+        if self.seen.len() < states.len() {
+            self.seen.resize(states.len(), 0);
+        }
+        self.round += 1;
+        self.close(states, s, left)?;
+        std::mem::swap(&mut self.now, &mut self.next);
+        Ok(())
+    }
+
+    /// Read one character: `now` holds the states after it.
+    fn read(&mut self, states: &[State], c: char, left: &mut Steps) -> Result<(), TooMuch> {
+        self.round += 1;
+        self.next.clear();
+        for k in 0..self.now.len() {
+            let to = match states[self.now[k]] {
+                State::Lit(l, to) if l == c => to,
+                State::NotSlash(to) if c != '/' => to,
+                State::AnyChar(to) => to,
+                _ => continue,
+            };
+            self.close(states, to, left)?;
+        }
+        std::mem::swap(&mut self.now, &mut self.next);
+        Ok(())
+    }
+
+    /// `now` in an order of its own, to compare it with another.
+    fn sorted(&self) -> Vec<usize> {
+        let mut set = self.now.clone();
+        set.sort_unstable();
+        set
+    }
 }
 
 /// Whether the whole of `path` matches.
@@ -393,30 +553,12 @@ fn matches(
         return Ok(false);
     };
     let states = pattern.states.as_slice();
-    work.stack.clear();
-    work.next.clear();
-    if work.seen.len() < states.len() {
-        work.seen.resize(states.len(), 0);
-    }
-    work.round += 1;
-    work.close(states, pattern.start, left)?;
-    std::mem::swap(&mut work.now, &mut work.next);
+    work.begin(states, pattern.start, left)?;
     for c in rest.chars() {
-        work.round += 1;
-        work.next.clear();
-        for k in 0..work.now.len() {
-            let to = match states[work.now[k]] {
-                State::Lit(l, to) if l == c => to,
-                State::NotSlash(to) if c != '/' => to,
-                State::AnyChar(to) => to,
-                _ => continue,
-            };
-            work.close(states, to, left)?;
-        }
-        if work.next.is_empty() {
+        work.read(states, c, left)?;
+        if work.now.is_empty() {
             return Ok(false);
         }
-        std::mem::swap(&mut work.now, &mut work.next);
     }
     Ok(work.now.iter().any(|&s| states[s] == State::Match))
 }
@@ -619,5 +761,176 @@ mod tests {
         assert_eq!(file.rule_within("docs/a.md", &mut left), Ok(None));
         assert_eq!(left, Steps(500));
         assert_eq!(file.rule_within("docs/b.md", &mut left), Err(TooMuch));
+    }
+
+    /// Each rule and each state costs a step below a folder too, and a
+    /// pattern that names every character `reach` can take for its proof
+    /// is looked at once, not once for each of them.
+    #[test]
+    fn a_folder_spends_the_budget() {
+        let file = File::parse(&"/src/x @a\n".repeat(1_000));
+        let mut left = Steps(1_500);
+        let below = file.below("docs", &mut left).expect("within the budget");
+        assert_eq!((below, left), (Below::default(), Steps(500)));
+        assert_eq!(file.below("docs", &mut left), Err(TooMuch));
+        let file = File::parse(&"*a\n".repeat(1_000));
+        assert_eq!(file.below("docs", &mut Steps(1_500)), Err(TooMuch));
+        let every: String = ('\u{e000}'..='\u{f8ff}').collect();
+        let file = File::parse(&format!("*{every}* @a"));
+        let below = file.below("docs", &mut Steps(1_000)).expect("a few steps");
+        assert_eq!((below.every, below.some.len()), (None, 1));
+    }
+
+    fn reaches(pattern: &str, folder: &str) -> Reach {
+        let p = compile(pattern).expect("a pattern");
+        let left = &mut Steps(usize::MAX);
+        reach(&p, &format!("{folder}/"), &mut Work::default(), left).unwrap()
+    }
+
+    /// What a pattern can match below a folder, for each kind of pattern.
+    #[test]
+    fn a_rule_reaches_nothing_some_or_every_file_below_a_folder() {
+        for (pattern, folder, want) in [
+            ("*", "docs", Reach::Every),
+            ("**", "docs", Reach::Every),
+            ("/docs/", "docs/api", Reach::Every),
+            ("docs", "docs", Reach::Every),
+            ("docs", "a/docs/b", Reach::Every),
+            ("apps/", "x/apps", Reach::Every),
+            ("/docs/**/*", "docs", Reach::Every),
+            // Some files only.
+            ("*.md", "docs", Reach::Some),
+            ("docs/*", "docs", Reach::Some),
+            ("/pkg/x/*.go", "pkg", Reach::Some),
+            ("/pkg/x/*.go", "pkg/x", Reach::Some),
+            ("/pkg/x/", "pkg", Reach::Some),
+            ("apps/", "x", Reach::Some),
+            ("/docs/*/", "docs", Reach::Some),
+            ("/docs/a?", "docs", Reach::Some),
+            // None.
+            ("/pkg/x/*.go", "pkg/x/y", Reach::Nothing),
+            ("docs/*", "docs/api", Reach::Nothing),
+            ("/docs/", "doc", Reach::Nothing),
+            ("/docs/", "docs2", Reach::Nothing),
+            ("/docs", "src/docs", Reach::Nothing),
+            ("/Makefile", "src", Reach::Nothing),
+        ] {
+            assert_eq!(reaches(pattern, folder), want, "{pattern} below {folder}");
+        }
+    }
+
+    /// Each pattern of up to three parts against each path of up to three
+    /// short names: `reach` says what trying every path says.
+    #[test]
+    fn reach_is_what_every_path_says() {
+        let parts = ["a", "b", "*", "**", "a*", "*b", "?", "a?", "??"];
+        let mut patterns: Vec<String> = Vec::new();
+        for a in parts {
+            patterns.push(a.into());
+            for b in parts {
+                patterns.push(format!("{a}/{b}"));
+                patterns.extend(parts.iter().map(|c| format!("{a}/{b}/{c}")));
+            }
+        }
+        for p in patterns.clone() {
+            patterns.extend([format!("/{p}"), format!("{p}/")]);
+        }
+        // `x` stands for a character no pattern names.
+        let names: Vec<String> = (["a", "b", "x"].iter())
+            .flat_map(|a| ["", "a", "b", "x"].map(|b| format!("{a}{b}")))
+            .chain(["xxx".into()])
+            .collect();
+        let mut below = names.clone();
+        for a in &names {
+            for b in &names {
+                below.push(format!("{a}/{b}"));
+                below.extend(names.iter().map(|c| format!("{a}/{b}/{c}")));
+            }
+        }
+        let mut seen = [0; 3];
+        for pattern in &patterns {
+            let Some(compiled) = compile(pattern) else {
+                continue;
+            };
+            let mut work = Work::default();
+            for folder in ["a", "x", "a/b", "b/x"] {
+                let hits = (below.iter())
+                    .filter(|f| {
+                        let path = format!("{folder}/{f}");
+                        matches(&compiled, &path, &mut work, &mut Steps(usize::MAX)).unwrap()
+                    })
+                    .count();
+                let want = match hits {
+                    0 => Reach::Nothing,
+                    n if n == below.len() => Reach::Every,
+                    _ => Reach::Some,
+                };
+                let left = &mut Steps(usize::MAX);
+                let got = reach(&compiled, &format!("{folder}/"), &mut work, left).unwrap();
+                assert_eq!(
+                    got,
+                    want,
+                    "{pattern} below {folder}: {hits} of {}",
+                    below.len()
+                );
+                seen[want as usize] += 1;
+            }
+        }
+        assert!(seen.iter().all(|n| *n > 100), "{seen:?}");
+    }
+
+    /// Real files (`GIC_CODEOWNERS_DIR`: `<repo>.txt` and the repo's file
+    /// list `<repo>.paths`): the rule that decides each file is among the
+    /// rules of every folder above it.
+    #[test]
+    #[ignore = "needs real files: see its comment"]
+    fn the_rule_of_each_real_file_is_among_its_folders_rules() {
+        let dir = std::env::var("GIC_CODEOWNERS_DIR").expect("GIC_CODEOWNERS_DIR");
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "txt") {
+                continue;
+            }
+            let file = File::parse(&std::fs::read_to_string(&path).unwrap());
+            let files = std::fs::read_to_string(path.with_extension("paths")).unwrap();
+            let mut folders = std::collections::BTreeMap::<&str, Vec<usize>>::new();
+            for f in files.lines() {
+                let line = file.rule_for(f).map_or(0, |r| r.line);
+                for (i, _) in f.match_indices('/') {
+                    folders.entry(&f[..i]).or_default().push(line);
+                }
+            }
+            let mut sizes = Vec::new();
+            let (mut slowest, mut all_by_one) = (std::time::Duration::ZERO, 0);
+            for (folder, lines) in &folders {
+                let began = std::time::Instant::now();
+                let b = file.below(folder, &mut Steps(usize::MAX)).unwrap();
+                slowest = slowest.max(began.elapsed());
+                for line in lines {
+                    let named = b.every.iter().chain(&b.some).any(|r| r.line == *line);
+                    assert!(
+                        named || *line == 0 && b.every.is_none(),
+                        "{folder}: line {line}"
+                    );
+                }
+                all_by_one += usize::from(b.some.is_empty());
+                sizes.push(b.some.len() + usize::from(b.every.is_some()));
+            }
+            sizes.sort_unstable();
+            let at = |p: usize| sizes.get(sizes.len() * p / 100).copied().unwrap_or(0);
+            eprintln!(
+                "{}: {} rules, {} skipped, {} folders, one answer for the whole folder {}%, rules per folder \
+                 median {} p90 {} p99 {} max {}, slowest {slowest:?}",
+                path.file_stem().unwrap().to_string_lossy(),
+                file.rules.len(),
+                file.skipped.len(),
+                folders.len(),
+                100 * all_by_one / folders.len().max(1),
+                at(50),
+                at(90),
+                at(99),
+                sizes.last().unwrap_or(&0),
+            );
+        }
     }
 }

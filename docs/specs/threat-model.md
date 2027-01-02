@@ -1178,7 +1178,8 @@ Controls:
 - CODEOWNERS: the owners of a PR's files are matched on the cache's
   read thread, in at most 200 million steps, about 2 s
   (`OWNER_STEPS`, `crates/core/src/checked.rs`). Past them the owners
-  are unknown, never half counted.
+  are unknown, never half counted. The owners of one file or folder
+  (`xray path`) have the same limit.
 - Changed words: the word-level comparisons of one diff share a budget
   of about 1 s (`WORD_DIFF_BUDGET`, `crates/core/src/diff.rs`); pairs
   past it show no words. A hunk header whose line numbers pass `u32` is

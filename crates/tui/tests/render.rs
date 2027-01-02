@@ -39451,15 +39451,146 @@ mod xray_path_view {
         shown_with(icons, view())
     }
 
+    /// The rules of cli/cli's CODEOWNERS (read 2027-01-02), and the
+    /// folder `pkg/cmd`, where 8 of them can decide.
+    const CLI_OWNERS: &str = "* @cli/code-reviewers
+
+pkg/cmd/codespace/ @cli/codespaces @cli/code-reviewers
+internal/codespaces/ @cli/codespaces @cli/code-reviewers
+
+# Limit Package Security team ownership to the attestation command package
+pkg/cmd/attestation/ @cli/package-security @cli/code-reviewers
+pkg/cmd/release/verify/ @cli/package-security @cli/code-reviewers
+pkg/cmd/release/verify-asset/ @cli/package-security @cli/code-reviewers
+pkg/cmd/release/shared/ @cli/package-security @cli/code-reviewers
+
+test/integration/attestation-cmd @cli/package-security @cli/code-reviewers
+
+pkg/cmd/attestation/verification/embed/tuf-repo.github.com/ @cli/tuf-root-reviewers
+
+pkg/cmd/skills/ @cli/skills @cli/code-reviewers
+";
+
+    fn folder(icons: IconSet, owners: &str) -> Harness {
+        let ask = Ask::new("org/api-gateway", "pkg/cmd", None).unwrap();
+        let mut stored = Stored {
+            repo_id: Some(7),
+            merged_cut: vec![],
+            merged: vec![],
+            open: vec![],
+            ..stored()
+        };
+        let facts = stored.facts.as_mut().unwrap();
+        facts.kind = Some((PathKind::Folder, NOW - 20 * MIN));
+        facts.owners = OwnersFile::Text {
+            place: ".github/CODEOWNERS".into(),
+            text: owners.into(),
+        };
+        shown_with(icons, build(&ask, &stored, NOW))
+    }
+
+    #[test]
+    fn folder_owners_80x24() {
+        insta::assert_snapshot!(folder(IconSet::Unicode, CLI_OWNERS).screen(80, 24));
+    }
+
+    #[test]
+    fn folder_owners_200x50() {
+        insta::assert_snapshot!(folder(IconSet::Unicode, CLI_OWNERS).screen(200, 50));
+    }
+
+    #[test]
+    fn folder_owners_ascii_80x24() {
+        insta::assert_snapshot!(folder(IconSet::Ascii, CLI_OWNERS).screen(80, 24));
+    }
+
+    /// The row under the cursor.
+    fn chosen(h: &Harness) -> String {
+        let backend = h.drawn(100, 40);
+        let buf = backend.buffer();
+        let on = |y: u16| {
+            let reversed = ratatui::style::Modifier::REVERSED;
+            (0..100).any(|x| buf[(x, y)].modifier.contains(reversed))
+        };
+        (1..40)
+            .find(|y| on(*y))
+            .map(|y| (0..100).map(|x| buf[(x, y)].symbol()).collect())
+            .unwrap_or_default()
+    }
+
+    /// A folder shows its first 5 rules. Enter on the row after them shows
+    /// all, with the cursor on the first new one, and then the first 5
+    /// again. The filter finds a rule that is not shown.
+    #[test]
+    fn a_folders_rules_open_and_close() {
+        let mut h = folder(IconSet::Unicode, CLI_OWNERS);
+        let row = |h: &Harness, text: &str| {
+            let screen = h.screen(100, 40);
+            screen.lines().find(|l| l.contains(text)).map(str::to_owned)
+        };
+        let all = "all 8 rules: enter shows the first 5";
+        assert!(row(&h, ":9 ").is_some() && row(&h, ":10").is_none());
+        for _ in 0..30 {
+            if !chosen(&h).contains("3 more rules: enter shows them") {
+                h.press(KeyCode::Char('j'));
+            }
+        }
+        h.press(KeyCode::Enter);
+        assert!(chosen(&h).contains(":10"), "the first new rule");
+        for line in [":1 ", ":3 ", ":14", ":16", all] {
+            assert!(row(&h, line).is_some(), "{line}");
+        }
+        // The rules of other folders are not there.
+        assert!(row(&h, "internal/").is_none() && row(&h, "test/integration").is_none());
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        assert!(chosen(&h).contains(all));
+        h.press(KeyCode::Enter);
+        assert!(chosen(&h).contains("3 more rules"));
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "tuf-root");
+        h.press(KeyCode::Enter);
+        assert!(row(&h, ":14").is_some() && row(&h, ":3 ").is_none());
+        // Without the filter, the rule under the cursor still shows.
+        h.press(KeyCode::Esc);
+        assert!(chosen(&h).contains(":14"));
+    }
+
+    /// The line above the rules says how they decide, in each case.
+    #[test]
+    fn a_folder_says_how_its_rules_decide() {
+        for (owners, want) in [
+            ("* @a\n", "this rule decides every file here"),
+            (
+                "* @a\n*.go @b\n",
+                "a file here can match a later rule: the last match wins",
+            ),
+            ("*.go @b\n", "a file that matches none has no owner"),
+            (
+                "docs/a.md @b\n",
+                "no owner: no rule in .github/CODEOWNERS matches a file here",
+            ),
+            ("* @a\n/pkg/cmd/gen/\n", "pkg/cmd/gen/  no owner"),
+        ] {
+            let screen = folder(IconSet::Unicode, owners).screen(100, 40);
+            assert!(screen.contains(want), "{want}\n{screen}");
+            assert!(!screen.contains("more rule"), "{screen}");
+        }
+    }
+
     fn shown_with(icons: IconSet, view: View) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         let _ = commands_of(&mut h);
         h.press(KeyCode::Char(':'));
-        type_text(&mut h, &format!("xray path org/api-gateway {PATH}"));
+        type_text(
+            &mut h,
+            &format!("xray path org/api-gateway {}", view.ask.path),
+        );
         h.press(KeyCode::Enter);
         assert!(
             commands_of(&mut h).contains(&Command::XrayPath {
-                ask: ask(),
+                ask: view.ask.clone(),
                 refresh: false
             }),
             "asked for the path"
