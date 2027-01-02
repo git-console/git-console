@@ -6,6 +6,8 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+## 0.1.2-rc.1 - 2027-01-02
+
 ### Added
 - `C` in the checks of a merged pull request opens the checks after the merge.
   When CI failed there, the view says so: its own checks can all have passed.
