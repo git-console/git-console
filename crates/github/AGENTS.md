@@ -413,6 +413,10 @@ actionable.
   is no PR fails the whole query with `NOT_FOUND` (HTTP 200, `data` has
   `null` there): read such a batch in halves. Keep a size only for a
   merged PR: an open PR's size still changes.
+  `data` holds the others all the same (live, 2027-01-02): ask with
+  `graphql_nodes`, and a missing `p{i}` is `null`. Do this where the
+  numbers come from text: a fork's commit messages name its upstream's
+  issues, and halves cost two requests for each (#50).
 
 - The PR of a pushed commit (founder report 2026-11-06, cli/cli):
   `object(oid:) { ... on Commit { associatedPullRequests } }` gives

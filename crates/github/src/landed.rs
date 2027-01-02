@@ -1158,31 +1158,24 @@ async fn closed_prs(
     numbers.sort_unstable();
     numbers.dedup();
     let mut prs = HashMap::new();
-    let mut todo: Vec<&[u64]> = numbers.chunks(PRS_PER_QUERY).rev().collect();
-    while let Some(batch) = todo.pop() {
+    for batch in numbers.chunks(PRS_PER_QUERY) {
         let mut values = serde_json::Map::new();
         values.insert("id".into(), repo_node_id.into());
         for (i, n) in batch.iter().enumerate() {
             values.insert(format!("n{i}"), (*n).into());
         }
+        // A number that is no issue and no PR is `null`, and the others
+        // come with it. A fork's messages name its upstream's numbers.
         let answer = client
-            .graphql::<NodeData<serde_json::Map<String, serde_json::Value>>>(
+            .graphql_nodes::<NodeData<serde_json::Map<String, serde_json::Value>>>(
                 &closed_prs_query(batch.len()),
                 serde_json::Value::Object(values),
             )
-            .await;
-        let repo = match answer {
-            Ok(a) => a.data.node.ok_or_else(gone)?,
-            // One number that is no issue and no PR fails the batch.
-            Err(Error::NotFound { .. }) => {
-                if batch.len() > 1 {
-                    let (a, b) = batch.split_at(batch.len() / 2);
-                    todo.extend([b, a]);
-                }
-                continue;
-            }
-            Err(e) => return Err(e),
-        };
+            .await?;
+        if let Some(d) = answer.denied.first() {
+            return Err(d.error(client.host()));
+        }
+        let repo = answer.data.node.ok_or_else(gone)?;
         for (i, n) in batch.iter().enumerate() {
             let Some(v) = repo.get(&format!("p{i}")) else {
                 continue;

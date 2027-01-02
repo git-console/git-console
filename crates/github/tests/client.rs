@@ -4475,8 +4475,8 @@ mod landed {
     /// Rule 121: what a commit message says is no proof. A PR that is open
     /// (GitHub closes it seconds after the push), or that a person closed,
     /// leaves the commit unknown, never a direct push. A PR that merged by
-    /// itself, an issue, and a number GitHub does not have say nothing: that
-    /// number fails its batch, and the others are asked for alone.
+    /// itself, an issue, and a number GitHub does not have say nothing. That
+    /// number costs no request of its own: a fork's messages name many.
     #[tokio::test]
     async fn a_pr_that_a_commit_only_names_is_no_link() {
         let (server, gh) = setup().await;
@@ -4516,58 +4516,21 @@ mod landed {
             (3, pr(true, json!([]))),
             (4, json!({})),
         ];
-        // A batch with 999999 fails whole.
-        for (batch, n0, n1) in [(5, 1, Some(2)), (3, 3, Some(4)), (2, 4, Some(999_999))] {
-            let last = format!("p{}:", batch - 1);
-            let over = format!("p{batch}:");
-            let mut vars = json!({ "n0": n0 });
-            if let Some(n1) = n1 {
-                vars["n1"] = n1.into();
-            }
-            server
-                .mock_async(|when, then| {
-                    when.method("POST")
-                        .body_includes("issueOrPullRequest")
-                        .body_includes(last)
-                        .body_excludes(over)
-                        .json_body_includes(json!({ "variables": vars }).to_string());
-                    then.status(200).json_body(json!({
-                        "data": { "node": null },
-                        "errors": [{ "type": "NOT_FOUND", "path": ["node", "p0"],
-                                     "message": "Could not resolve to an issue or pull request." }]
-                    }));
-                })
-                .await;
-        }
-        let mut nodes = Vec::new();
-        for (n, v) in answers {
-            nodes.push((n, v));
-        }
-        let pair = json!({ "p0": nodes[0].1, "p1": nodes[1].1 });
-        for (n0, n1, node) in [
-            (1, Some(2), pair),
-            (3, None, json!({ "p0": nodes[2].1 })),
-            (4, None, json!({ "p0": nodes[3].1 })),
-        ] {
-            let over = if n1.is_some() { "p2:" } else { "p1:" };
-            server
-                .mock_async(|when, then| {
-                    when.method("POST")
-                        .body_includes("issueOrPullRequest")
-                        .body_excludes(over)
-                        .json_body_includes(json!({ "variables": { "n0": n0 } }).to_string());
-                    then.status(200)
-                        .json_body(json!({ "data": { "node": node } }));
-                })
-                .await;
-        }
-        server
+        let mut node: serde_json::Map<String, Value> = (answers.into_iter().enumerate())
+            .map(|(i, (_, v))| (format!("p{i}"), v))
+            .collect();
+        node.insert("p4".into(), Value::Null);
+        // As GitHub answered for cli/cli#99999999 (2027-01-02).
+        let batch = server
             .mock_async(|when, then| {
                 when.method("POST")
-                    .json_body_includes(json!({ "variables": { "n0": 999_999 } }).to_string());
+                    .body_includes("issueOrPullRequest")
+                    .json_body_includes(
+                        json!({ "variables": { "n0": 1, "n4": 999_999 } }).to_string(),
+                    );
                 then.status(200).json_body(json!({
-                    "data": { "node": null },
-                    "errors": [{ "type": "NOT_FOUND", "path": ["node", "p0"],
+                    "data": { "node": node },
+                    "errors": [{ "type": "NOT_FOUND", "path": ["node", "p4"],
                                  "message": "Could not resolve to an issue or pull request." }]
                 }));
             })
@@ -4588,6 +4551,52 @@ mod landed {
                 PrLink::None
             ]
         );
+        batch.assert_calls_async(1).await;
+    }
+
+    /// A batch by number with the repo itself gone, a rate limit, or a part
+    /// that an organization keeps from the token is a failed read: no
+    /// commit becomes a direct push by it.
+    #[tokio::test]
+    async fn a_failed_read_of_named_prs_links_nothing() {
+        let error = |kind: &str, path: Value| json!({ "type": kind, "path": path, "message": "x" });
+        let missing = error("NOT_FOUND", json!(["node", "p0"]));
+        let mut sso = error("FORBIDDEN", json!(["node", "p0"]));
+        sso["extensions"] = json!({ "saml_failure": true });
+        for (node, errors, code) in [
+            (
+                Value::Null,
+                vec![error("NOT_FOUND", json!(["node"]))],
+                ErrorCode::NotFound,
+            ),
+            (
+                json!({ "p0": null }),
+                vec![missing, error("RATE_LIMITED", Value::Null)],
+                ErrorCode::RateLimited,
+            ),
+            (json!({ "p0": null }), vec![sso], ErrorCode::Auth),
+        ] {
+            let (server, gh) = setup().await;
+            server
+                .mock_async(|when, then| {
+                    when.method("POST").body_includes("associatedPullRequests");
+                    then.status(200).json_body(json!({ "data": { "node": {
+                        "nameWithOwner": "curl/curl",
+                        "c0": { "message": "a\n\nCloses #1", "messageHeadline": "a",
+                                "associatedPullRequests": { "nodes": [] } },
+                    } } }));
+                })
+                .await;
+            server
+                .mock_async(|when, then| {
+                    when.method("POST").body_includes("issueOrPullRequest");
+                    then.status(200)
+                        .json_body(json!({ "data": { "node": node }, "errors": errors }));
+                })
+                .await;
+            let err = gh.commit_prs("R_1", "master", &["a".repeat(40)]).await;
+            assert_eq!(err.unwrap_err().code(), code);
+        }
     }
 
     /// Rule 119, a real answer (NixOS/nixpkgs and home-assistant/core,
