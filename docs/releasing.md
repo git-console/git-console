@@ -45,6 +45,9 @@ Sometimes GitHub has no free machine for a build, most often for
 published before every build passes, so start only that build again:
 `gh run rerun <run> --failed`. The tag stays.
 
+The Intel Mac build is the slowest: about 30 minutes. The whole release waits
+for it.
+
 Releases are immutable: you cannot change a published one. To fix a bad
 release, publish the next patch version.
 

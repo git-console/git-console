@@ -1368,9 +1368,10 @@ above, and its text must not pass for real data.
   opened; the same test compares every file under the home before and
   after. A crash prints its place and writes no log.
 - **It sends nothing.** Demo mode turns read-only mode on and nothing
-  turns it off (`App::set_demo`). The write keys answer before any
-  dialog, and the demo's session answers every write command as
-  refused, whatever the front-end sends (`demo::Demo::answer`). No
+  turns it off (`App::set_demo`). A PR's write opens its dialog, whose
+  context is the demo's own; its `y` ends in the app, which sends no
+  write command. The demo's session answers every write command as
+  refused too, whatever the front-end sends (`demo::Demo::answer`). No
   editor starts: finding the editor can run gh.
 - **The demo's text is Git Console's own, built in** (`gic_core::demo::world`),
   not host text. It is drawn through the same cleaning as host text, as

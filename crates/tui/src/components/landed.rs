@@ -3637,7 +3637,7 @@ impl Component for LandedView {
                 let text = format!("No landing in {} among the rows read", TABS[self.tab].0);
                 form::says(&text, all, t)
             } else {
-                form::no_match("landing", query, "", all, t)
+                form::no_match_here("landing", query, "", all, t)
             };
             form::draw(frame, body, vec![line]);
             return;

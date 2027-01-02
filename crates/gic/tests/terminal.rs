@@ -2424,15 +2424,24 @@ fn gic_demo_runs_with_no_token_and_leaves_nothing_behind() {
     let screen = pty.screen.screen().contents();
     assert!(screen.contains(" ana-oc@github.com "), "{screen}");
     pty.master.write_all(b"v").unwrap();
+    // The real dialog, and its `y` once the head is checked: nothing is
+    // sent, and it says so.
+    let dialog = format!("Approve {}", gic_core::demo::world::ORG);
     assert!(
         pty.until(secs, |s| marked(s)
-            && row(s, 0).contains("demo data: nothing is sent")),
-        "the write key said nothing:\n{}",
+            && s.contents().contains(&dialog)
+            && s.contents().contains("y send ·")),
+        "no dialog:\n{}",
         pty.screen.screen().contents()
     );
-    let screen = pty.screen.screen().contents();
-    let dialog = format!("Approve {}", gic_core::demo::world::ORG);
-    assert!(!screen.contains(&dialog), "a dialog: {screen}");
+    pty.master.write_all(b"y").unwrap();
+    assert!(
+        pty.until(secs, |s| marked(s)
+            && row(s, 0).contains("demo data: nothing is sent")
+            && !s.contents().contains(&dialog)),
+        "the write said nothing:\n{}",
+        pty.screen.screen().contents()
+    );
     // What landed: another view, the same mark.
     pty.master.write_all(b"L").unwrap();
     assert!(

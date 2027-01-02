@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "two_marked(Theme::new(IconSet::Unicode, false)).screen(80, 24)"
 ---
 " gic · #4812 › diff   marked here · sent on leave                 synced 2m ago "
-" org/api-gateway#4812 · 7 files · +40910 −40017 · 2 to send · at least 2/7 viewe"
+" org/api-gateway#4812 · 7 files · +40910 −40017 · 2 to send · at least 2/7 view⋯"
 "─ D assets/logo.png  +0 −0 · file 5/7 ─────────────────────────────────────────⋅"
 "   binary file                                                                 ⋅"
 "─ A src/lock.rs  +3 −0 · changed since viewed · not seen · file 6/7 ───────────⋅"
