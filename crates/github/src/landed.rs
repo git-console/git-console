@@ -1075,10 +1075,20 @@ fn in_repo<'a>(word: &'a str, name: &str) -> Option<&'a str> {
     rest.strip_prefix('/')
 }
 
-/// GitHub's closing keywords, with or without a colon.
+/// GitHub's closing keywords, with or without a colon, and the trailer that
+/// Gerrit's GitHub bot writes (golang/go).
 fn is_closing(word: &str) -> bool {
-    const KEYWORDS: [&str; 9] = [
-        "close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved",
+    const KEYWORDS: [&str; 10] = [
+        "close",
+        "closes",
+        "closed",
+        "fix",
+        "fixes",
+        "fixed",
+        "resolve",
+        "resolves",
+        "resolved",
+        "github-pull-request",
     ];
     let word = word.strip_suffix(':').unwrap_or(word);
     KEYWORDS.iter().any(|k| word.eq_ignore_ascii_case(k))
@@ -2465,8 +2475,8 @@ pub async fn merge_base(
 mod tests {
     use super::*;
 
-    /// The lines are of pytorch/pytorch, curl/curl, apache/spark, php/php-src
-    /// and openssl/openssl (2027-01-02), or GitHub's documented forms.
+    /// The lines are of pytorch/pytorch, curl/curl, apache/spark, php/php-src,
+    /// openssl/openssl and golang/go (2027-01-02), or GitHub's documented forms.
     #[test]
     fn a_message_names_the_prs_it_closes_or_links_to() {
         let named = |m: &str| named_prs(m, "pytorch/pytorch");
@@ -2482,6 +2492,8 @@ mod tests {
             [25_964, 25_983]
         );
         assert_eq!(named("fixed: PyTorch/pytorch#12."), [12]);
+        let go = "x\n\nFixes #84277\n\nChange-Id: I6a\nGitHub-Last-Rev: 1f2e\nGitHub-Pull-Request: golang/go#84280";
+        assert_eq!(named_prs(go, "golang/go"), [84_277, 84_280]);
         assert_eq!(named(&format!("(Merged from {url})")), [208_623]);
         assert_eq!(
             named("RESOLVES https://github.com/pytorch/pytorch/issues/7#x"),

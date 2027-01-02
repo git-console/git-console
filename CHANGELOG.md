@@ -90,7 +90,7 @@ tool copies the matching section into the GitHub release notes.
   per sync: 391 of the 502 landings of home-assistant/core.
 - Landed links a commit to its pull request also where the project closes the
   pull request and does not merge it, as curl, PyTorch, Apache Spark, Node.js,
-  OpenSSL and PHP do. Every such change read as a direct push that skipped
+  OpenSSL, PHP and Go do. Every such change read as a direct push that skipped
   review. Where the pull request is not certain, `pr` says `unknown`.
 
 ## 0.1.1 - 2027-01-02
